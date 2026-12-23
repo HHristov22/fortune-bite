@@ -2,7 +2,7 @@
 **One bite. One fortune.** · Хапка с късмет
 
 ## Локален старт
-Използвай Python 3.12, uv, Node 24 или 26, npm и Docker Compose. В корена изпълни
+Използвай Python 3.12, uv, Node 24 или 26, npm и Docker Compose. За тестовете на звука е нужен FFmpeg. В корена изпълни
 
 ```bash
 python3 scripts/init_env.py
@@ -12,6 +12,7 @@ docker compose up -d --wait db mailpit
 cd apps/api
 uv sync --locked
 uv run alembic upgrade head
+uv run python -m catalog
 uv run uvicorn main:app --no-access-log --port 8000
 ```
 
@@ -22,3 +23,13 @@ scripts/client.sh
 (cd apps/api && uv run pytest)
 (cd apps/web && npm test && npm run build && npx playwright install && npm run e2e)
 ```
+
+Без подготвен звук избери „Само текст“ в черновата. За реалните гласове следвай [старта на worker и TTS](docs/AUDIO.md).
+
+## Карта на проекта
+
+- [Архитектура и БД](docs/ARCHITECTURE.md) · [API](docs/05-API.md) · [среда](docs/ENVIRONMENT.md)
+- [Тестове](docs/TESTING.md) · [внедряване и архиви](docs/DEPLOYMENT.md) · [ръчни действия](docs/MANUAL-ACTIONS.md)
+- [Напредък](PROGRESS.md) · [ограничения](docs/KNOWN-ISSUES.md) · [промени](CHANGELOG.md)
+
+За спиране прекрати процесите с Ctrl+C и изпълни `docker compose -f compose.yaml -f services/tts/worker.compose.yaml --profile voice down`. Данните в именувания том на PostgreSQL остават.

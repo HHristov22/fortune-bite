@@ -19,7 +19,7 @@ def local():
     if (
         backend == "local"
         and os.getenv("APP_ENV", "development") in ("development", "test")
-        and not os.getenv("VERCEL")
+        and (not os.getenv("VERCEL") or os.getenv("VERCEL_ENV") == "development")
     ):
         return True
     if backend != "s3":

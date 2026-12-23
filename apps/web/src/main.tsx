@@ -48,8 +48,18 @@ function App() {
   });
   const logout = useAction(() => api("/auth/logout", "POST"), endSession);
   useEffect(() => {
+    function restore(ev: PageTransitionEvent) {
+      if (ev.persisted) {
+        client.clear();
+        window.location.reload();
+      }
+    }
+    window.addEventListener("pageshow", restore);
     window.addEventListener("session-ended", endSession);
-    return () => window.removeEventListener("session-ended", endSession);
+    return () => {
+      window.removeEventListener("session-ended", endSession);
+      window.removeEventListener("pageshow", restore);
+    };
   }, []);
   useEffect(() => {
     window.scrollTo(0, 0);

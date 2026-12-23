@@ -1,16 +1,12 @@
+import type { components } from "./api/generated/types";
 import { useEffect, useRef, useState } from "react";
 import { Volume2, Pause } from "lucide-react";
 import { api, useAction, useData } from "./api";
 import { Feedback } from "./ui";
 
-type Voice = { id: string; label: string; sample_url: string | null };
-type Item = { fortune_id: string; status: string; preview_url: string | null };
-type Preparation = {
-  ready: number;
-  total: number;
-  failed: number;
-  items: Item[];
-};
+type Voice = components["schemas"]["Voice"];
+type Item = components["schemas"]["Item"];
+type Preparation = components["schemas"]["Preparation"];
 let active: HTMLAudioElement | undefined;
 export function Listen({ url, label }: { url: string; label: string }) {
   const ref = useRef<HTMLAudioElement>(null);

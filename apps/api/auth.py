@@ -1,19 +1,20 @@
 import hmac
 import secrets
 import smtplib
-from datetime import datetime, UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from uuid import UUID, uuid4
-from email_validator import validate_email, EmailNotValidError
+
 import httpx
+from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import text, select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 
-from core import DB, User, env, fail, local, limit, prefix, digest
+from core import DB, User, digest, env, fail, limit, local, prefix
 from models import Account, LoginSession
-from username import normalize_name, reserve_username, UsernameUnavailable
+from username import UsernameUnavailable, normalize_name, reserve_username
 
 router = APIRouter()
 

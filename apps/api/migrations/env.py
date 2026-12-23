@@ -1,5 +1,6 @@
 from alembic import context
 from sqlalchemy import create_engine
+
 from core import database_url
 
 with create_engine(database_url(direct=True), hide_parameters=True).connect() as conn:

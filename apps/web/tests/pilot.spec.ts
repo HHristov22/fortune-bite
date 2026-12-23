@@ -49,7 +49,10 @@ test("three independent members", async ({ browser }) => {
     .getByLabel("Край на тегленето")
     .fill(new Date(Date.now() + 86400000).toISOString().slice(0, 16));
   await button(m, "Избери всички").click();
-  await snap(m, "draft");
+  for (const width of [360, 390, 768, 1024, 1440]) {
+    await m.setViewportSize({ width, height: 860 });
+    await snap(m, "draft" + width);
+  }
   await button(m, "Отвори събирането").click();
   await expect(button(m, "Допълни от каталога")).toBeVisible();
   for (const [p, text] of [
@@ -82,9 +85,14 @@ test("three independent members", async ({ browser }) => {
   await button(m, "Публикувай сега").click();
   await expect(m.getByText("Тегленето е отворено")).toBeVisible();
 
+  await h.goto("/groups");
+  await expect(h.getByText("Тегленето е отворено")).toBeVisible();
+  await h.getByRole("link", { name: /Христови/ }).click();
+  await link(h, "Отвори").click();
+  await h.emulateMedia({ reducedMotion: "reduce" });
   const manage = m.url();
   await link(m, "Моят късмет").click();
-  await Promise.all([h.reload(), y.reload()]);
+  await y.reload();
   const results = new Set<string>();
   for (const p of [h, m, y]) {
     await button(p, "Изтегли късмет").click();
@@ -98,6 +106,12 @@ test("three independent members", async ({ browser }) => {
       .evaluate(async (el) =>
         Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)),
       );
+    if (p === h)
+      expect(
+        await p
+          .locator(".reveal")
+          .evaluate((el) => el.getAnimations({ subtree: true }).length),
+      ).toBe(0);
     await snap(p, "result" + p.viewportSize()!.width);
     if (audio && p === y) {
       await button(p, "Чуй късмета").click();
@@ -110,6 +124,16 @@ test("three independent members", async ({ browser }) => {
     await p.goto("/history");
     await expect(p.locator("blockquote")).toHaveText(result);
   }
+  const original = await h.locator("blockquote").innerText();
+  await button(h, "Изход").click();
+  await expect(link(h, "Вход")).toBeVisible();
+  const second = await browser.newPage({
+    viewport: { width: 768, height: 900 },
+  });
+  await account(second, "h" + id);
+  await link(second, "Моите късмети").click();
+  await expect(second.locator("blockquote")).toHaveText(original);
+  await second.close();
   expect(results.size).toBe(3);
   await m.goto(manage);
   await expect(m.getByText("Изтеглили 3 от 3")).toBeVisible();

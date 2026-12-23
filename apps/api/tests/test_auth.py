@@ -1,11 +1,12 @@
 import re
-from uuid import uuid4
 from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
 
 import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import text
-from core import engine, origin, local
+
+from core import engine, local, origin
 from main import app
 
 names = dict(first_name="Христо", middle_name="Кирилов", last_name="Христов")
@@ -104,7 +105,7 @@ def test_expired_and_locked():
                     {"e": email},
                 )
         else:
-            for i in range(5):
+            for _ in range(5):
                 assert (
                     c.post(
                         url,
@@ -128,3 +129,40 @@ def test_outage(monkeypatch):
     c = client()
     assert c.get(base + "/health").status_code == 200
     assert c.get(base + "/ready").status_code == 503
+
+
+def test_duplicate_registration_and_forced_collision(monkeypatch):
+    import auth
+    from auth import reserve_username
+    from core import digest
+
+    first, second = (f"{uuid4()}@example.test" for _ in range(2))
+    suffix = int(uuid4().hex[:6], 16) % 10000
+
+    def deterministic(*args):
+        return reserve_username(*args, draw=lambda size: suffix % size)
+
+    monkeypatch.setattr(auth, "reserve_username", deterministic)
+
+    def register(email):
+        c = client()
+        data = challenge(c, email)
+        return c.post(base + "/auth/register/verify", json={**names, **data})
+
+    try:
+        initial = register(first)
+        another = register(second)
+        assert initial.status_code == another.status_code == 201
+        assert initial.json()["username"] != another.json()["username"]
+        with engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM rate_limits WHERE key=:key"),
+                {"key": digest("register:" + first)},
+            )
+        assert register(first).status_code == 409
+    finally:
+        with engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM users WHERE email IN (:first,:second)"),
+                {"first": first, "second": second},
+            )

@@ -1,5 +1,7 @@
-# FortuneBite • Python API
+# FortuneBite API
 
-В M1 създай `main.py`, който експортира FastAPI `app`, `pyproject.toml`, lock файл, `alembic.ini`, `migrations/`, `fortune_bite/` и `tests/`. Раздели кода по области auth, groups, events, draws, audio и operations. Използвай SQLAlchemy 2, psycopg 3 и синхронни handlers за блокиращи заявки. Отваряй отделна сесия за всяка заявка. Не разчитай на споделено състояние в процеса.
+Python 3.12 и FastAPI. Изпълнявай командите от тази директория след [локалната настройка](../../README.md). За миграции използвай `uv run alembic upgrade head`, за каталог `uv run python -m catalog`, за HTTP `uv run uvicorn main:app --no-access-log`. При промяна на API регенерирай клиента от корена с `scripts/client.sh`.
 
-Приеми `/api/v1` без да режеш пътя. В облака провери входните настройки за Neon и TLS. Локално чети коренния `.env` само от сървърния процес. В M5 пускай worker с отделна команда и отделни права извън Vercel. Следвай [HTTP договора](../../docs/05-API.md).
+- [Транзакции и достъп](../../docs/ARCHITECTURE.md)
+- [Фонови задачи и записи](../../docs/AUDIO.md)
+- [Проверки](../../docs/TESTING.md)

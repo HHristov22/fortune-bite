@@ -1013,6 +1013,7 @@ export interface components {
              * @enum {string}
              */
             default_voice_id: "woman" | "woman2" | "woman3" | "man" | "man2" | "man3";
+            nearest_event: components["schemas"]["NearestEvent"] | null;
             /**
              * Id
              * Format: uuid
@@ -1204,6 +1205,26 @@ export interface components {
              */
             role: "owner" | "admin" | "member";
         };
+        /** NearestEvent */
+        NearestEvent: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Starts At
+             * Format: date-time
+             */
+            starts_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "scheduled";
+        };
         /** NewCode */
         NewCode: {
             /**
@@ -1246,6 +1267,7 @@ export interface components {
              * @enum {string}
              */
             default_voice_id: "woman" | "woman2" | "woman3" | "man" | "man2" | "man3";
+            nearest_event: components["schemas"]["NearestEvent"] | null;
             /**
              * Id
              * Format: uuid

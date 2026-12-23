@@ -1,13 +1,14 @@
-import os
-import anyio
 import hashlib
+import os
 import secrets
-from typing import Annotated, NoReturn
 from pathlib import Path
+from typing import Annotated, NoReturn
 
+import anyio
 from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import URL, create_engine, make_url, text, NullPool
+from sqlalchemy import URL, NullPool, create_engine, make_url, text
+from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import Session
 
 env = os.environ
@@ -38,8 +39,23 @@ def database_url(direct=False):
     return url.set(drivername="postgresql+psycopg")
 
 
+def unavailable():
+    from sqlalchemy.exc import OperationalError
+
+    raise OperationalError(None, None, RuntimeError("Database configuration missing"))
+
+
+try:
+    connection_url = database_url()
+    options = {}
+except (KeyError, ValueError, RuntimeError, ArgumentError):
+    # No local fallback. Liveness stays available until Neon is configured.
+    connection_url = "postgresql+psycopg://"
+    options = {"creator": unavailable}
+
 engine = create_engine(
-    database_url(),
+    connection_url,
+    **options,
     hide_parameters=True,
     connect_args={"connect_timeout": 4, "prepare_threshold": None},
     **(
@@ -141,7 +157,29 @@ def protect(request: Request):
             fail(403, "csrf", "Презареди страницата и опитай отново.")
 
 
+def configured():
+    if (
+        not origin
+        or any(len(env.get(k, "")) < 32 for k in ("OTP_PEPPER", "INVITE_PEPPER"))
+        or env["OTP_PEPPER"] == env["INVITE_PEPPER"]
+    ):
+        return False
+    if local:
+        return env.get("MAIL_BACKEND") == "mailpit"
+    return (
+        env.get("APP_ENV") in {"preview", "production"}
+        and env.get("VERCEL_ENV", env["APP_ENV"]) == env["APP_ENV"]
+        and origin.startswith("https://")
+        and env.get("MAIL_BACKEND") == "resend"
+        and env.get("STORAGE_BACKEND") == "s3"
+        and all(env.get(k) for k in ("RESEND_API_KEY", "MAIL_FROM", "S3_BUCKET"))
+        and (env["APP_ENV"] != "preview" or bool(env.get("PREVIEW_RECIPIENTS")))
+    )
+
+
 def authenticate(request: Request, db: DB):
+    if not configured():
+        fail(503, "configuration", "Услугата не е готова.")
     request.state.user = session_user(request, db)
     protect(request)
     # Release the session lookup connection before dispatching the sync endpoint.

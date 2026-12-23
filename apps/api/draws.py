@@ -2,12 +2,13 @@
 
 import secrets
 from datetime import datetime, timedelta
-from uuid import UUID
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
+
 from core import DB, User, fail
 
 router = APIRouter(tags=["draws"])

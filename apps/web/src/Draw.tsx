@@ -1,3 +1,4 @@
+import type { components } from "./api/generated/types";
 import { Listen } from "./Voice";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -5,23 +6,9 @@ import { api, ApiError, client, useAction, useData } from "./api";
 import { Back, Feedback } from "./ui";
 import { Cookie } from "./Cookie";
 
-type Result = {
-  event_id: string;
-  display_text: string;
-  author_username: string | null;
-  drawn_at: string;
-  audio_url: string | null;
-};
-type Personal = {
-  can_draw: boolean;
-  result: Result | null;
-  available_until: string | null;
-};
-type Previous = Result & {
-  title: string;
-  group_name: string;
-  available_until: string;
-};
+type Result = components["schemas"]["Result"];
+type Personal = components["schemas"]["Personal"];
+type Previous = components["schemas"]["History"];
 const date = (s: string) =>
   new Date(s).toLocaleString("bg-BG", {
     dateStyle: "long",

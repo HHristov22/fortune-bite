@@ -1,10 +1,11 @@
+import type { components } from "./api/generated/types";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, MailCheck } from "lucide-react";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { api, client } from "./api";
+import { api, ApiError, client } from "./api";
 import { Back, Feedback } from "./ui";
 import { Cookie } from "./Cookie";
 
@@ -44,11 +45,7 @@ const schema = z.object({
   last_name: name.optional(),
   email: z.string().trim().email("Провери имейл адреса."),
 });
-type Challenge = {
-  challenge_id: string;
-  retry_after: number;
-  expires_in: number;
-};
+type Challenge = components["schemas"]["Challenge"];
 export function Auth({ signup }: { signup: boolean }) {
   const {
     register,
@@ -148,6 +145,14 @@ export function Auth({ signup }: { signup: boolean }) {
             </>
           )}
           <Feedback error={error} />
+          {signup &&
+            challenge &&
+            error instanceof ApiError &&
+            error.status === 409 && (
+              <Link className="btn secondary" to="/login">
+                Вход
+              </Link>
+            )}
           <button disabled={isSubmitting}>
             {isSubmitting ? "Момент…" : challenge ? "Потвърди" : "Изпрати код"}{" "}
             <ArrowRight />

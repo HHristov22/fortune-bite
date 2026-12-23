@@ -1,0 +1,13 @@
+**/.env*
+**/private/**
+**/tests/**
+**/test-results/**
+**/*.log
+**/*.mp3
+**/*.wav
+**/*.onnx
+**/model/**
+services/**
+reference/**
+docs/**
+prompts/**

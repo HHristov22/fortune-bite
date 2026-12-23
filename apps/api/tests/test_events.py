@@ -8,6 +8,7 @@ from sqlalchemy import text
 from test_groups import household, race
 
 import core
+import draws
 import events
 from catalog import import_catalog
 
@@ -25,7 +26,7 @@ def loaded():
 
 @pytest.fixture
 def party():
-    with household(events.router) as (clients, users):
+    with household(events.router, draws.router) as (clients, users):
         host = clients["maria"]
         group = host.post(
             "/groups", json={"name": "Христови", "default_target_count": 4}
@@ -136,6 +137,8 @@ def test_mixed_and_visibility(party):
     }
     assert check(action(host, path, "prepare"))["status"] == "ready"
     assert check(action(host, path, "publish", mode="now"))["status"] == "open"
+    assert check(member.get("/groups"))[0]["nearest_event"]["status"] == "open"
+    assert check(clients["guest"].get("/groups"))[0]["nearest_event"] is None
     assert write(friend, path, "Късно!").status_code == 409
     assert action(host, path, "collect", confirm=True).status_code == 409
     assert clients["guest"].get(path + "/contributions/me").status_code == 404
@@ -258,3 +261,27 @@ def test_required_audio_blocks_publication(party):
             WHERE event_id=:e"""),
             {"e": path.split("/")[-1]},
         ).one() == ("cancelled", "obsolete")
+
+
+def test_builtin_result_and_expiry(party):
+    clients, _, group, path = party
+    host = start(party, source_mode="builtin", target_count=1)
+    check(action(host, path, "fill-builtin"))
+    check(action(host, path, "prepare"))
+    check(action(host, path, "publish", mode="now"))
+    assert clients["guest"].post(path + "/draw", json={}).status_code == 404
+    result = check(host.post(path + "/draw", json={}), 201)
+    assert result["source"] == "builtin" and result["author_username"] is None
+    assert check(host.get(path + "/me"))["result"] == result
+    assert not check(clients["guest"].get("/history"))
+    check(action(host, path, "close"))
+    with core.engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE events SET closed_at=now()-interval '91 days',purge_after=now()-interval '1 day' WHERE id=:e"
+            ),
+            {"e": path.split("/")[-1]},
+        )
+    assert host.get(path + "/manage").status_code == 404
+    assert not check(host.get(group + "/events"))
+    assert not check(host.get("/history"))

@@ -1,16 +1,30 @@
 import { test, expect } from "@playwright/test";
 import { account, button, link, snap } from "./helpers";
-test("account, sign out, new session", async ({ page: p }) => {
+test("account, sign out, new session", async ({ page: p, browserName }) => {
   const email = "auth" + Date.now() + "@example.test";
   await p.goto("/");
   await expect(link(p, "Вход")).toBeVisible();
   await expect(p.getByRole("link")).toHaveCount(2);
-  await p.keyboard.press("Tab");
+  await p.keyboard.press(
+    browserName === "webkit" && process.platform === "darwin"
+      ? "Alt+Tab"
+      : "Tab",
+  );
   await expect(link(p, "Вход")).toBeFocused();
   for (const width of [360, 390, 768, 1024, 1440]) {
     await p.setViewportSize({ width, height: 800 });
     await snap(p, "welcome" + width);
   }
+  await p.setViewportSize({ width: 720, height: 1300 });
+  const zoom = await p.addStyleTag({ content: "body{zoom:2}" });
+  await snap(p, "welcome-zoom");
+  for (const link of await p.getByRole("link").all()) {
+    const rect = await link.boundingBox();
+    expect(rect).not.toBeNull();
+    expect(rect!.x).toBeGreaterThanOrEqual(0);
+    expect(rect!.x + rect!.width).toBeLessThanOrEqual(720);
+  }
+  await zoom.evaluate((style) => (style as HTMLStyleElement).remove());
   await p.setViewportSize({ width: 360, height: 800 });
   await link(p, "Създай акаунт").click();
   await expect(p.getByLabel("Собствено име")).toBeVisible();

@@ -481,3 +481,30 @@ progress::-moz-progress-bar {
     transform: none;
   }
 }
+/* Keep the lockup and both actions inside the actual content box at high zoom. */
+.welcome {
+  grid-template-columns: minmax(0, 1fr);
+}
+.intro {
+  container-type: inline-size;
+  min-width: 0;
+}
+.intro h1 {
+  font-size: min(14cqw, 5.25rem);
+}
+.intro .cookie {
+  max-width: 100%;
+}
+.actions {
+  flex-wrap: wrap;
+}
+@container (max-width:25rem) {
+  .actions {
+    flex-direction: column;
+    width: min(100%, 19rem);
+    margin-top: 2rem;
+  }
+  .actions .btn {
+    min-width: 0;
+  }
+}

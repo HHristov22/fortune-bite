@@ -5,12 +5,14 @@ import secrets
 import socket
 import threading
 import time
-from uuid import uuid4
 from contextlib import contextmanager
+from uuid import uuid4
+
 import httpx
 import uvicorn
 from sqlalchemy import text
-from core import engine, local, origin, digest
+
+from core import digest, engine, local, origin
 from main import app
 
 
@@ -63,7 +65,10 @@ def fixture():
         c.execute(
             text("""INSERT INTO sessions(user_id,token_digest,csrf_digest,expires_at)
         VALUES(:u,:t,:csrf,now()+interval '1 hour')"""),
-            [dict(u=u, t=digest(t), csrf=digest(csrf)) for u, t in zip(ids, tokens)],
+            [
+                dict(u=u, t=digest(t), csrf=digest(csrf))
+                for u, t in zip(ids, tokens, strict=True)
+            ],
         )
         c.execute(
             text("""INSERT INTO groups(id,name,default_voice_id,default_source_mode,default_target_count)
@@ -122,14 +127,21 @@ def fixture():
 async def burst(url, headers):
     async with httpx.AsyncClient(timeout=45, trust_env=False) as client:
         barrier = asyncio.Barrier(100)
+        in_flight = peak = 0
 
         async def send(h):
+            nonlocal in_flight, peak
             await barrier.wait()
+            in_flight += 1
+            peak = max(peak, in_flight)
             start = time.perf_counter()
             r = await client.post(url, headers=h, json={})
+            in_flight -= 1
             return r, (time.perf_counter() - start) * 1000
 
-        return await asyncio.gather(*(send(h) for h in headers))
+        results = await asyncio.gather(*(send(h) for h in headers))
+        assert peak == 100
+        return results
 
 
 def test_concurrent_draws():
@@ -138,7 +150,7 @@ def test_concurrent_draws():
         server() as base,
         httpx.Client(trust_env=False) as c,
     ):
-        for e, n in zip(events, [1, 100]):
+        for e, n in zip(events, [1, 100], strict=True):
             url = f"{base}/events/{e}"
             assert c.get(url + "/me", headers=headers[-1]).status_code == 404
             assert (

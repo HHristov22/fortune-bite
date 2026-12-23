@@ -195,7 +195,8 @@ def list_events(g: UUID, db: DB, user: User):
     return rows(
         db,
         EVENT
-        + "WHERE e.group_id=:g AND (:host OR "
+        + """WHERE e.group_id=:g AND (e.status NOT IN ('closed','scheduled','open')
+        OR coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp()) AND (:host OR """
         + VISIBLE
         + ") ORDER BY e.created_at DESC",
         g=g,
@@ -223,7 +224,11 @@ def create_event(g: UUID, data: NewEvent, db: DB, user: User):
 
 
 def readable(db, e, u, host=False):
-    found = one(db, "SELECT group_id FROM events WHERE id=:e FOR SHARE", e=e)
+    found = one(
+        db,
+        """SELECT group_id FROM events WHERE id=:e AND (status NOT IN ('closed','scheduled','open') OR coalesce(purge_after,ends_at+interval '2160 hours')>clock_timestamp()) FOR SHARE""",
+        e=e,
+    )
     if not found:
         missing()
     role = membership(db, found.group_id, u, host=host)

@@ -14,3 +14,12 @@ PostgreSQL 17 и Mailpit работят в Docker. Alembic upgrade head два �
 
 ## M5 · Проверено локално
 Docker bgmtts3 SMALL=1 и 0, по шест синтеза, FFmpeg и частно MP3. REAL_TTS=1 TEST_S3_DOCKER=1 uv run pytest tests/test_audio*.py — 7 успешни проверки с RustFS, срокове, повторни опити и възстановяване. Четири договорни теста със синтетичен сигнал минаха отделно. Готовият запис се чете и при физически спрян контейнер за синтез. Chromium и WebKit минаха пилота със звук. За M6 останаха стартът на Firefox на macOS, клавиатурата в WebKit и поправка на Vercel SPA маршрут за статични файлове.
+
+## M6 · Локалните проверки са завършени, облачната проверка предстои
+
+- Chromium и WebKit на macOS и Firefox в Docker с PulseAudio преминаха общо шест Playwright сценария със звук, включително повторно влизане в друг контекст. Нативният Firefox не стартира на този Mac. След корекции на клавиатурата в WebKit и изгледа при 200% увеличение повторните тестове минаха.
+- REAL_TTS=1 TEST_S3_DOCKER=1 uv run pytest -qs даде 30 успешни теста, 11 подпроверки и предупреждение на Starlette за httpx. Отделно 4/4 TTS contract и 2/2 Vitest. Последният тест с по 100 едновременно започнати HTTP заявки даде p95 308.6 и 470.7 ms със същите проверени резултати в БД. Опашката се върна на 0.
+- uv run ruff check ., uv run ruff format --check ., npm run check, npm run build, scripts/client.sh, scripts/check_bundle.py и scripts/check_kit.py минаха. scripts/restore_check.sh възстанови временна локална база. scripts/outage_check.sh провери 200/503 при спрян PostgreSQL.
+- Поправени са несъвместимост с глобалния Vercel CLI и връщане на HTML вместо JS. npx vercel@69.8.0 dev --local и scripts/verify_routes.py провериха локално Vercel Services. Готови са CI workflow и [процедурата за внедряване](docs/DEPLOYMENT.md).
+- Оставащи провали и ограничения са описани в [KNOWN-ISSUES](docs/KNOWN-ISSUES.md). Няма известен оставащ провал на локалния пакет с Linux Firefox. Не са проверени физически телефони, GitHub Actions в GitHub, облачни услуги и време за събуждане на Neon.
+- Следващо действие след разрешение от Христо е push на проверените commits в pilot, без промяна на main в GitHub. После изолирана Preview база, миграция, проверен подател, частно хранилище и защитен Preview. Production изисква отделно одобрение. Няма закупени ресурси или реални изпратени писма.

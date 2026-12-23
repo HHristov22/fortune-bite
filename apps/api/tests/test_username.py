@@ -16,13 +16,20 @@ class UsernameTests(unittest.TestCase):
         insert.assert_called_once_with("hkh2212")
 
     def test_zero_padding_and_compound_initials(self):
-        result = reserve_username("Жана", "Щерева", "Юлиева", lambda _: True, draw=lambda size: 7)
+        result = reserve_username(
+            "Жана", "Щерева", "Юлиева", lambda _: True, draw=lambda size: 7
+        )
         self.assertEqual(result, "zsy0007")
 
     def test_nfc_compound_and_latin(self):
         self.assertEqual(normalize_name("  E\u0301va   Мария  "), "Éva Мария")
-        result = reserve_username(" E\u0301va-Мария ", "И\u0306орданова", "O’Neil", lambda _: True,
-                                  draw=lambda size: 0)
+        result = reserve_username(
+            " E\u0301va-Мария ",
+            "И\u0306орданова",
+            "O’Neil",
+            lambda _: True,
+            draw=lambda size: 0,
+        )
         self.assertEqual(result, "eyo0000")
 
     def test_names_required(self):
@@ -34,7 +41,16 @@ class UsernameTests(unittest.TestCase):
 
     def test_invalid_input_never_reaches_db(self):
         insert = Mock()
-        for bad in ["12", "Иван7", "Ив@н", "И\nван", "-Иван", "Иван--Петър", "Мария’", "🙂"]:
+        for bad in [
+            "12",
+            "Иван7",
+            "Ив@н",
+            "И\nван",
+            "-Иван",
+            "Иван--Петър",
+            "Мария’",
+            "🙂",
+        ]:
             with self.subTest(name=bad), self.assertRaises(ValueError):
                 reserve_username(bad, *NAMES[1:], insert)
         insert.assert_not_called()
@@ -44,7 +60,9 @@ class UsernameTests(unittest.TestCase):
         indices = iter([2212, 3462])
         result = reserve_username(*NAMES, insert, draw=lambda size: next(indices))
         self.assertEqual(result, "hkh3462")
-        self.assertEqual([call.args[0] for call in insert.call_args_list], ["hkh2212", "hkh3462"])
+        self.assertEqual(
+            [call.args[0] for call in insert.call_args_list], ["hkh2212", "hkh3462"]
+        )
 
     def test_unrelated_error_propagates(self):
         insert = Mock(side_effect=RuntimeError("users_email_key"))

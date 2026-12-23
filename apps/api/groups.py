@@ -49,7 +49,15 @@ class EditSettings(Input):
     default_voice_id: Voice | None = None
 
 
+class NearestEvent(BaseModel):
+    id: UUID
+    title: str
+    starts_at: datetime
+    status: Literal["open", "scheduled"]
+
+
 class Group(Settings):
+    nearest_event: NearestEvent | None
     id: UUID
     role: Role
     invitation_count: int
@@ -171,7 +179,9 @@ def digest(code):
 
 
 def issue(db, g, u, options):
-    code = secrets.token_urlsafe(12)
+    code = "".join(
+        secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(10)
+    )
     issued = one(
         db,
         """INSERT INTO invites(group_id,created_by,code_digest,expires_at,max_uses)
@@ -194,7 +204,14 @@ INBOX = """SELECT p.id,p.group_id,g.name AS group_name,s.username AS invited_by,
     WHERE p.user_id=:u AND p.status='pending' AND p.expires_at>clock_timestamp()
     AND g.archived_at IS NULL AND m.status='active' AND s.disabled_at IS NULL"""
 MY_GROUPS = f"""SELECT g.id,g.name,g.kind,g.default_target_count,g.default_source_mode,
-    g.default_voice_id,m.role,(SELECT count(*) FROM ({INBOX}) inbox) AS invitation_count
+    g.default_voice_id,m.role,(SELECT count(*) FROM ({INBOX}) inbox) AS invitation_count,
+    (SELECT json_build_object('id',e.id,'title',e.title,'starts_at',e.starts_at,
+        'status',CASE WHEN e.starts_at<=now() THEN 'open' ELSE 'scheduled' END)
+     FROM events e JOIN event_participants ep ON ep.event_id=e.id AND ep.user_id=m.user_id
+     WHERE e.group_id=g.id AND e.status IN ('open','scheduled') AND e.ends_at>now()
+       AND e.starts_at IS NOT NULL
+     ORDER BY (e.starts_at>now()),abs(extract(epoch from e.starts_at-now())),e.id LIMIT 1
+    ) AS nearest_event
     FROM groups g JOIN memberships m ON m.group_id=g.id
     WHERE m.user_id=:u AND m.status='active' AND g.archived_at IS NULL"""
 
@@ -233,7 +250,7 @@ def create_group(data: Settings, db: DB, user: User):
         text("INSERT INTO memberships(group_id,user_id,role) VALUES(:g,:u,'owner')"),
         {"g": g, "u": u},
     )
-    code = issue(db, g, u, NewCode())
+    code = issue(db, g, u, NewCode(expires_in_days=2))
     return {**get_group(g, db, user), "code": code.code}
 
 
@@ -302,7 +319,7 @@ def invalid_code():
 def join(data: Join, db: DB, user: User) -> Joined:
     u = user["id"]
     limit(db, f"join:{u}", 30, 600)
-    key = digest(data.code)
+    key = digest(data.code.upper() if len(data.code) == 10 else data.code)
     found = one(db, "SELECT group_id FROM invites WHERE code_digest=:key", key=key)
     if not found:
         invalid_code()
@@ -371,6 +388,8 @@ def change_role(g: UUID, u: UUID, data: RoleChange, db: DB, user: User):
 def invite(g: UUID, data: Recipient, db: DB, user: User):
     u = user["id"]
     limit(db, f"invite:{u}", 20, 600)
+    limit(db, f"group_invite:{g}:{u}", 15, 600)
+    limit(db, f"recipient:{u}:{data.username.removeprefix('@').lower()}", 6, 600)
     membership(db, g, u, lock=True)
     target = one(
         db,

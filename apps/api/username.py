@@ -6,13 +6,26 @@ import unicodedata
 from collections.abc import Callable
 
 # За съчетания като zh, sht, yu и ya вземаме само първата буква.
-_BG = dict(zip(
-    "абвгдежзийклмнопрстуфхцчшщъьюяѝ",
-    "a b v g d e zh z i y k l m n o p r s t u f h ts ch sh sht a y yu ya i".split(),
-    strict=True,
-))
-_LATIN = {"æ": "a", "œ": "o", "ø": "o", "ł": "l", "đ": "d", "ð": "d", "þ": "t",
-          "ß": "s", "ı": "i", "ħ": "h", "ŋ": "n"}
+_BG = dict(
+    zip(
+        "абвгдежзийклмнопрстуфхцчшщъьюяѝ",
+        "a b v g d e zh z i y k l m n o p r s t u f h ts ch sh sht a y yu ya i".split(),
+        strict=True,
+    )
+)
+_LATIN = {
+    "æ": "a",
+    "œ": "o",
+    "ø": "o",
+    "ł": "l",
+    "đ": "d",
+    "ð": "d",
+    "þ": "t",
+    "ß": "s",
+    "ı": "i",
+    "ħ": "h",
+    "ŋ": "n",
+}
 _SEPARATORS = " -'’‐‑"
 _MAX_ATTEMPTS = 16
 
@@ -36,7 +49,9 @@ def _initial(letter: str) -> str:
 
 def normalize_name(value: str) -> str:
     """Запази изписването на името с NFC и единични интервали."""
-    if not isinstance(value, str) or any(unicodedata.category(c) == "Cc" for c in value):
+    if not isinstance(value, str) or any(
+        unicodedata.category(c) == "Cc" for c in value
+    ):
         raise ValueError("Невалидно име.")
     name = " ".join(unicodedata.normalize("NFC", value).split())
     needs_letter = True
@@ -69,7 +84,9 @@ def reserve_username(
     Всички други грешки, включително за повтарящ се email, се предават нагоре.
     Профилът се потвърждава с commit от извикващия код.
     """
-    initials = "".join(_initial(normalize_name(n)[0]) for n in (first_name, middle_name, last_name))
+    initials = "".join(
+        _initial(normalize_name(n)[0]) for n in (first_name, middle_name, last_name)
+    )
     # Избери различни суфикси без пълен списък от 10 000 елемента.
     swaps: dict[int, int] = {}
     for attempt in range(_MAX_ATTEMPTS):

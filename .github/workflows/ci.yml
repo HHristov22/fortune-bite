@@ -1,26 +1,11 @@
-name: Starter checks
-
-"on": [push, pull_request]
-
+name: FortuneBite
+on: [push, pull_request]
 permissions:
   contents: read
-
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_DB: fortune_bite_ci
-          # Само за временния контейнер на CI. Портове не се публикуват.
-          POSTGRES_HOST_AUTH_METHOD: trust
-        options: >-
-          --health-cmd "pg_isready -U postgres -d fortune_bite_ci"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,22 +13,47 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Проверка на потребителските имена
-        working-directory: reference
-        run: python3 -m unittest -v test_username
-      - name: Проверка на пакета
-        run: python3 scripts/check_kit.py
-      - name: Проверка на схемата на PostgreSQL 17
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Local infrastructure
         run: |
-          docker cp reference "$PG_CONTAINER:/tmp/reference"
-          docker exec -w /tmp -u postgres -e PGDATABASE=fortune_bite_ci "$PG_CONTAINER" \
-            psql -v ON_ERROR_STOP=1 -f reference/check.sql
-      - name: Зависимости за тестовете без модел
-        run: >-
-          python -m pip install
-          "fastapi>=0.115,<1" "pydantic>=2.10,<3" "numpy>=1.26,<3" "httpx>=0.28,<1"
-      - name: Проверка на TTS с тестов сигнал
-        working-directory: services/tts
-        run: python -m unittest -v test_api
+          python3 scripts/check_kit.py
+          python3 scripts/init_env.py
+          docker compose up -d --wait db mailpit
+          docker compose exec -T db psql -U fortune_bite -v ON_ERROR_STOP=1 -f /reference/check.sql
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+      - name: Database and API
+        working-directory: apps/api
+        run: |
+          uv sync --locked
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run alembic upgrade head
+          uv run alembic upgrade head
+          uv run python -m catalog
+          uv run python -m catalog
+          uv run pytest -q -s
+          (cd ../../services/tts && ../../apps/api/.venv/bin/python -m unittest test_api)
+      - name: Client contract
+        run: |
+          npm ci --prefix packages/api-client
+          scripts/client.sh
+          git diff --exit-code -- packages/api-client apps/web/src/api/generated
+          scripts/restore_check.sh
+      - name: Web and browser tests
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm run check
+          npm test
+          npm run build
+          python3 ../../scripts/check_bundle.py
+          npx playwright install --with-deps chromium firefox webkit
+          (cd ../api && exec .venv/bin/uvicorn main:app --no-access-log) &
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/api/v1/ready
+          npm run e2e
+      - if: always()
+        run: docker compose down

@@ -1,3 +1,4 @@
+import type { components } from "./api/generated/types";
 import { modes, Options, Defaults } from "./Defaults";
 import { EventList } from "./Events";
 import { useState } from "react";
@@ -20,37 +21,18 @@ const kinds = {
   community: "Общност",
 };
 const roles = { owner: "Собственик", admin: "Администратор", member: "Член" };
-export type Group = {
-  id: string;
-  name: string;
-  kind: keyof typeof kinds;
-  role: keyof typeof roles;
-  default_target_count: number;
-  default_source_mode: keyof typeof modes;
-  default_voice_id: string;
-};
-export type Member = { id: string; username: string; role: Group["role"] };
-type Invite = {
-  id: string;
-  group_name: string;
-  invited_by: string;
-  expires_at: string;
-};
-type Code = {
-  id: string;
-  expires_at: string;
-  max_uses?: number;
-  uses: number;
-  revoked_at?: string;
-};
-type Joined = { group_id: string };
+type Group = components["schemas"]["Group"];
+export type Member = components["schemas"]["Member"];
+type Invite = components["schemas"]["Incoming"];
+type Code = components["schemas"]["CodeInfo"];
+type Joined = components["schemas"]["Joined"];
 export const date = (s: string) =>
   new Date(s).toLocaleString("bg-BG", {
     dateStyle: "medium",
     timeStyle: "short",
   });
 export function Dashboard({ username }: { username: string }) {
-  const groups = useData<Group[]>("/groups");
+  const groups = useData<Group[]>("/groups", 30000);
   const inbox = useData<Invite[]>("/invitations", 15000);
   return (
     <>
@@ -99,6 +81,16 @@ export function Dashboard({ username }: { username: string }) {
             </div>
             <h2>{g.name}</h2>
             <p>{roles[g.role]}</p>
+            {g.nearest_event && (
+              <div className="entry">
+                <b>{g.nearest_event.title}</b>
+                <p>
+                  {g.nearest_event.status === "open"
+                    ? "Тегленето е отворено"
+                    : date(g.nearest_event.starts_at)}
+                </p>
+              </div>
+            )}
           </Link>
         ))}
       </div>

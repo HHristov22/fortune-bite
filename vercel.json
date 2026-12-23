@@ -4,7 +4,34 @@
       "root": "apps/web/",
       "framework": "vite",
       "rewrites": [
-        { "source": "/(.*)", "destination": "/index.html" }
+        {
+          "source": "/login",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/register",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/invitations",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/history",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/groups",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/groups/(.*)",
+          "destination": "/index.html"
+        },
+        {
+          "source": "/events/(.*)",
+          "destination": "/index.html"
+        }
       ]
     },
     "api": {
@@ -13,7 +40,17 @@
     }
   },
   "rewrites": [
-    { "source": "/api/(.*)", "destination": { "service": "api" } },
-    { "source": "/(.*)", "destination": { "service": "web" } }
+    {
+      "source": "/api/(.*)",
+      "destination": {
+        "service": "api"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "web"
+      }
+    }
   ]
 }

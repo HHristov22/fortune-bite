@@ -3,18 +3,19 @@ import logging
 import time
 from uuid import uuid4
 
-from fastapi import FastAPI, Depends, APIRouter
+from fastapi import APIRouter, Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from starlette.exceptions import HTTPException
 from sqlalchemy import text
-from sqlalchemy.exc import SQLAlchemyError, IntegrityError
-import auth
-import groups
-import events
-import draws
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from starlette.exceptions import HTTPException
+
 import audio
-from core import authenticate, engine, fail, local, env
+import auth
+import draws
+import events
+import groups
+from core import authenticate, configured, engine, fail, local
 
 app = FastAPI(
     title="FortuneBite",
@@ -105,10 +106,9 @@ def health():
 @app.get("/api/v1/ready")
 def ready():
     with engine.connect() as conn:
-        if conn.scalar(
-            text("SELECT version_num FROM alembic_version")
-        ) != "0001" or not all(
-            len(env.get(k, "")) >= 32 for k in ("OTP_PEPPER", "INVITE_PEPPER")
+        if (
+            conn.scalar(text("SELECT version_num FROM alembic_version")) != "0001"
+            or not configured()
         ):
             fail(503, "not_ready", "Услугата не е готова.")
     return {"ready": True}
