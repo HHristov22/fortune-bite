@@ -102,6 +102,36 @@ export function Cookie({ open = false }: { open?: boolean }) {
           />
         ))}
       </g>
+      <g className="left-shell">
+        <g
+          transform="translate(95 -19) rotate(-17 53 48)"
+          strokeLinejoin="round"
+        >
+          <path
+            fill="#d82435"
+            stroke="#871d29"
+            strokeWidth="2"
+            d="M-23 51Q-20 -19 20 -24Q55 -32 111 50L-3 52L-5 12Z"
+          />
+          <path fill="#ff6060" d="M-3 14Q23 -55 83 26Q22 -29 -3 14" />
+          <path fill="#921526" d="M-2 10L13 -1L4 29L22 11L17 39H-2Z" />
+          <path
+            fill="#fff5df"
+            stroke="#d3b890"
+            strokeWidth="2"
+            d="M-6 39Q-8 30 3 28Q66 8 111 38Q123 48 109 64Q104 69 96 65Q59 42 3 58Q-9 61 -6 39Z"
+          />
+          <path
+            stroke="white"
+            fill="none"
+            strokeLinecap="round"
+            strokeWidth="7"
+            d="M3 38Q57 17 106 46"
+          />
+          <circle fill="#ffefd7" cx="-24" cy="51" r="17" />
+          <circle fill="white" cx="-27" cy="47" r="13" />
+        </g>
+      </g>
     </svg>
   );
 }

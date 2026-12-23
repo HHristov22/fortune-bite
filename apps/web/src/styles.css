@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @theme {
   --color-ink: #163b35;
-  --color-clay: #a43f24;
+  --color-clay: #b51f34;
   --color-gold: #f9ce79;
   --color-paper: #fbfaf4;
   --font-sans: "Manrope Variable", sans-serif;
@@ -111,7 +111,7 @@ button,
 }
 button:hover,
 .btn:hover {
-  background: #843018;
+  background: #92162b;
 }
 .secondary,
 .quiet,
@@ -216,37 +216,77 @@ textarea {
   place-items: center;
   min-height: 100svh;
   padding: 1.4rem;
-  background:
-    radial-gradient(ellipse at 50% 34%, #ffedcb70, transparent 58%),
-    var(--color-paper);
   position: relative;
   isolation: isolate;
   overflow: hidden;
+  background: radial-gradient(
+    ellipse at 50% 42%,
+    #17594b,
+    #083d35 52%,
+    #032623
+  );
 }
-.welcome::before,
-.welcome::after {
-  content: "";
+.winter,
+.flakes {
   position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.winter {
   z-index: -1;
-  width: 54vmax;
+}
+.garland {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: min(36vw, 57svh);
+  filter: drop-shadow(0 6px 6px #00191460);
+}
+.mirror {
+  left: auto;
+  right: 0;
+  transform: scaleX(-1);
+}
+.bulb {
+  filter: drop-shadow(0 0 5px #ffae25);
+}
+.village {
+  position: absolute;
+  width: 100%;
+  height: min(26vw, 40svh);
+  bottom: -1px;
+}
+.flakes i {
+  position: absolute;
   aspect-ratio: 1;
-  border: 1.5px solid #d5ab6747;
-  border-radius: 45% 55% 60% 40%;
-  box-shadow:
-    0 0 0 32px var(--color-paper),
-    0 0 0 33px #d5ab6738,
-    0 0 0 65px var(--color-paper),
-    0 0 0 66px #d5ab6733;
+  border-radius: 50%;
+  background: #fffae5;
+  opacity: 0.5;
+  animation: snowfall 9s linear infinite;
 }
-.welcome::before {
-  top: -30vmax;
-  left: -32vmax;
-  transform: rotate(22deg);
+.flakes i:nth-child(3n) {
+  filter: blur(1px);
 }
-.welcome::after {
-  bottom: -36vmax;
-  right: -30vmax;
-  transform: rotate(-22deg);
+.winter .lucide {
+  position: absolute;
+  color: #ffefbe;
+  opacity: 0.52;
+  stroke-width: 1.3;
+}
+@keyframes snowfall {
+  from {
+    translate: -12px -5vh;
+    opacity: 0;
+  }
+  30%,
+  70% {
+    opacity: 0.55;
+  }
+  to {
+    translate: 12px 6vh;
+    opacity: 0;
+  }
 }
 .intro {
   text-align: center;
@@ -324,14 +364,6 @@ textarea {
   nav .row {
     justify-content: center;
     gap: 0.15rem;
-  }
-  .welcome::before {
-    top: -40vmax;
-    left: -39vmax;
-  }
-  .welcome::after {
-    bottom: -42vmax;
-    right: -42vmax;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -506,5 +538,136 @@ progress::-moz-progress-bar {
   }
   .actions .btn {
     min-width: 0;
+  }
+}
+
+.cookie {
+  overflow: visible;
+}
+.intro {
+  color: #fff7df;
+  padding-block: 4.7rem 12svh;
+  text-shadow: 0 3px 20px #021d1870;
+}
+.intro h1 span {
+  color: #ffd180;
+}
+.intro h1 {
+  font-size: min(14cqw, 10svh, 6.1rem);
+}
+.intro .cookie {
+  width: min(72vw, 36svh, 21rem);
+  margin-bottom: 0.65rem;
+  filter: drop-shadow(0 9px 16px #011b1855);
+}
+.intro .tagline {
+  color: #fff6e3;
+  font-weight: 500;
+  letter-spacing: 0.025em;
+  font-size: clamp(1.05rem, 2.4vw, 1.34rem);
+}
+.intro .motto {
+  color: #ffdc94;
+  letter-spacing: 0.16em;
+  font-size: 0.81rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  margin-top: 1.15rem;
+}
+.intro .actions {
+  margin-top: clamp(1.4rem, 4svh, 2.5rem);
+  text-shadow: none;
+}
+.actions .btn {
+  background: #ca2436;
+  box-shadow:
+    0 6px 14px #001e1b4a,
+    inset 0 1px 0 #ffffff38;
+  border: 1px solid #fb6870;
+}
+.actions .secondary {
+  background: #fff5da;
+  border-color: #ffe0a2;
+  color: #123e31;
+}
+.actions .btn:hover {
+  background: #a11727;
+}
+.actions .secondary:hover {
+  background: #ffde9e;
+}
+.auth {
+  background: #fffaf0;
+  border: 1px solid #e8c78b;
+  border-radius: 1.7rem;
+  padding: clamp(1.2rem, 4vw, 2.3rem);
+  box-shadow: 0 22px 65px #001a1870;
+}
+.auth > .card {
+  background: none;
+  box-shadow: none;
+  padding: 0;
+  border: 0;
+}
+header {
+  background: #093d34;
+  border-bottom: 3px solid #dcb464;
+  padding-top: 0.45rem;
+}
+header :is(.brand, .quiet) {
+  color: #fff4d5;
+}
+header .quiet:hover {
+  background: #ffffff1a;
+}
+.banner {
+  background: linear-gradient(112deg, #fff1ce, #fce1cd);
+  border: 1px solid #ead2a7;
+}
+.draw {
+  padding-top: 4.5rem;
+  background: radial-gradient(ellipse closest-side, #fae4b7, transparent);
+}
+.strip {
+  border-block: 3px double #c49a46;
+}
+@media (max-width: 700px) {
+  .garland {
+    width: 46vw;
+  }
+  .village {
+    width: 148%;
+    left: -24%;
+    height: 34vw;
+  }
+  .winter .lucide:nth-last-child(-n + 2) {
+    display: none;
+  }
+  .intro {
+    padding-top: 5.5rem;
+  }
+  .intro .cookie {
+    width: min(68vw, 30svh);
+  }
+  .intro h1 {
+    font-size: min(14cqw, 4rem);
+  }
+  .intro .motto {
+    font-size: 0.73rem;
+    letter-spacing: 0.1em;
+  }
+  .motto::before,
+  .motto::after {
+    width: 1.6rem;
+  }
+}
+@media (max-width: 700px) {
+  .village {
+    width: 128%;
+    left: -14%;
+    height: 34vw;
+  }
+  .winter .lucide {
+    width: 1rem;
   }
 }

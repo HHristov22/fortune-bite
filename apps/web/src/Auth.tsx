@@ -7,18 +7,20 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { api, ApiError, client } from "./api";
 import { Back, Feedback } from "./ui";
+import { Winter } from "./Winter";
 import { Cookie } from "./Cookie";
 
 export function Home() {
   return (
     <main className="welcome">
+      <Winter />
       <div className="intro">
         <Cookie />
         <h1>
           Fortune<span>Bite</span>
         </h1>
         <p className="tagline">One bite. One fortune.</p>
-        <p className="motto">Хапка с късмет</p>
+        <p className="motto">Коледни късмети</p>
         <div className="actions">
           <Link to="/login" className="btn">
             Вход <ArrowRight />
@@ -94,6 +96,7 @@ export function Auth({ signup }: { signup: boolean }) {
   });
   return (
     <main className="welcome">
+      <Winter />
       <div className="auth stack">
         <Back>Начало</Back>
         <form className="stack card" onSubmit={submit}>
