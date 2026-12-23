@@ -1,0 +1,5 @@
+.env
+.venv/
+model/
+*.wav
+__pycache__/

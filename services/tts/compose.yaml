@@ -1,0 +1,16 @@
+services:
+  tts:
+    build: .
+    environment:
+      TTS_API_KEY: ${TTS_API_KEY:?Run python3 setup_key.py first}
+      SMALL: ${SMALL:-1}
+    ports:
+      - "127.0.0.1:7860:7860"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/health',timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

@@ -1,0 +1,6 @@
+fastapi>=0.115,<1
+uvicorn>=0.34,<1
+pydantic>=2.10,<3
+numpy>=1.26,<3
+onnxruntime>=1.20,<2
+bgmtts3 @ https://huggingface.co/monydochev/bgmtts3/resolve/0aaccbe5fecad26040336184acaf0697d750bde0/bgmtts3-0.1.1-py3-none-any.whl#sha256=66eed2d1b9fe93ccedffe69e0e1c5a1edbf7f334b813e8e09b4637767b60718b

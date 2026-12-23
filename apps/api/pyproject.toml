@@ -1,0 +1,12 @@
+[project]
+name = "fortune-bite"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["fastapi<1","uvicorn","pydantic>=2.10,<3","sqlalchemy>=2,<3","alembic","psycopg[binary]>=3.2,<4","python-dotenv","httpx<1","boto3","email-validator"]
+
+[dependency-groups]
+dev = ["pytest", "ruff", "numpy"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

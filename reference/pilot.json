@@ -1,0 +1,17 @@
+{
+  "group": {"name":"Христови","kind":"family","default_target_count":4,"default_source_mode":"mixed","default_voice_id":"woman2"},
+  "members": [
+    {"first_name":"Мария","middle_name":"Петрова","last_name":"Христова","email":"maria@example.test","username":"mph0012","role":"owner","join":"creator"},
+    {"first_name":"Христо","middle_name":"Кирилов","last_name":"Христов","email":"hristo@example.test","username":"hkh2212","role":"member","join":"code"},
+    {"first_name":"Яна","middle_name":"Петрова","last_name":"Николова","email":"yana@example.test","username":"ypn0094","role":"member","join":"invitation","invited_by":"hkh2212"}
+  ],
+  "event":{
+    "title":"Нова година","timezone":"Europe/Sofia","include_all_members":true,
+    "manual":[
+      {"author_username":"hkh2212","display_text":"Ще имаш 12 повода за празник!","spoken_text":"Ще имаш дванадесет повода за празник!"},
+      {"author_username":"ypn0094","display_text":"Купи си по-голям куфар, ще ти трябва!"}
+    ],
+    "fill_from_catalog":2
+  },
+  "expected":{"distinct_draws":3,"unused_fortunes":1}
+}
