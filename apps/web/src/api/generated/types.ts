@@ -537,6 +537,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** History */
+        get: operations["history_api_v1_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{e}/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mine */
+        get: operations["mine_api_v1_events__e__me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{e}/draw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Draw */
+        post: operations["draw_api_v1_events__e__draw_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/voices": {
         parameters: {
             query?: never;
@@ -725,6 +776,8 @@ export interface components {
             /** Default Voice Id */
             default_voice_id?: ("woman" | "woman2" | "woman3" | "man" | "man2" | "man3") | null;
         };
+        /** Empty */
+        Empty: Record<string, never>;
         /** Event */
         Event: {
             /**
@@ -892,6 +945,39 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** History */
+        History: {
+            /**
+             * Event Id
+             * Format: uuid
+             */
+            event_id: string;
+            /** Display Text */
+            display_text: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "builtin" | "manual";
+            /** Author Username */
+            author_username: string | null;
+            /**
+             * Drawn At
+             * Format: date-time
+             */
+            drawn_at: string;
+            /** Audio Url */
+            audio_url: string | null;
+            /** Title */
+            title: string;
+            /** Group Name */
+            group_name: string;
+            /**
+             * Available Until
+             * Format: date-time
+             */
+            available_until: string;
         };
         /** Identity */
         Identity: {
@@ -1091,6 +1177,24 @@ export interface components {
              */
             expires_at: string;
         };
+        /** Personal */
+        Personal: {
+            /** Title */
+            title: string;
+            /** Status */
+            status: string;
+            /** Timezone */
+            timezone: string;
+            /** Starts At */
+            starts_at: string | null;
+            /** Ends At */
+            ends_at: string | null;
+            /** Available Until */
+            available_until: string | null;
+            /** Can Draw */
+            can_draw: boolean;
+            result: components["schemas"]["Result"] | null;
+        };
         /** Profile */
         Profile: {
             /** Username */
@@ -1134,6 +1238,30 @@ export interface components {
             middle_name: string;
             /** Last Name */
             last_name: string;
+        };
+        /** Result */
+        Result: {
+            /**
+             * Event Id
+             * Format: uuid
+             */
+            event_id: string;
+            /** Display Text */
+            display_text: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "builtin" | "manual";
+            /** Author Username */
+            author_username: string | null;
+            /**
+             * Drawn At
+             * Format: date-time
+             */
+            drawn_at: string;
+            /** Audio Url */
+            audio_url: string | null;
         };
         /** Revise */
         Revise: {
@@ -2357,6 +2485,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Event"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_api_v1_history_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["History"][];
+                };
+            };
+        };
+    };
+    mine_api_v1_events__e__me_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Personal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    draw_api_v1_events__e__draw_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Empty"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Result"];
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Result"];
                 };
             };
             /** @description Validation Error */

@@ -1,4 +1,5 @@
 import os
+import anyio
 import hashlib
 import secrets
 from typing import Annotated, NoReturn
@@ -10,9 +11,10 @@ from sqlalchemy import URL, create_engine, make_url, text, NullPool
 from sqlalchemy.orm import Session
 
 env = os.environ
-if not env.get("VERCEL") and env.get("APP_ENV", "development") == "development":
+cloud = bool(env.get("VERCEL")) and env.get("VERCEL_ENV") != "development"
+if not cloud and env.get("APP_ENV", "development") == "development":
     load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-local = env.get("APP_ENV") == "development" and not env.get("VERCEL")
+local = env.get("APP_ENV") == "development" and not cloud
 origin = env.get("APP_ORIGIN", "")
 prefix = "" if local else "__Host-"
 
@@ -48,10 +50,17 @@ engine = create_engine(
 )
 
 
-def get_db():
-    with Session(engine) as db:
+async def get_db():
+    # A saturated sync thread pool must never block the release of a row lock.
+    # Run teardown on a separate limiter even when all handlers are waiting.
+    db = Session(engine)
+    teardown = anyio.CapacityLimiter(1)
+    try:
         yield db
-        db.commit()
+        await anyio.to_thread.run_sync(db.commit, limiter=teardown)
+    finally:
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(db.close, limiter=teardown)
 
 
 DB = Annotated[Session, Depends(get_db, scope="function")]

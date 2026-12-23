@@ -1,3 +1,4 @@
+import { History } from "./Draw";
 import { NewEvent, Manage, EventPage } from "./Events";
 import { Dashboard, Inbox, Join, SettingsForm, GroupPage } from "./Groups";
 import { createRoot } from "react-dom/client";
@@ -111,6 +112,13 @@ function App() {
               <Clipboard value={"@" + me.username} />
             </div>
             <p>Приятелите ти могат да те поканят с това име.</p>
+            <Link
+              className="link"
+              to="/history"
+              onClick={() => setProfile(false)}
+            >
+              Моите късмети
+            </Link>
           </div>
         </Modal>
       )}
@@ -131,6 +139,7 @@ function App() {
           <Route path="/groups/:groupId/events/new" element={<NewEvent />} />
           <Route path="/events/:eventId/manage" element={<Manage />} />
           <Route path="/events/:eventId" element={<EventPage />} />
+          <Route path="/history" element={<History />} />
           <Route path="/invitations" element={<Inbox />} />
           <Route path="*" element={<Navigate to="/groups" replace />} />
         </Routes>

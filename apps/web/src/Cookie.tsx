@@ -93,7 +93,13 @@ export function Cookie({ open = false }: { open?: boolean }) {
           [178, 51],
           [91, 161],
         ].map(([x, y]) => (
-          <circle key={x + "-" + y} cx={x} cy={y} r={(x % 2) + 1.5} />
+          <circle
+            className={x > 210 ? "right-shell" : "left-shell"}
+            key={x + "-" + y}
+            cx={x}
+            cy={y}
+            r={(x % 2) + 1.5}
+          />
         ))}
       </g>
     </svg>

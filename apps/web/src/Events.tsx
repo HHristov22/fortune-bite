@@ -1,3 +1,4 @@
+import { Draw } from "./Draw";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Plus } from "lucide-react";
@@ -607,6 +608,10 @@ export function EventPage() {
           {e.source_mode !== "builtin" && <Writings event={e} personal />}
         </div>
       )}
+      {e.is_participant &&
+        ["scheduled", "open", "closed"].includes(e.status) && (
+          <Draw base={base} />
+        )}{" "}
     </>
   );
 }

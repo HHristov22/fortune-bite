@@ -1,0 +1,200 @@
+"""Simultaneous HTTP writes via a real loopback Uvicorn server and PostgreSQL."""
+
+import asyncio
+import secrets
+import socket
+import threading
+import time
+from uuid import uuid4
+from contextlib import contextmanager
+import httpx
+import uvicorn
+from sqlalchemy import text
+from core import engine, local, origin, digest
+from main import app
+
+
+@contextmanager
+def server():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        api = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False))
+        thread = threading.Thread(
+            target=api.run, kwargs={"sockets": [sock]}, daemon=True
+        )
+        thread.start()
+        try:
+            for _ in range(500):
+                if api.started:
+                    break
+                time.sleep(0.01)
+            assert api.started
+            yield f"http://127.0.0.1:{port}/api/v1"
+        finally:
+            api.should_exit = True
+            thread.join(10)
+
+
+@contextmanager
+def fixture():
+    assert local
+    g = uuid4()
+    ids = [uuid4() for _ in range(101)]
+    tokens = [secrets.token_urlsafe(32) for _ in ids]
+    csrf = secrets.token_urlsafe(32)
+    events = [uuid4(), uuid4()]
+    with engine.begin() as c:
+        c.execute(
+            text("""INSERT INTO users(id,email,username,first_name,middle_name,last_name)
+        VALUES(:id,:email,:name,'А','Б','В')"""),
+            [
+                dict(
+                    id=u,
+                    email=f"{u}@example.test",
+                    name="".join(
+                        secrets.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(3)
+                    )
+                    + f"{i:04d}",
+                )
+                for i, u in enumerate(ids)
+            ],
+        )
+        c.execute(
+            text("""INSERT INTO sessions(user_id,token_digest,csrf_digest,expires_at)
+        VALUES(:u,:t,:csrf,now()+interval '1 hour')"""),
+            [dict(u=u, t=digest(t), csrf=digest(csrf)) for u, t in zip(ids, tokens)],
+        )
+        c.execute(
+            text("""INSERT INTO groups(id,name,default_voice_id,default_source_mode,default_target_count)
+        VALUES(:g,'Проверка','woman','manual',100)"""),
+            {"g": g},
+        )
+        c.execute(
+            text("INSERT INTO memberships(group_id,user_id,role) VALUES(:g,:u,:role)"),
+            [
+                dict(g=g, u=u, role="member" if i else "owner")
+                for i, u in enumerate(ids)
+            ],
+        )
+        for e in events:
+            p = dict(g=g, u=ids[0], e=e, excluded=ids[-1])
+            c.execute(
+                text("""INSERT INTO events(id,group_id,created_by,title,target_count,source_mode,status,starts_at,ends_at,voice_id,model_revision,audio_mode)
+            VALUES(:e,:g,:u,'Празник',100,'manual','scheduled',now()-interval '1 minute',now()+interval '1 hour','woman','test','text_only')"""),
+                p,
+            )
+            c.execute(
+                text(
+                    "INSERT INTO event_participants SELECT :e,user_id,group_id FROM memberships WHERE group_id=:g AND user_id<>:excluded"
+                ),
+                p,
+            )
+            c.execute(
+                text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
+            SELECT :e,:g,:u,'Текст '||i,'Текст '||i,'текст '||i FROM generate_series(1,100) i"""),
+                p,
+            )
+    try:
+        yield (
+            events,
+            [
+                {
+                    "Origin": origin,
+                    "Cookie": f"session={t}; csrf={csrf}",
+                    "X-CSRF-Token": csrf,
+                }
+                for t in tokens
+            ],
+            ids,
+        )
+    finally:
+        with engine.begin() as c:
+            for table, field in [
+                ("events", "group_id"),
+                ("memberships", "group_id"),
+                ("groups", "id"),
+            ]:
+                c.execute(text(f"DELETE FROM {table} WHERE {field}=:g"), {"g": g})
+            c.execute(text("DELETE FROM users WHERE id=ANY(:ids)"), {"ids": ids})
+
+
+async def burst(url, headers):
+    async with httpx.AsyncClient(timeout=45, trust_env=False) as client:
+        barrier = asyncio.Barrier(100)
+
+        async def send(h):
+            await barrier.wait()
+            start = time.perf_counter()
+            r = await client.post(url, headers=h, json={})
+            return r, (time.perf_counter() - start) * 1000
+
+        return await asyncio.gather(*(send(h) for h in headers))
+
+
+def test_concurrent_draws():
+    with (
+        fixture() as (events, headers, ids),
+        server() as base,
+        httpx.Client(trust_env=False) as c,
+    ):
+        for e, n in zip(events, [1, 100]):
+            url = f"{base}/events/{e}"
+            assert c.get(url + "/me", headers=headers[-1]).status_code == 404
+            assert (
+                c.post(
+                    url + "/draw", headers=headers[0], json={"user_id": str(ids[1])}
+                ).status_code
+                == 422
+            )
+            results = asyncio.run(
+                burst(url + "/draw", [headers[i % n] for i in range(100)])
+            )
+            codes = [r.status_code for r, _ in results]
+            assert codes.count(201) == n and codes.count(200) == 100 - n, codes
+            assert len({r.json()["display_text"] for r, _ in results}) == n
+            with engine.begin() as conn:
+                counts = conn.execute(
+                    text(
+                        "SELECT count(*),count(distinct user_id),count(distinct fortune_id) FROM draws WHERE event_id=:e"
+                    ),
+                    {"e": e},
+                ).one()
+                assert tuple(counts) == (n, n, n)
+                conn.execute(
+                    text(
+                        "UPDATE events SET ends_at=now()-interval '1 second' WHERE id=:e"
+                    ),
+                    {"e": e},
+                )
+            print(
+                f"100 requests, DB rows/users/fortunes={counts}, 201={n}, 200={100 - n}, p95={sorted(ms for _, ms in results)[94]:.1f}ms"
+            )
+            original = results[0][0].json()
+            assert original["author_username"] and original["audio_url"] is None
+            assert c.get(url + "/me", headers=headers[0]).json()["result"] == original
+            assert c.post(url + "/draw", headers=headers[0], json={}).json() == original
+            if n == 1:
+                assert (
+                    c.post(url + "/draw", headers=headers[1], json={}).status_code
+                    == 409
+                )
+        assert len(c.get(base + "/history", headers=headers[0]).json()) == 2
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE events SET closed_at=now()-interval '91 days',purge_after=now()-interval '1 day' WHERE id=:e"
+                ),
+                {"e": e},
+            )
+        assert c.get(url + "/me", headers=headers[0]).status_code == 404
+        assert len(c.get(base + "/history", headers=headers[0]).json()) == 1
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE memberships SET status='removed' WHERE user_id=:u"),
+                {"u": ids[1]},
+            )
+        assert (
+            c.get(f"{base}/events/{events[0]}/me", headers=headers[1]).status_code
+            == 404
+        )

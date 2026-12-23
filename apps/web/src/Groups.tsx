@@ -56,10 +56,15 @@ export function Dashboard({ username }: { username: string }) {
     <>
       <div className="row spread">
         <h1>Моите групи</h1>
-        <Link className="link" to="/invitations">
-          <Mail />
-          Покани {inbox.data?.length ?? "…"}
-        </Link>
+        <div className="row">
+          <Link className="link" to="/history">
+            Моите късмети
+          </Link>
+          <Link className="link" to="/invitations">
+            <Mail />
+            Покани {inbox.data?.length ?? "…"}
+          </Link>
+        </div>
       </div>
       <div className="banner stack">
         <div className="row">

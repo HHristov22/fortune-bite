@@ -68,5 +68,31 @@ test("three independent members", async ({ browser }) => {
   await button(m, "Заключи и подготви").click();
   await button(m, "Публикувай сега").click();
   await expect(m.getByText("Тегленето е отворено")).toBeVisible();
+
+  const manage = m.url();
+  await link(m, "Моят късмет").click();
+  await Promise.all([h.reload(), y.reload()]);
+  const results = new Set<string>();
+  for (const p of [h, m, y]) {
+    await button(p, "Изтегли късмет").click();
+    const result = await p.locator("blockquote").innerText({ timeout: 5000 });
+    results.add(result);
+    await expect(p.locator(".strip b")).toHaveText(
+      /^От (@[a-z]{3}\d{4}|FortuneBite)$/,
+    );
+    await p
+      .locator(".reveal")
+      .evaluate(async (el) =>
+        Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)),
+      );
+    await snap(p, "result" + p.viewportSize()!.width);
+    await p.reload();
+    await expect(p.locator("blockquote")).toHaveText(result);
+    await p.goto("/history");
+    await expect(p.locator("blockquote")).toHaveText(result);
+  }
+  expect(results.size).toBe(3);
+  await m.goto(manage);
+  await expect(m.getByText("Изтеглили 3 от 3")).toBeVisible();
   await Promise.all([m, h, y].map((p) => p.close()));
 });
