@@ -16,7 +16,7 @@ import { LogOut, UserRound } from "lucide-react";
 import { api, ApiError, client, useAction } from "./api";
 import { Auth, Home } from "./Auth";
 import { Clipboard, Feedback, Modal } from "./ui";
-import { Cookie } from "./Cookie";
+import { Logo } from "./Logo";
 import "@fontsource-variable/bitter";
 import "@fontsource-variable/manrope";
 import "./styles.css";
@@ -91,8 +91,7 @@ function App() {
       <header>
         <nav className="wrap row spread">
           <Link className="brand" to="/groups">
-            <Cookie />
-            FortuneBite
+            <Logo compact />
           </Link>
           <div className="row">
             <button className="quiet" onClick={() => setProfile(true)}>

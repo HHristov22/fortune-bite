@@ -8,16 +8,15 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { api, ApiError, client } from "./api";
 import { Back, Feedback } from "./ui";
 import { Winter } from "./Winter";
-import { Cookie } from "./Cookie";
+import { Logo } from "./Logo";
 
 export function Home() {
   return (
     <main className="welcome">
       <Winter />
       <div className="intro">
-        <Cookie />
         <h1>
-          Fortune<span>Bite</span>
+          <Logo />
         </h1>
         <p className="tagline">One bite. One fortune.</p>
         <p className="motto">Коледни късмети</p>

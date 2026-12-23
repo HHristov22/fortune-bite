@@ -86,10 +86,6 @@ nav {
   align-items: center;
   font-weight: 700;
 }
-.brand .cookie {
-  width: 3.7rem;
-  margin-left: -0.6rem;
-}
 button,
 .btn,
 .link {
@@ -293,22 +289,10 @@ textarea {
   width: 100%;
   padding-bottom: 3vh;
 }
-.intro h1 {
-  font-size: clamp(2.35rem, 11.8vw, 5.25rem);
-  font-weight: 670;
-  letter-spacing: -0.063em;
-}
-.intro h1 span {
-  color: var(--color-clay);
-}
 .cookie {
   display: block;
   width: min(100%, 21rem);
   margin-inline: auto;
-}
-.intro .cookie {
-  width: min(80vw, 38svh, 22rem);
-  margin-bottom: 1.2rem;
 }
 .tagline {
   font-weight: 610;
@@ -521,12 +505,6 @@ progress::-moz-progress-bar {
   container-type: inline-size;
   min-width: 0;
 }
-.intro h1 {
-  font-size: min(14cqw, 5.25rem);
-}
-.intro .cookie {
-  max-width: 100%;
-}
 .actions {
   flex-wrap: wrap;
 }
@@ -548,17 +526,6 @@ progress::-moz-progress-bar {
   color: #fff7df;
   padding-block: 4.7rem 12svh;
   text-shadow: 0 3px 20px #021d1870;
-}
-.intro h1 span {
-  color: #ffd180;
-}
-.intro h1 {
-  font-size: min(14cqw, 10svh, 6.1rem);
-}
-.intro .cookie {
-  width: min(72vw, 36svh, 21rem);
-  margin-bottom: 0.65rem;
-  filter: drop-shadow(0 9px 16px #011b1855);
 }
 .intro .tagline {
   color: #fff6e3;
@@ -646,12 +613,6 @@ header .quiet:hover {
   .intro {
     padding-top: 5.5rem;
   }
-  .intro .cookie {
-    width: min(68vw, 30svh);
-  }
-  .intro h1 {
-    font-size: min(14cqw, 4rem);
-  }
   .intro .motto {
     font-size: 0.73rem;
     letter-spacing: 0.1em;
@@ -670,4 +631,18 @@ header .quiet:hover {
   .winter .lucide {
     width: 1rem;
   }
+}
+
+.banitsa-logo {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.intro h1 {
+  width: min(100%, 51svh, 29rem);
+  margin: 0 auto 1.3rem;
+  filter: drop-shadow(0 8px 14px #011b1838);
+}
+.brand .banitsa-logo {
+  width: min(13.5rem, 75vw);
 }
