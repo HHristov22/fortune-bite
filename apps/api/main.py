@@ -10,6 +10,8 @@ from starlette.exceptions import HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError
 import auth
+import groups
+from core import DB, User
 from core import authenticate, engine, fail, local, env
 
 app = FastAPI(
@@ -112,4 +114,20 @@ def ready():
 
 api = APIRouter(prefix="/api/v1", dependencies=[Depends(authenticate)])
 api.include_router(auth.router)
+api.include_router(groups.router)
+
+
+@api.get("/voices")
+def voices(db: DB, user: User):
+    return (
+        db.execute(
+            text(
+                "SELECT id,label,null AS sample_url FROM voices WHERE active ORDER BY id"
+            )
+        )
+        .mappings()
+        .all()
+    )
+
+
 app.include_router(api)

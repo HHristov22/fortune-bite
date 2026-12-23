@@ -1,3 +1,4 @@
+import { Dashboard, Inbox, Join, SettingsForm, GroupPage } from "./Groups";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import {
@@ -117,18 +118,16 @@ function App() {
         <Routes>
           <Route
             path="/groups"
-            element={
-              <>
-                <h1>Моите групи</h1>
-                <div className="row">
-                  <b>@{me.username}</b>
-                  <Clipboard value={"@" + me.username} />
-                </div>
-                <p>Приятелите ти могат да те поканят с това име.</p>
-                <section className="card">Все още нямаш група.</section>
-              </>
-            }
+            element={<Dashboard username={me.username} />}
           />
+          <Route path="/groups/new" element={<SettingsForm />} />
+          <Route path="/groups/join" element={<Join />} />
+          <Route path="/groups/:groupId" element={<GroupPage />} />
+          <Route
+            path="/groups/:groupId/manage"
+            element={<GroupPage manage />}
+          />
+          <Route path="/invitations" element={<Inbox />} />
           <Route path="*" element={<Navigate to="/groups" replace />} />
         </Routes>
       </main>

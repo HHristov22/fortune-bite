@@ -135,6 +135,8 @@ def protect(request: Request):
 def authenticate(request: Request, db: DB):
     request.state.user = session_user(request, db)
     protect(request)
+    # Release the session lookup connection before dispatching the sync endpoint.
+    db.commit()
 
 
 def current_user(request: Request):

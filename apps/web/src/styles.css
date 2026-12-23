@@ -342,3 +342,56 @@ textarea {
     transition: none !important;
   }
 }
+.narrow {
+  width: 100%;
+  max-width: 34rem;
+}
+.banner {
+  background: linear-gradient(112deg, #f8eaca, #ffefdf);
+  border-radius: 1.55rem;
+  padding: clamp(1.25rem, 3vw, 2rem);
+  gap: 0.6rem;
+}
+.tiles,
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 1.25rem;
+}
+.tile {
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+.tile:hover {
+  border-color: var(--color-clay);
+  box-shadow: 0 10px 24px #4e381c11;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  background: #edf3e6;
+  color: #285642;
+  border-radius: 1rem;
+  padding: 0.25rem 0.7rem;
+  font-weight: 680;
+}
+.columns {
+  align-items: start;
+  grid-template-columns: 1fr;
+}
+.entry {
+  border-top: 1px solid var(--rule);
+  padding-top: 1rem;
+}
+@media (min-width: 820px) {
+  .columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 480px) {
+  .banner .btn {
+    width: 100%;
+  }
+}

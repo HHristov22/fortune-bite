@@ -1,0 +1,174 @@
+"""Integration tests with real transactions, isolated household and controlled identity."""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from secrets import choice, randbelow
+from string import ascii_lowercase
+from threading import Barrier
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+
+import core
+import groups
+
+
+def race(*calls):
+    barrier = Barrier(len(calls))
+
+    def run(call):
+        barrier.wait(timeout=10)
+        return call().status_code
+
+    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+        return sorted(pool.map(run, calls))
+
+
+@contextmanager
+def household(*routers):
+    assert core.local
+    identities = {}
+    with core.engine.begin() as conn:
+        for actor in ["maria", "hristo", "yana", "outsider", "guest"]:
+            name = (
+                "".join(choice(ascii_lowercase) for _ in range(3))
+                + f"{randbelow(10000):04d}"
+            )
+            identities[actor] = dict(
+                conn.execute(
+                    text("""INSERT INTO users(email,first_name,middle_name,last_name,username)
+                VALUES(:email,'Тест','Примерен','Потребител',:username) RETURNING id,username"""),
+                    {"email": f"{uuid4()}@example.test", "username": name},
+                )
+                .mappings()
+                .one()
+            )
+    app = FastAPI()
+    app.include_router(groups.router)
+    for router in routers:
+        app.include_router(router)
+
+    def identity(request: Request):
+        return identities[request.headers["actor"]]
+
+    app.dependency_overrides[core.current_user] = identity
+    clients = {actor: TestClient(app, headers={"actor": actor}) for actor in identities}
+    try:
+        yield clients, identities
+    finally:
+        for client in clients.values():
+            client.close()
+        with core.engine.begin() as conn:
+            users = [row["id"] for row in identities.values()]
+            gids = (
+                conn.execute(
+                    text(
+                        "SELECT group_id FROM memberships WHERE user_id=ANY(:users) AND role='owner'"
+                    ),
+                    {"users": users},
+                )
+                .scalars()
+                .all()
+            )
+            for table in [
+                "audit_log",
+                "events",
+                "personal_invites",
+                "invites",
+                "memberships",
+            ]:
+                conn.execute(
+                    text(f"DELETE FROM {table} WHERE group_id=ANY(:gids)"),
+                    {"gids": gids},
+                )
+            conn.execute(text("DELETE FROM groups WHERE id=ANY(:gids)"), {"gids": gids})
+            conn.execute(
+                text("DELETE FROM users WHERE id=ANY(:users)"), {"users": users}
+            )
+
+
+@pytest.fixture
+def family():
+    with household() as data:
+        yield data
+
+
+def test_private_invitations_and_roles(family):
+    clients, users = family
+    owner, member, target = clients["maria"], clients["hristo"], clients["yana"]
+    group = owner.post("/groups", json={"name": "Христови"}).json()
+    path = f"/groups/{group['id']}"
+    assert group["role"] == "owner"
+    assert target.get(path).status_code == 404
+    assert "code" not in owner.get(path).json()
+    assert member.post("/groups/join", json={"code": group["code"]}).status_code == 200
+    assert member.get(path + "/members").status_code == 403
+    assert member.patch(path, json={"name": "Чужда"}).status_code == 403
+
+    def invite(name):
+        return member.post(path + "/invitations", json={"username": name})
+
+    assert invite("@ana").status_code == 422
+    assert invite(users["hristo"]["username"]).status_code == 409
+    name = "@" + users["yana"]["username"].upper()
+    invitation = invite(name).json()
+    assert invite(name).status_code == 409
+    inbox = target.get("/invitations").json()
+    assert len(inbox) == 1 and inbox[0]["invited_by"] == users["hristo"]["username"]
+    action = "/invitations/" + invitation["id"]
+    assert owner.post(action + "/accept").status_code == 404
+    assert target.post(action + "/decline").status_code == 204
+    assert target.get(path).status_code == 404
+    action = "/invitations/" + invite(name).json()["id"] + "/accept"
+    assert target.post(action).status_code == 200
+    assert target.post(action).status_code == 409
+    assert len(owner.get(path + "/members").json()) == 3
+    target_url = path + "/members/" + str(users["yana"]["id"])
+    assert owner.patch(target_url, json={"action": "promote"}).status_code == 204
+    assert target.patch(path, json={"name": "Семейство"}).status_code == 200
+    assert target.patch(target_url, json={"action": "demote"}).status_code == 403
+    assert owner.patch(target_url, json={"action": "demote"}).status_code == 204
+    assert owner.patch(target_url, json={"action": "remove"}).status_code == 204
+    assert target.get(path).status_code == 404
+
+
+def test_code_limits_and_invite_race(family):
+    clients, users = family
+    owner, member, target = clients["maria"], clients["hristo"], clients["yana"]
+    group = owner.post("/groups", json={"name": "Семейство"}).json()
+    path = "/groups/" + group["id"]
+    code = owner.post(path + "/codes", json={"max_uses": 1}).json()
+
+    def join(client, token):
+        return client.post("/groups/join", json={"code": token})
+
+    assert join(member, code["code"]).status_code == 200
+    assert join(member, code["code"]).status_code == 200
+    assert join(target, code["code"]).status_code == 409
+    assert owner.get(path + "/codes").json()[0]["uses"] == 1
+    assert owner.delete(path + "/codes/" + code["id"]).status_code == 204
+    assert join(member, code["code"]).status_code == 409
+    expired = owner.post(path + "/codes", json={}).json()
+    with core.engine.begin() as conn:
+        conn.execute(
+            text("""UPDATE invites SET created_at=now()-interval '2 days',expires_at=now()-interval '1 day'
+            WHERE id=:i"""),
+            {"i": expired["id"]},
+        )
+    assert join(target, expired["code"]).status_code == 409
+    invite = member.post(
+        path + "/invitations", json={"username": users["yana"]["username"]}
+    ).json()
+    statuses = race(
+        lambda: join(target, group["code"]),
+        lambda: target.post("/invitations/" + invite["id"] + "/accept"),
+    )
+    assert statuses in ([200, 200], [200, 409])
+    assert target.get("/invitations").json() == []
+    assert target.get(path).json()["role"] == "member"
+    assert len(owner.get(path + "/members").json()) == 3
+    second = target.post("/groups", json={"name": "Втора"}).json()
+    assert second["role"] == "owner" and len(target.get("/groups").json()) == 2
