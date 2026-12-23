@@ -1,0 +1,365 @@
+"""Event audio orchestration and authenticated byte serving. No model or FFmpeg here."""
+
+import hashlib
+import json
+import os
+import re
+import unicodedata
+from uuid import UUID
+
+from botocore.exceptions import BotoCoreError, ClientError
+from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import text
+
+import audio_store as store
+from core import DB, User, fail
+
+router = APIRouter()
+MODEL_REVISION = "0aaccbe5fecad26040336184acaf0697d750bde0" + (
+    "-small" if os.getenv("SMALL", "1") == "1" else "-full"
+)
+PROFILE = "mp3-96k-mono-v1"
+STORAGE_ERRORS = (OSError, BotoCoreError, ClientError, RuntimeError, KeyError)
+
+
+def fingerprint(row):
+    values = [
+        str(row["event_id"]),
+        str(row["fortune_id"]),
+        row["content_version"],
+        unicodedata.normalize("NFC", row["spoken_text"]),
+        row["voice_id"],
+        row["model_revision"],
+        format(row["speed"], ".2f"),
+        format(row["melody"], ".2f"),
+        PROFILE,
+    ]
+    return hashlib.sha256(
+        json.dumps(values, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def versions(db, e, fortune_id=None):
+    return (
+        db.execute(
+            text(
+                """
+      select f.event_id,f.id fortune_id,f.spoken_text,f.content_version,
+             e.voice_id,e.model_revision,e.speed,e.melody,
+             a.fingerprint,a.status,a.object_key,a.id asset_id,j.last_error_code
+      from events e join fortunes f on e.id=f.event_id
+      left join audio_assets a on a.event_id=e.id and a.fortune_id=f.id and a.status<>'obsolete'
+      left join jobs j on j.asset_id=a.id where e.id=:e
+    """
+                + (" and f.id=:f" if fortune_id else "")
+            ),
+            {"e": e, "f": fortune_id},
+        )
+        .mappings()
+        .all()
+    )
+
+
+def locally_present(key):
+    # Outside development the database is authoritative. Never call S3 under a row lock.
+    if os.getenv("STORAGE_BACKEND") != "local":
+        return True
+    try:
+        return 0 < store.size(key) <= store.MAX_BYTES
+    except STORAGE_ERRORS:
+        return False
+
+
+def ready(db, e):
+    target = db.scalar(text("select target_count from events where id=:e"), {"e": e})
+    rows = versions(db, e)
+    return len(rows) == target and all(
+        r.status == "ready"
+        and r.fingerprint == fingerprint(r)
+        and locally_present(r.object_key)
+        for r in rows
+    )
+
+
+def reset(db, asset):
+    db.execute(
+        text(
+            "update audio_assets set status='pending', object_key=null, duration_ms=null where id=:a"
+        ),
+        {"a": asset},
+    )
+    db.execute(
+        text("""
+      insert into jobs(asset_id) values(:a)
+      on conflict(asset_id) do update set status='queued',attempts=0,run_after=now(),
+        lease_token=null,lease_until=null,last_error_code=null,updated_at=now()
+    """),
+        {"a": asset},
+    )
+
+
+def invalidate(db, e):
+    db.execute(
+        text("""
+      with old as (update audio_assets set status='obsolete' where event_id=:e and status<>'obsolete' returning id)
+      update jobs set status='cancelled',lease_token=null,lease_until=null,updated_at=now()
+      where asset_id in (select id from old) and status in ('queued','running')
+    """),
+        {"e": e},
+    )
+
+
+def enqueue(db, e):
+    # Caller already holds the event lock. No network calls under this lock.
+    group = db.scalar(text("select group_id from events where id=:e"), {"e": e})
+    db.execute(
+        text("select pg_advisory_xact_lock(hashtextextended(:k,0))"),
+        {"k": "audio:" + str(group)},
+    )
+    pending = db.scalar(
+        text("""select count(*) from audio_assets a join events e on e.id=a.event_id
+            where e.group_id=:g and e.id<>:e and a.status='pending'"""),
+        {"g": group, "e": e},
+    )
+    rows = versions(db, e)
+    if pending + len(rows) > 1000:
+        fail(429, "queue_full", "Изчакай подготовката на другите празници.")
+    invalidate(db, e)
+    for row in rows:
+        if row.model_revision != MODEL_REVISION:
+            fail(409, "model_version", "Моделът за този празник е недостъпен.")
+        asset = db.execute(
+            text("""
+          insert into audio_assets(event_id,fortune_id,fingerprint) values(:e,:f,:fp)
+          on conflict(event_id,fortune_id,fingerprint) do update
+            set status=case when audio_assets.object_key is not null then 'ready' else 'pending' end
+          returning id,status,object_key
+        """),
+            {"e": e, "f": row.fortune_id, "fp": fingerprint(row)},
+        ).one()
+        if asset.status != "ready" or not locally_present(asset.object_key):
+            reset(db, asset.id)
+    return ready(db, e)
+
+
+def sample_key(voice):
+    return f"sample-{MODEL_REVISION}-{PROFILE}-{voice}.mp3"
+
+
+def serve(request, key, missing=None):
+    try:
+        total = store.size(key)
+        if not 0 < total <= store.MAX_BYTES:
+            raise FileNotFoundError
+        headers = {
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        }
+        start, end = 0, total - 1
+        span = request.headers.get("Range")
+        if span is not None:
+            match = re.fullmatch(r"bytes=([0-9]{0,15})-([0-9]{0,15})", span)
+            if not match or not any(match.groups()):
+                return Response(
+                    status_code=416, headers={"Content-Range": f"bytes */{total}"}
+                )
+            left, right = match.groups()
+            if left:
+                start = int(left)
+                if right:
+                    end = min(end, int(right))
+            else:
+                start = max(0, total - int(right))
+            if start > end:
+                return Response(
+                    status_code=416, headers={"Content-Range": f"bytes */{total}"}
+                )
+            headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+        data = store.read(key, start, end)
+        if len(data) != end - start + 1:
+            raise OSError
+        return Response(
+            data, 206 if span else 200, headers=headers, media_type="audio/mpeg"
+        )
+    except FileNotFoundError:
+        if missing:
+            missing()
+    except STORAGE_ERRORS:
+        pass
+    fail(503, "audio_unavailable", "Записът временно не е достъпен.")
+
+
+class Voice(BaseModel):
+    id: str
+    label: str
+    sample_url: str | None
+
+
+@router.get("/voices")
+def voices(db: DB, user: User) -> list[Voice]:
+    rows = db.execute(
+        text("select id,label from voices where active order by id")
+    ).all()
+    result = []
+    try:
+        samples = store.samples()
+    except STORAGE_ERRORS:
+        samples = set()
+    for row in rows:
+        available = sample_key(row.id) in samples
+        result.append(
+            Voice(
+                id=row.id,
+                label=row.label,
+                sample_url=f"/api/v1/voices/{row.id}/sample" if available else None,
+            )
+        )
+    return result
+
+
+@router.get("/voices/{v}/sample", response_class=Response)
+def sample(v: str, request: Request, db: DB, user: User):
+    if not db.scalar(text("select active from voices where id=:v"), {"v": v}):
+        fail(404, "voice_missing", "Няма такъв глас.")
+    return serve(request, sample_key(v))
+
+
+def host(db, e, user, lock=False):
+    row = (
+        db.execute(
+            text(
+                """select e.* from events e join memberships m on m.group_id=e.group_id
+        join groups g on g.id=e.group_id where e.id=:e and m.user_id=:u and m.status='active'
+        and m.role in ('owner','admin') and g.archived_at is null
+        and coalesce(e.purge_after,e.ends_at+interval '2160 hours','infinity')>clock_timestamp()"""
+                + (" for update of e" if lock else "")
+            ),
+            {"e": e, "u": user["id"]},
+        )
+        .mappings()
+        .first()
+    )
+    if not row:
+        fail(404, "event_missing", "Няма такъв празник.")
+    return row
+
+
+class Item(BaseModel):
+    fortune_id: UUID
+    status: str
+    error_code: str | None
+    preview_url: str | None
+
+
+class Preparation(BaseModel):
+    version: int
+    status: str
+    total: int
+    ready: int
+    failed: int
+    items: list[Item]
+
+
+@router.get("/events/{e}/preparation")
+def preparation(e: UUID, db: DB, user: User) -> Preparation:
+    event = host(db, e, user)
+    items = []
+    for r in versions(db, e):
+        status = r.status if r.fingerprint == fingerprint(r) else "missing"
+        url = (
+            f"/api/v1/events/{e}/fortunes/{r.fortune_id}/preview"
+            if status == "ready"
+            else None
+        )
+        items.append(
+            Item(
+                fortune_id=r.fortune_id,
+                status=status,
+                error_code=r.last_error_code,
+                preview_url=url,
+            )
+        )
+    return Preparation(
+        version=event.version,
+        status=event.status,
+        total=event.target_count,
+        ready=sum(i.status == "ready" for i in items),
+        failed=sum(i.status == "failed" for i in items),
+        items=items,
+    )
+
+
+class Retry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+@router.post("/events/{e}/fortunes/{f}/retry", status_code=202)
+def retry(e: UUID, f: UUID, db: DB, user: User, body: Retry):
+    event = host(db, e, user, True)
+    for r in versions(db, e):
+        if (
+            event.status in ("preparing", "ready", "scheduled", "open", "closed")
+            and r.fortune_id == f
+            and r.status == "failed"
+            and r.fingerprint == fingerprint(r)
+        ):
+            reset(db, r.asset_id)
+            return {"status": "queued"}
+    fail(409, "stale_job", "Няма актуална неуспешна задача.")
+
+
+def playback(db, e, f, request):
+    for row in versions(db, e, f):
+        if (
+            row.fortune_id == f
+            and row.status == "ready"
+            and row.fingerprint == fingerprint(row)
+        ):
+
+            def repair(row=row):
+                db.execute(
+                    text("select id from events where id=:e for update"), {"e": e}
+                )
+                if db.scalar(
+                    text(
+                        "select id from audio_assets where id=:a and status='ready' and object_key=:k for update"
+                    ),
+                    {"a": row.asset_id, "k": row.object_key},
+                ):
+                    reset(db, row.asset_id)
+                    db.execute(
+                        text(
+                            "update events set status='preparing',version=version+1 where id=:e and status='ready'"
+                        ),
+                        {"e": e},
+                    )
+                    db.commit()
+
+            return serve(request, row.object_key, repair)
+    fail(404, "audio_missing", "Няма готов запис.")
+
+
+@router.get("/events/{e}/fortunes/{f}/preview", response_class=Response)
+def preview(e: UUID, f: UUID, request: Request, db: DB, user: User):
+    host(db, e, user)
+    return playback(db, e, f, request)
+
+
+@router.get("/events/{e}/me/audio", response_class=Response)
+def mine(e: UUID, request: Request, db: DB, user: User):
+    f = db.scalar(
+        text("""
+        select d.fortune_id from draws d join events e on e.id=d.event_id
+        join memberships m on m.group_id=e.group_id and m.user_id=d.user_id
+        join groups g on g.id=e.group_id
+        where d.event_id=:e and d.user_id=:u and m.status='active' and g.archived_at is null
+          and e.audio_mode='required' and e.status in ('open','closed','scheduled')
+          and coalesce(e.purge_after,e.ends_at+interval '2160 hours','infinity')>clock_timestamp()
+    """),
+        {"e": e, "u": user["id"]},
+    )
+    if not f:
+        fail(404, "audio_missing", "Няма такъв запис.")
+    return playback(db, e, f, request)

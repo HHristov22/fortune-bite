@@ -1,0 +1,146 @@
+import { useEffect, useRef, useState } from "react";
+import { Volume2, Pause } from "lucide-react";
+import { api, useAction, useData } from "./api";
+import { Feedback } from "./ui";
+
+type Voice = { id: string; label: string; sample_url: string | null };
+type Item = { fortune_id: string; status: string; preview_url: string | null };
+type Preparation = {
+  ready: number;
+  total: number;
+  failed: number;
+  items: Item[];
+};
+let active: HTMLAudioElement | undefined;
+export function Listen({ url, label }: { url: string; label: string }) {
+  const ref = useRef<HTMLAudioElement>(null);
+  const [state, set] = useState<"idle" | "playing" | "ended" | "error">("idle");
+  useEffect(() => {
+    const audio = ref.current!;
+    return () => {
+      if (active === audio) active = undefined;
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+    };
+  }, []);
+  async function toggle() {
+    const audio = ref.current!;
+    if (!audio.paused) {
+      audio.pause();
+      return;
+    }
+    active?.pause();
+    active = audio;
+    if (state === "error") {
+      audio.load();
+      set("idle");
+    }
+    try {
+      await audio.play();
+    } catch {
+      set("error");
+    }
+  }
+  return (
+    <div>
+      <audio
+        ref={ref}
+        src={url}
+        preload="none"
+        onPlaying={() => set("playing")}
+        onPause={() => set((last) => (last === "playing" ? "idle" : last))}
+        onEnded={() => set("ended")}
+        onError={() => set("error")}
+      />
+      <button type="button" className="secondary" onClick={toggle}>
+        {state === "playing" ? (
+          <>
+            <Pause />
+            Пауза
+          </>
+        ) : (
+          <>
+            <Volume2 />
+            {state === "ended"
+              ? "Чуй отново"
+              : state === "error"
+                ? "Опитай отново"
+                : label}
+          </>
+        )}
+      </button>
+      {state === "error" && (
+        <p role="alert" className="error">
+          Записът не е достъпен в момента.
+        </p>
+      )}
+    </div>
+  );
+}
+export function VoicePicker({ initial }: { initial: string }) {
+  const voices = useData<Voice[]>("/voices");
+  const [value, set] = useState(initial);
+  const sample = voices.data?.find((v) => v.id === value)?.sample_url;
+  return (
+    <>
+      <label>
+        Глас
+        <select
+          name="voice_id"
+          required
+          value={value}
+          onChange={(ev) => set(ev.target.value)}
+        >
+          {voices.data?.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <Feedback error={voices.error} busy={voices.isPending} />
+      {sample ? (
+        <Listen key={sample} url={sample} label="Чуй пример" />
+      ) : (
+        voices.data && <p>Все още няма примерен запис за този глас.</p>
+      )}
+    </>
+  );
+}
+export function usePreparation(base: string, enabled: boolean, poll: boolean) {
+  return useData<Preparation>(
+    base + "/preparation",
+    poll ? 3000 : undefined,
+    enabled,
+  );
+}
+export function Recording({ item, base }: { item: Item; base: string }) {
+  const retry = useAction(() =>
+    api(base + "/fortunes/" + item.fortune_id + "/retry", "POST", {}),
+  );
+  if (item.preview_url)
+    return (
+      <div className="mt-3">
+        <Listen
+          url={item.preview_url}
+          key={item.preview_url}
+          label="Чуй записа"
+        />
+      </div>
+    );
+  return item.status === "failed" ? (
+    <div>
+      <p>Записът не бе създаден.</p>
+      <Feedback error={retry.error} />
+      <button
+        type="button"
+        className="secondary"
+        disabled={retry.isPending}
+        onClick={() => retry.mutate(undefined)}
+      >
+        Опитай отново
+      </button>
+    </div>
+  ) : null;
+}

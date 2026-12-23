@@ -6,6 +6,8 @@ test("three independent members", async ({ browser }) => {
       browser.newPage({ viewport: { width, height: 860 } }),
     ),
   );
+  const audio = process.env.E2E_VOICE === "1";
+  if (audio) test.setTimeout(150000);
   const id = Date.now() + "@example.test";
   await account(m, "m" + id, ["Мария", "Петрова", "Христова"]);
   await account(h, "h" + id, ["Христо", "Кирилов", "Христов"]);
@@ -13,6 +15,11 @@ test("three independent members", async ({ browser }) => {
   await link(m, "Създай група").click();
   await m.getByLabel("Име на групата").fill("Христови");
   await m.getByLabel("Брой късмети").fill("4");
+  if (audio) {
+    await button(m, "Чуй пример").click();
+    await expect(button(m, "Пауза")).toBeVisible();
+    await button(m, "Пауза").click();
+  }
   await button(m, "Създай").click();
   const code = await m.locator("dialog strong").innerText({ timeout: 5000 });
   await button(m, "Готово").click();
@@ -37,7 +44,7 @@ test("three independent members", async ({ browser }) => {
   await link(m, "Нов празник").click();
   await m.getByLabel("Заглавие").fill("Нова година");
   await button(m, "Създай чернова").click();
-  await m.getByLabel("Звук").selectOption("text_only");
+  if (!audio) await m.getByLabel("Звук").selectOption("text_only");
   await m
     .getByLabel("Край на тегленето")
     .fill(new Date(Date.now() + 86400000).toISOString().slice(0, 16));
@@ -66,6 +73,12 @@ test("three independent members", async ({ browser }) => {
   await expect(m.getByText("4 от 4")).toBeVisible();
   await snap(m, "manage");
   await button(m, "Заключи и подготви").click();
+  if (audio) {
+    await expect(m.getByText(/Готови 4 от 4 записа/)).toBeVisible({
+      timeout: 90000,
+    });
+    await snap(m, "audio");
+  }
   await button(m, "Публикувай сега").click();
   await expect(m.getByText("Тегленето е отворено")).toBeVisible();
 
@@ -86,6 +99,12 @@ test("three independent members", async ({ browser }) => {
         Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)),
       );
     await snap(p, "result" + p.viewportSize()!.width);
+    if (audio && p === y) {
+      await button(p, "Чуй късмета").click();
+      await expect(button(p, "Чуй отново")).toBeVisible({ timeout: 20000 });
+      await button(p, "Чуй отново").click();
+      await expect(button(p, "Пауза")).toBeVisible();
+    }
     await p.reload();
     await expect(p.locator("blockquote")).toHaveText(result);
     await p.goto("/history");

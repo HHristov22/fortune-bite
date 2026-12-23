@@ -1,0 +1,13 @@
+FROM ghcr.io/astral-sh/uv:0.11.6 AS uv
+FROM python:3.12-slim
+COPY --from=uv /uv /usr/local/bin/uv
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 APP_ENV=production
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+    && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 1000 runner
+WORKDIR /opt/fortune/apps/api
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project --no-cache
+COPY core.py audio.py audio_store.py audio_worker.py ./
+USER runner
+ENTRYPOINT ["/opt/fortune/apps/api/.venv/bin/python", "-m", "audio_worker"]
+CMD ["run"]

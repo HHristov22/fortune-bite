@@ -1,0 +1,133 @@
+"""Private, bounded MP3 storage. Keys are generated only by the worker."""
+
+import os
+import tempfile
+from datetime import UTC, datetime
+from functools import lru_cache
+from pathlib import Path
+
+import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
+
+MAX_BYTES = 3_000_000
+PREFIX = "fortunebite/"
+
+
+def local():
+    backend = os.getenv("STORAGE_BACKEND", "local")
+    if (
+        backend == "local"
+        and os.getenv("APP_ENV", "development") in ("development", "test")
+        and not os.getenv("VERCEL")
+    ):
+        return True
+    if backend != "s3":
+        raise RuntimeError("Private S3 storage required")
+    return False
+
+
+def directory():
+    return Path(os.getenv("AUDIO_DIR", "./private/audio")).resolve()
+
+
+@lru_cache
+def remote():
+    return boto3.client(
+        "s3",
+        endpoint_url=os.getenv("S3_ENDPOINT_URL") or os.getenv("S3_ENDPOINT"),
+        region_name=os.getenv("S3_REGION") or os.getenv("AWS_REGION", "eu-central-1"),
+        config=Config(connect_timeout=3, read_timeout=10, retries={"max_attempts": 2}),
+    ), os.environ["S3_BUCKET"]
+
+
+def params(key):
+    client, bucket = remote()
+    return client, {"Bucket": bucket, "Key": PREFIX + key}
+
+
+def put(key, data):
+    if not 0 < len(data) <= MAX_BYTES:
+        raise ValueError("Invalid encoded length")
+    if local():
+        root = directory()
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.NamedTemporaryFile(
+            dir=root, delete=False, prefix="upload-"
+        ) as out:
+            out.write(data)
+        os.replace(out.name, root / key)
+    else:
+        client, args = params(key)
+        client.put_object(
+            **args,
+            Body=data,
+            ContentType="audio/mpeg",
+            CacheControl="private, no-store",
+        )
+
+
+def delete(key):
+    if local():
+        (directory() / key).unlink(missing_ok=True)
+    else:
+        client, args = params(key)
+        client.delete_object(**args)
+
+
+def objects():
+    if local():
+        if directory().exists():
+            for path in directory().iterdir():
+                if path.is_file():
+                    yield path.name, datetime.fromtimestamp(path.stat().st_mtime, UTC)
+    else:
+        client, bucket = remote()
+        for page in client.get_paginator("list_objects_v2").paginate(
+            Bucket=bucket, Prefix=PREFIX
+        ):
+            for entry in page.get("Contents", []):
+                yield entry["Key"][len(PREFIX) :], entry["LastModified"]
+
+
+def size(key):
+    if local():
+        return (directory() / key).stat().st_size
+    client, args = params(key)
+    try:
+        return client.head_object(**args)["ContentLength"]
+    except ClientError as error:
+        if error.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
+            raise FileNotFoundError from None
+        raise
+
+
+def read(key, start, end):
+    if local():
+        with (directory() / key).open("rb") as stream:
+            stream.seek(start)
+            return stream.read(end - start + 1)
+    client, args = params(key)
+    stream = client.get_object(**args, Range=f"bytes={start}-{end}")["Body"]
+    try:
+        return stream.read(end - start + 1)
+    finally:
+        stream.close()
+
+
+def samples():
+    if local():
+        return {
+            p.name
+            for p in directory().glob("sample-*.mp3")
+            if 0 < p.stat().st_size <= MAX_BYTES
+        }
+    client, bucket = remote()
+    return {
+        entry["Key"][len(PREFIX) :]
+        for page in client.get_paginator("list_objects_v2").paginate(
+            Bucket=bucket, Prefix=PREFIX + "sample-"
+        )
+        for entry in page.get("Contents", [])
+        if 0 < entry["Size"] <= MAX_BYTES
+    }

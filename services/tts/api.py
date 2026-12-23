@@ -9,6 +9,8 @@ from typing import Annotated, Literal
 import unicodedata
 import wave
 
+from download import REVISION
+
 import numpy as np
 from fastapi import Depends, FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse
@@ -45,6 +47,8 @@ def load_engine():
     directory = Path(os.environ.get("MODEL_DIR", BASE / "model"))
     if not (directory / "stress_small.onnx").is_file():
         raise RuntimeError("Run python download.py before starting the API")
+    if (directory / "REVISION").read_text().strip() != REVISION:
+        raise RuntimeError("Unexpected model revision")
     return TTS(model_dir=str(directory), small=os.getenv("SMALL", "1") == "1")
 
 
@@ -107,6 +111,7 @@ def create_app(engine_factory=load_engine):
         finally:
             lock.release()
         return Response(data, media_type="audio/wav", headers={
+            "X-Model-Revision": REVISION + ("-small" if os.getenv("SMALL", "1") == "1" else "-full"),
             "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
             "Content-Disposition": 'inline; filename="fortune.wav"'})
 

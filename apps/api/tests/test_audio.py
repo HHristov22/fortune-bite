@@ -1,0 +1,272 @@
+"""Private queue tests against a temporary PostgreSQL schema and actual FFmpeg."""
+
+import io
+import os
+import subprocess
+import wave
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
+
+import audio
+import audio_store as store
+import audio_worker as worker
+import core
+import draws
+import events
+
+
+def wav(signal):
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as w:
+        w.setparams((1, 2, 24000, 0, "NONE", ""))
+        w.writeframes(signal)
+    return buffer.getvalue()
+
+
+def test_checked_conversion():
+    with pytest.raises(ValueError):
+        worker.encode(wav(bytes(2400)))
+    data, ms = worker.encode(wav(b"\x00\x40\x00\xc0" * 1200))
+    assert ms == 100 and data.startswith(b"ID3")
+
+
+@pytest.fixture
+def queue(monkeypatch, tmp_path):
+    assert core.local
+    monkeypatch.setenv("AUDIO_DIR", str(tmp_path))
+    monkeypatch.setenv("STORAGE_BACKEND", "local")
+    schema = "audio_" + uuid4().hex
+    with core.engine.begin() as conn:
+        conn.exec_driver_sql(f"create schema {schema}")
+    engine = create_engine(
+        core.engine.url, connect_args={"options": f"-c search_path={schema}"}
+    )
+    monkeypatch.setattr(core, "engine", engine)
+    monkeypatch.setattr(worker, "engine", engine)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                (
+                    Path(__file__).parents[1] / "migrations/versions/initial.sql"
+                ).read_text()
+            )
+            conn.exec_driver_sql("""
+                insert into users(email,first_name,middle_name,last_name,username) values
+                ('owner@example.test','A','B','C','abc0001'),('member@example.test','D','E','F','def0002');
+                insert into groups(name,default_voice_id,default_target_count,default_source_mode)
+                values ('Тест','woman',1,'manual');
+                insert into memberships(group_id,user_id,role)
+                select g.id,u.id,case when u.username='abc0001' then 'owner' else 'member' end
+                from groups g cross join users u;
+            """)
+            event = conn.scalar(
+                text("""insert into events(group_id,created_by,title,target_count,source_mode,voice_id,model_revision,status)
+                select group_id,user_id,'Празник',1,'manual','woman',:rev,'preparing'
+                from memberships where role='owner' returning id"""),
+                {"rev": audio.MODEL_REVISION},
+            )
+            conn.exec_driver_sql("""
+                insert into fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
+                select id,group_id,created_by,'Радост!','Радост!','радост!' from events;
+                insert into event_participants(event_id,user_id,group_id)
+                select id,created_by,group_id from events;
+            """)
+            assert not audio.enqueue(conn, event)
+            users = dict(
+                conn.execute(text("select role,user_id from memberships")).all()
+            )
+        app = FastAPI()
+        app.include_router(audio.router)
+        app.include_router(draws.router)
+        app.include_router(events.router)
+
+        def identity(request: Request):
+            return {"id": users[request.headers["actor"]]}
+
+        app.dependency_overrides[core.current_user] = identity
+        with TestClient(app, headers={"actor": "owner"}) as client:
+            yield engine, event, client
+    finally:
+        engine.dispose()
+        with engine.begin() as conn:
+            conn.exec_driver_sql(f"drop schema {schema} cascade")
+        engine.dispose()
+
+
+def test_workers_and_crash(queue):
+    engine, event, client = queue
+    with Session(engine) as first, first.begin():
+        stale = worker.claim(first)
+        with Session(engine) as second, second.begin():
+            assert worker.claim(second) is None
+    with engine.begin() as conn:
+        conn.exec_driver_sql("update jobs set lease_until=now()-interval '1 second'")
+        current = worker.claim(conn)
+        assert current["attempts"] == 1 and current["token"] != stale["token"]
+        assert not worker.finish(conn, stale, "old.mp3", 100)
+        worker.finish(conn, current, error=worker.Failure("tts_429", delay=40))
+        assert conn.scalar(
+            text("select run_after>now()+interval '39 seconds' from jobs")
+        )
+        conn.exec_driver_sql("update jobs set run_after=now()")
+        job = worker.claim(conn)
+        worker.finish(conn, job, error=worker.Failure("tts_401", True))
+        assert conn.scalar(text("select status from jobs")) == "failed"
+    path = f"/events/{event}/fortunes/{job['fortune_id']}/retry"
+    assert client.post(path, json={}, headers={"actor": "member"}).status_code == 404
+    assert client.post(path, json={}).status_code == 202
+    assert client.post(path, json={}).status_code == 409
+    with engine.begin() as conn:
+        old = worker.claim(conn)
+        audio.invalidate(conn, event)
+        conn.exec_driver_sql("update events set voice_id='man3'")
+        assert not audio.enqueue(conn, event)
+        new = worker.claim(conn)
+        assert old["fingerprint"] != new["fingerprint"]
+        conn.exec_driver_sql(
+            "update fortunes set spoken_text='Усмивки!', content_version=content_version+1"
+        )
+        assert not worker.finish(conn, new, "stale.mp3", 100)
+        assert not audio.ready(conn, event)
+        assert not audio.enqueue(conn, event)
+        assert worker.claim(conn)["fingerprint"] != new["fingerprint"]
+
+
+@pytest.mark.parametrize(
+    "real",
+    [
+        False,
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(
+                os.getenv("REAL_TTS") != "1", reason="Enable Docker and set REAL_TTS=1"
+            ),
+        ),
+    ],
+)
+def test_playback_and_recovery(queue, monkeypatch, real):
+    engine, event, client = queue
+    if not real:
+        monkeypatch.setattr(
+            worker,
+            "synthesize",
+            lambda row: worker.encode(wav(b"\x00\x40\x00\xc0" * 1200)),
+        )
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "update events set status='collecting',ends_at=now()+interval '1 day'"
+        )
+    prepared = client.post(f"/events/{event}/prepare", json={"expected_version": 1})
+    assert prepared.status_code == 202, prepared.text
+    assert worker.once()
+    assert not worker.once()
+    detail = client.get(f"/events/{event}/preparation").json()
+    assert detail["status"] == "ready" and detail["ready"] == 1
+    url = detail["items"][0]["preview_url"].removeprefix("/api/v1")
+    assert client.get(url, headers={"actor": "member"}).status_code == 404
+    expected = client.get(url)
+    assert expected.status_code == 200 and expected.content.startswith(b"ID3")
+    with engine.begin() as conn:
+        assert audio.enqueue(conn, event)
+    published = client.post(
+        f"/events/{event}/publish",
+        json={"expected_version": detail["version"], "mode": "now"},
+    )
+    assert published.status_code == 200, published.text
+    monkeypatch.setenv("TTS_BASE_URL", "http://127.0.0.1:1")
+    draw = client.post(f"/events/{event}/draw", json={})
+    assert draw.status_code == 201
+    path = draw.json()["audio_url"].removeprefix("/api/v1")
+    assert path == f"/events/{event}/me/audio"
+    pcm = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", "pipe:0", "-f", "s16le", "pipe:1"],
+        input=expected.content,
+        capture_output=True,
+        check=True,
+    )
+    assert any(pcm.stdout)
+    assert client.get(path, headers={"actor": "member"}).status_code == 404
+    for _ in range(2):
+        result = client.get(path)
+        assert result.content == expected.content
+        assert "no-store" in result.headers["cache-control"]
+    sample = client.get(path, headers={"Range": "bytes=1-9"})
+    assert sample.status_code == 206 and sample.content == expected.content[1:10]
+    assert (
+        client.get(path, headers={"Range": "bytes=-5"}).content == expected.content[-5:]
+    )
+    assert client.get(path, headers={"Range": "bytes=99999999-"}).status_code == 416
+    with engine.begin() as conn:
+        store.delete(conn.scalar(text("select object_key from audio_assets")))
+    assert client.get(path).status_code == 503
+    with engine.begin() as conn:
+        assert conn.scalar(text("select status from jobs")) == "queued"
+        assert conn.scalar(text("select count(*) from draws")) == 1
+
+
+@pytest.mark.skipif(os.getenv("REAL_TTS") != "1", reason="Requires private Docker TTS")
+def test_six_samples(queue):
+    _, _, client = queue
+    assert all(v["sample_url"] is None for v in client.get("/voices").json())
+    worker.samples()
+    voices = client.get("/voices").json()
+    assert {v["id"] for v in voices} == {
+        "man",
+        "man2",
+        "man3",
+        "woman",
+        "woman2",
+        "woman3",
+    }
+    recordings = set()
+    for voice in voices:
+        sample = client.get(voice["sample_url"].removeprefix("/api/v1"))
+        assert (
+            sample.status_code == 200 and sample.headers["content-type"] == "audio/mpeg"
+        )
+        recordings.add(sample.content)
+    assert len(recordings) == 6
+
+
+def test_purge_after_automatic_close(queue, monkeypatch):
+    engine, event, client = queue
+    monkeypatch.setattr(
+        worker, "synthesize", lambda row: worker.encode(wav(b"\x00\x40\x00\xc0" * 1200))
+    )
+    assert worker.once()
+    with engine.begin() as conn:
+        conn.exec_driver_sql("""
+            update events set status='open',ends_at=now()-interval '89 days';
+            insert into draws(event_id,user_id,fortune_id)
+            select event_id,author_id,id from fortunes;
+        """)
+        key = conn.scalar(text("select object_key from audio_assets"))
+    worker.purge()
+    assert client.get(f"/events/{event}/me/audio").status_code == 200
+    with engine.begin() as conn:
+        assert conn.scalar(text("select status from events")) == "closed"
+        conn.exec_driver_sql("update events set purge_after=now()-interval '1 second'")
+    assert client.get(f"/events/{event}/me/audio").status_code == 404
+
+    def unavailable(key):
+        raise OSError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "delete", unavailable)
+        with pytest.raises(RuntimeError):
+            worker.purge()
+    with engine.begin() as conn:
+        assert conn.scalar(text("select count(*) from events")) == 1
+    worker.purge()
+    worker.purge()
+    with pytest.raises(FileNotFoundError):
+        store.size(key)
+    with engine.begin() as conn:
+        for table in ("events", "draws", "audio_assets", "jobs", "fortunes"):
+            assert conn.scalar(text(f"select count(*) from {table}")) == 0

@@ -1,0 +1,28 @@
+# Local overlay. Paths resolve from the root compose.yaml.
+services:
+  worker:
+    profiles: ["voice"]
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile.worker
+    environment:
+      APP_ENV: development
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-fortune_bite}
+      POSTGRES_DB: ${POSTGRES_DB:-fortune_bite}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/init_env.py}
+      TTS_BASE_URL: http://tts:7860
+      TTS_API_KEY: ${TTS_API_KEY:?Run scripts/init_env.py}
+      SMALL: ${SMALL:-1}
+      STORAGE_BACKEND: local
+      AUDIO_DIR: ./private/audio
+    depends_on:
+      db:
+        condition: service_healthy
+      tts:
+        condition: service_healthy
+    volumes:
+      - ./apps/api/private/audio:/opt/fortune/apps/api/private/audio
+    security_opt:
+      - no-new-privileges:true

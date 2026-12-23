@@ -13,7 +13,7 @@ import auth
 import groups
 import events
 import draws
-from core import DB, User
+import audio
 from core import authenticate, engine, fail, local, env
 
 app = FastAPI(
@@ -121,17 +121,5 @@ api.include_router(events.router)
 api.include_router(draws.router)
 
 
-@api.get("/voices")
-def voices(db: DB, user: User):
-    return (
-        db.execute(
-            text(
-                "SELECT id,label,null AS sample_url FROM voices WHERE active ORDER BY id"
-            )
-        )
-        .mappings()
-        .all()
-    )
-
-
+api.include_router(audio.router)
 app.include_router(api)

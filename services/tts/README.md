@@ -29,7 +29,7 @@ docker compose ps
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.lock
 python download.py
 python setup_key.py
 set -a

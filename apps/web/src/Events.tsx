@@ -1,3 +1,4 @@
+import { usePreparation, Recording } from "./Voice";
 import { Draw } from "./Draw";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -368,6 +369,11 @@ function Writings({
   personal?: boolean;
 }) {
   const base = "/events/" + e.id;
+  const recordings = usePreparation(
+    base,
+    !personal && e.audio_mode === "required" && e.status !== "collecting",
+    e.status === "preparing",
+  );
   const [edit, set] = useState<Fortune>();
   const remove = useAction((f: Fortune) =>
     api(
@@ -381,7 +387,13 @@ function Writings({
   return (
     <section className="card stack">
       <h2>{personal ? "Моите текстове" : "Всички късмети"}</h2>
-      <Feedback error={remove.error} />
+      <Feedback error={remove.error || recordings.error} />
+      {recordings.data && (
+        <p role="status">
+          Готови {recordings.data.ready} от {recordings.data.total} записа ·
+          Неуспешни {recordings.data.failed}
+        </p>
+      )}
       {!e.fortunes.length && <p>Все още няма текстове.</p>}
       {e.fortunes.map((f) => (
         <div key={f.id} className="entry">
@@ -392,6 +404,11 @@ function Writings({
           <b>
             От {f.author_username ? "@" + f.author_username : "FortuneBite"}
           </b>
+          {recordings.data?.items
+            .filter((item) => item.fortune_id === f.id)
+            .map((item) => (
+              <Recording key={item.fortune_id} item={item} base={base} />
+            ))}
           {e.status === "collecting" && (
             <div className="row">
               {personal && (

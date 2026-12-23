@@ -1,3 +1,4 @@
+import { Listen } from "./Voice";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError, client, useAction, useData } from "./api";
@@ -31,6 +32,12 @@ function Strip({ result: r }: { result: Result }) {
     <div className="strip stack">
       <blockquote>{r.display_text}</blockquote>
       <b>От {r.author_username ? "@" + r.author_username : "FortuneBite"}</b>
+      {r.audio_url && (
+        <>
+          <Listen key={r.audio_url} url={r.audio_url} label="Чуй късмета" />
+          <p>Синтетичен глас</p>
+        </>
+      )}
     </div>
   );
 }
