@@ -33,5 +33,40 @@ test("three independent members", async ({ browser }) => {
   await expect(m.getByText(username, { exact: true })).toBeVisible();
   await snap(m, "settings");
   await link(m, "Христови").click();
+
+  await link(m, "Нов празник").click();
+  await m.getByLabel("Заглавие").fill("Нова година");
+  await button(m, "Създай чернова").click();
+  await m.getByLabel("Звук").selectOption("text_only");
+  await m
+    .getByLabel("Край на тегленето")
+    .fill(new Date(Date.now() + 86400000).toISOString().slice(0, 16));
+  await button(m, "Избери всички").click();
+  await snap(m, "draft");
+  await button(m, "Отвори събирането").click();
+  await expect(button(m, "Допълни от каталога")).toBeVisible();
+  for (const [p, text] of [
+    [h, "Ще имаш 12 повода за празник!"],
+    [y, "Купи си по-голям куфар, ще ти трябва!"],
+  ] as const) {
+    await p.reload();
+    await link(p, "Отвори").click();
+    await p.getByLabel("Текст на късмета").fill(text);
+    if (p === h)
+      await p
+        .getByLabel("Текст за прочит")
+        .fill("Ще имаш дванадесет повода за празник!");
+    await button(p, "Добави късмет").click();
+    await expect(p.getByText(text, { exact: true })).toBeVisible();
+    await snap(p, "entry");
+  }
+  await m.reload();
+  await expect(m.getByText("2 от 4")).toBeVisible();
+  await button(m, "Допълни от каталога").click();
+  await expect(m.getByText("4 от 4")).toBeVisible();
+  await snap(m, "manage");
+  await button(m, "Заключи и подготви").click();
+  await button(m, "Публикувай сега").click();
+  await expect(m.getByText("Тегленето е отворено")).toBeVisible();
   await Promise.all([m, h, y].map((p) => p.close()));
 });

@@ -11,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError
 import auth
 import groups
+import events
 from core import DB, User
 from core import authenticate, engine, fail, local, env
 
@@ -115,6 +116,7 @@ def ready():
 api = APIRouter(prefix="/api/v1", dependencies=[Depends(authenticate)])
 api.include_router(auth.router)
 api.include_router(groups.router)
+api.include_router(events.router)
 
 
 @api.get("/voices")

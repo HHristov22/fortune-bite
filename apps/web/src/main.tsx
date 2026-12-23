@@ -1,3 +1,4 @@
+import { NewEvent, Manage, EventPage } from "./Events";
 import { Dashboard, Inbox, Join, SettingsForm, GroupPage } from "./Groups";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
@@ -127,6 +128,9 @@ function App() {
             path="/groups/:groupId/manage"
             element={<GroupPage manage />}
           />
+          <Route path="/groups/:groupId/events/new" element={<NewEvent />} />
+          <Route path="/events/:eventId/manage" element={<Manage />} />
+          <Route path="/events/:eventId" element={<EventPage />} />
           <Route path="/invitations" element={<Inbox />} />
           <Route path="*" element={<Navigate to="/groups" replace />} />
         </Routes>

@@ -395,3 +395,23 @@ textarea {
     width: 100%;
   }
 }
+progress {
+  accent-color: var(--color-clay);
+  height: 0.65rem;
+}
+progress {
+  appearance: none;
+  border: 0;
+  border-radius: 1rem;
+  background: #efeadf;
+  overflow: hidden;
+}
+progress::-webkit-progress-bar {
+  background: #efeadf;
+}
+progress::-webkit-progress-value {
+  background: var(--color-clay);
+}
+progress::-moz-progress-bar {
+  background: var(--color-clay);
+}

@@ -348,6 +348,195 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/groups/{g}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Events */
+        get: operations["list_events_api_v1_groups__g__events_get"];
+        put?: never;
+        /** Create Event */
+        post: operations["create_event_api_v1_groups__g__events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{e}/manage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Management */
+        get: operations["management_api_v1_events__e__manage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{e}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit */
+        patch: operations["edit_api_v1_events__e__patch"];
+        trace?: never;
+    };
+    "/api/v1/events/{e}/collect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Collect */
+        post: operations["collect_api_v1_events__e__collect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{e}/contributions/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Contributions */
+        get: operations["contributions_api_v1_events__e__contributions_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{e}/fortunes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Fortune */
+        post: operations["add_fortune_api_v1_events__e__fortunes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{e}/fortunes/{f}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Fortune */
+        delete: operations["remove_fortune_api_v1_events__e__fortunes__f__delete"];
+        options?: never;
+        head?: never;
+        /** Update Fortune */
+        patch: operations["update_fortune_api_v1_events__e__fortunes__f__patch"];
+        trace?: never;
+    };
+    "/api/v1/events/{e}/fill-builtin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fill */
+        post: operations["fill_api_v1_events__e__fill_builtin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{e}/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Prepare */
+        post: operations["prepare_api_v1_events__e__prepare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{e}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish */
+        post: operations["publish_api_v1_events__e__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{e}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close */
+        post: operations["close_api_v1_events__e__close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/voices": {
         parameters: {
             query?: never;
@@ -369,6 +558,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Action */
+        Action: {
+            /** Expected Version */
+            expected_version: number;
+        };
         /** Address */
         Address: {
             /** Email */
@@ -411,6 +605,21 @@ export interface components {
             /** Revoked At */
             revoked_at: string | null;
         };
+        /** Collect */
+        Collect: {
+            /** Expected Version */
+            expected_version: number;
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
+            /**
+             * Draft
+             * @default false
+             */
+            draft: boolean;
+        };
         /** Confirm */
         Confirm: {
             /** First Name */
@@ -427,6 +636,82 @@ export interface components {
             /** Code */
             code: string;
         };
+        /** Contributions */
+        Contributions: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Group Id
+             * Format: uuid
+             */
+            group_id: string;
+            /** Title */
+            title: string;
+            /** Target Count */
+            target_count: number;
+            /**
+             * Source Mode
+             * @enum {string}
+             */
+            source_mode: "manual" | "builtin" | "mixed";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "collecting" | "preparing" | "ready" | "scheduled" | "open" | "closed";
+            /** Version */
+            version: number;
+            /** Starts At */
+            starts_at: string | null;
+            /** Ends At */
+            ends_at: string | null;
+            /** Timezone */
+            timezone: string;
+            /**
+             * Voice Id
+             * @enum {string}
+             */
+            voice_id: "woman" | "woman2" | "woman3" | "man" | "man2" | "man3";
+            /**
+             * Audio Mode
+             * @enum {string}
+             */
+            audio_mode: "required" | "text_only";
+            /** Is Participant */
+            is_participant: boolean;
+            /** Count */
+            count: number;
+            /** Fortunes */
+            fortunes: components["schemas"]["Fortune"][];
+            /** Can Add */
+            can_add: boolean;
+        };
+        /** Edit */
+        Edit: {
+            /** Expected Version */
+            expected_version: number;
+            /** Title */
+            title?: string | null;
+            /** Participant Ids */
+            participant_ids?: string[] | null;
+            /** Target Count */
+            target_count?: number | null;
+            /** Source Mode */
+            source_mode?: ("manual" | "builtin" | "mixed") | null;
+            /** Voice Id */
+            voice_id?: ("woman" | "woman2" | "woman3" | "man" | "man2" | "man3") | null;
+            /** Timezone */
+            timezone?: string | null;
+            /** Starts At */
+            starts_at?: string | null;
+            /** Ends At */
+            ends_at?: string | null;
+            /** Audio Mode */
+            audio_mode?: ("required" | "text_only") | null;
+        };
         /** EditSettings */
         EditSettings: {
             /** Name */
@@ -439,6 +724,129 @@ export interface components {
             default_source_mode?: ("manual" | "builtin" | "mixed") | null;
             /** Default Voice Id */
             default_voice_id?: ("woman" | "woman2" | "woman3" | "man" | "man2" | "man3") | null;
+        };
+        /** Event */
+        Event: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Group Id
+             * Format: uuid
+             */
+            group_id: string;
+            /** Title */
+            title: string;
+            /** Target Count */
+            target_count: number;
+            /**
+             * Source Mode
+             * @enum {string}
+             */
+            source_mode: "manual" | "builtin" | "mixed";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "collecting" | "preparing" | "ready" | "scheduled" | "open" | "closed";
+            /** Version */
+            version: number;
+            /** Starts At */
+            starts_at: string | null;
+            /** Ends At */
+            ends_at: string | null;
+            /** Timezone */
+            timezone: string;
+            /**
+             * Voice Id
+             * @enum {string}
+             */
+            voice_id: "woman" | "woman2" | "woman3" | "man" | "man2" | "man3";
+            /**
+             * Audio Mode
+             * @enum {string}
+             */
+            audio_mode: "required" | "text_only";
+            /** Is Participant */
+            is_participant: boolean;
+            /** Count */
+            count: number;
+        };
+        /** Filled */
+        Filled: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Group Id
+             * Format: uuid
+             */
+            group_id: string;
+            /** Title */
+            title: string;
+            /** Target Count */
+            target_count: number;
+            /**
+             * Source Mode
+             * @enum {string}
+             */
+            source_mode: "manual" | "builtin" | "mixed";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "collecting" | "preparing" | "ready" | "scheduled" | "open" | "closed";
+            /** Version */
+            version: number;
+            /** Starts At */
+            starts_at: string | null;
+            /** Ends At */
+            ends_at: string | null;
+            /** Timezone */
+            timezone: string;
+            /**
+             * Voice Id
+             * @enum {string}
+             */
+            voice_id: "woman" | "woman2" | "woman3" | "man" | "man2" | "man3";
+            /**
+             * Audio Mode
+             * @enum {string}
+             */
+            audio_mode: "required" | "text_only";
+            /** Is Participant */
+            is_participant: boolean;
+            /** Count */
+            count: number;
+            /** Added */
+            added: number;
+        };
+        /** Fortune */
+        Fortune: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Display Text */
+            display_text: string;
+            /** Spoken Text */
+            spoken_text: string;
+            /** Author Username */
+            author_username: string | null;
+            /** Author Id */
+            author_id: string | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "builtin" | "manual";
+            /** Content Version */
+            content_version: number;
         };
         /** Group */
         Group: {
@@ -541,6 +949,61 @@ export interface components {
              */
             status: "active";
         };
+        /** Management */
+        Management: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Group Id
+             * Format: uuid
+             */
+            group_id: string;
+            /** Title */
+            title: string;
+            /** Target Count */
+            target_count: number;
+            /**
+             * Source Mode
+             * @enum {string}
+             */
+            source_mode: "manual" | "builtin" | "mixed";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "collecting" | "preparing" | "ready" | "scheduled" | "open" | "closed";
+            /** Version */
+            version: number;
+            /** Starts At */
+            starts_at: string | null;
+            /** Ends At */
+            ends_at: string | null;
+            /** Timezone */
+            timezone: string;
+            /**
+             * Voice Id
+             * @enum {string}
+             */
+            voice_id: "woman" | "woman2" | "woman3" | "man" | "man2" | "man3";
+            /**
+             * Audio Mode
+             * @enum {string}
+             */
+            audio_mode: "required" | "text_only";
+            /** Is Participant */
+            is_participant: boolean;
+            /** Count */
+            count: number;
+            /** Participant Ids */
+            participant_ids: string[];
+            /** Fortunes */
+            fortunes: components["schemas"]["Fortune"][];
+            /** Drawn Count */
+            drawn_count: number;
+        };
         /** Member */
         Member: {
             /**
@@ -565,6 +1028,11 @@ export interface components {
             expires_in_days: number;
             /** Max Uses */
             max_uses?: number | null;
+        };
+        /** NewEvent */
+        NewEvent: {
+            /** Title */
+            title: string;
         };
         /** NewGroup */
         NewGroup: {
@@ -641,6 +1109,16 @@ export interface components {
             /** Email */
             email: string;
         };
+        /** Publish */
+        Publish: {
+            /** Expected Version */
+            expected_version: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "now" | "scheduled";
+        };
         /** Recipient */
         Recipient: {
             /** Username */
@@ -656,6 +1134,15 @@ export interface components {
             middle_name: string;
             /** Last Name */
             last_name: string;
+        };
+        /** Revise */
+        Revise: {
+            /** Display Text */
+            display_text: string;
+            /** Spoken Text */
+            spoken_text?: string | null;
+            /** Content Version */
+            content_version: number;
         };
         /** RoleChange */
         RoleChange: {
@@ -715,6 +1202,13 @@ export interface components {
             challenge_id: string;
             /** Code */
             code: string;
+        };
+        /** Write */
+        Write: {
+            /** Display Text */
+            display_text: string;
+            /** Spoken Text */
+            spoken_text?: string | null;
         };
     };
     responses: never;
@@ -1412,6 +1906,458 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_events_api_v1_groups__g__events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                g: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_event_api_v1_groups__g__events_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                g: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewEvent"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    management_api_v1_events__e__manage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Management"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_api_v1_events__e__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Edit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    collect_api_v1_events__e__collect_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Collect"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    contributions_api_v1_events__e__contributions_me_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contributions"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_fortune_api_v1_events__e__fortunes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Write"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_fortune_api_v1_events__e__fortunes__f__delete: {
+        parameters: {
+            query?: never;
+            header: {
+                "if-match": string;
+            };
+            path: {
+                e: string;
+                f: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_fortune_api_v1_events__e__fortunes__f__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+                f: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Revise"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fill_api_v1_events__e__fill_builtin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Action"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Filled"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prepare_api_v1_events__e__prepare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Action"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_api_v1_events__e__publish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Publish"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_api_v1_events__e__close_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Action"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
             };
             /** @description Validation Error */
             422: {
