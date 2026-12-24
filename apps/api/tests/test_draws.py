@@ -48,8 +48,8 @@ def fixture():
     events = [uuid4(), uuid4()]
     with engine.begin() as c:
         c.execute(
-            text("""INSERT INTO users(id,email,username,first_name,middle_name,last_name)
-        VALUES(:id,:email,:name,'А','Б','В')"""),
+            text("""INSERT INTO users(id,email,username,first_name,middle_name,last_name,avatar_id)
+        VALUES(:id,:email,:name,'А','Б','В',1)"""),
             [
                 dict(
                     id=u,

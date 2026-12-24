@@ -103,19 +103,6 @@
   border-bottom: 1px solid var(--rule);
   margin-bottom: 0.55rem;
 }
-.initials {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 2.8rem;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: #ffe5af;
-  color: #673c14;
-  font-size: 1rem;
-  font-weight: 800;
-  text-transform: uppercase;
-}
 .account-summary p {
   font-size: 0.9rem;
 }
@@ -487,10 +474,6 @@ body:has(.workspace dialog[open]) {
 .profile-card {
   max-width: 35rem;
   align-self: stretch;
-}
-.profile-card .initials {
-  width: 4rem;
-  font-size: 1.35rem;
 }
 @media (min-width: 64rem) {
   .workspace {

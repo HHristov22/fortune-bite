@@ -349,7 +349,10 @@ def test_replenishment_and_group_privacy(party):
     assert not check(host.get(path + "/me"))["results"]
     counts = check(clients["guest"].get(group + "/counts"))
     assert len(counts) == 5
-    assert all(set(item) == {"username", "draw_count"} for item in counts)
+    assert all(
+        set(item) == {"username", "first_name", "last_name", "avatar_id", "draw_count"}
+        for item in counts
+    )
     assert sorted(item["draw_count"] for item in counts) == [0, 0, 0, 0, 2]
     another = check(host.post("/groups", json={"name": "Друга"}), 201)
     assert check(host.get("/groups/" + another["id"] + "/counts"))[0]["draw_count"] == 0

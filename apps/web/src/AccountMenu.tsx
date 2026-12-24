@@ -10,8 +10,9 @@ import {
   X,
 } from "lucide-react";
 import { Logo } from "./Logo";
-import { useData } from "./api";
-import { Clipboard, Feedback } from "./ui";
+import { Avatar, AvatarPicker } from "./Avatar";
+import { api, client, useAction, useData } from "./api";
+import { Clipboard, Feedback, Modal } from "./ui";
 import type { components } from "./api/generated/types";
 
 type Profile = components["schemas"]["Profile"];
@@ -22,14 +23,6 @@ type Props = {
   error: Error | null;
 };
 
-function Initials({ me }: { me: Profile }) {
-  return (
-    <span className="initials" aria-hidden="true">
-      {me.first_name[0]}
-      {me.last_name[0]}
-    </span>
-  );
-}
 export function AccountMenu({ me, signOut, busy, error }: Props) {
   const invitations = useData<components["schemas"]["Incoming"][]>(
     "/invitations",
@@ -55,7 +48,7 @@ export function AccountMenu({ me, signOut, busy, error }: Props) {
   const links = (
     <nav className="account-nav" aria-label="Меню">
       <div className="account-summary">
-        <Initials me={me} />
+        <Avatar id={me.avatar_id} />
         <div>
           <strong>
             {me.first_name} {me.last_name}
@@ -138,11 +131,44 @@ export function AccountMenu({ me, signOut, busy, error }: Props) {
 }
 
 export function ProfilePage({ me }: { me: Profile }) {
+  const [choice, choose] = useState<number>();
+  const save = useAction(
+    (avatar_id: number) => api<Profile>("/me/avatar", "PATCH", { avatar_id }),
+    (profile) => {
+      client.setQueryData(["/me"], profile);
+      choose(undefined);
+    },
+  );
+
   return (
     <>
       <h1>Моят профил</h1>
       <section className="card stack profile-card">
-        <Initials me={me} />
+        <Avatar id={me.avatar_id} />
+        <button
+          type="button"
+          className="secondary self-start"
+          onClick={() => {
+            save.reset();
+            choose(me.avatar_id);
+          }}
+        >
+          Смени героя
+        </button>
+        {choice !== undefined && (
+          <Modal title="Смени героя" onClose={() => choose(undefined)}>
+            <div className="stack">
+              <AvatarPicker value={choice} onChange={choose} />
+              <Feedback error={save.error} />
+              <button
+                disabled={save.isPending || choice === me.avatar_id}
+                onClick={() => save.mutate(choice)}
+              >
+                Запази героя
+              </button>
+            </div>
+          </Modal>
+        )}
         <h2>
           {me.first_name} {me.middle_name} {me.last_name}
         </h2>

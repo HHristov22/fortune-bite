@@ -82,9 +82,10 @@ function App() {
   if (!me)
     return (
       <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/login" element={<Auth key="login" signup={false} />} />
-        <Route path="/register" element={<Auth key="register" signup />} />
+        <Route path="/" element={<Home />}>
+          <Route path="login" element={<Auth key="login" signup={false} />} />
+          <Route path="register" element={<Auth key="register" signup />} />
+        </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     );

@@ -1,3 +1,4 @@
+import { Person } from "./Avatar";
 import { useState } from "react";
 import { api, useAction, useData } from "./api";
 import { Feedback } from "./ui";
@@ -79,7 +80,7 @@ export default function Draft({ event: e }: { event: Management }) {
           />
         </label>
         <label>
-          Край на тегленето
+          Докога сервираме?
           <input
             name="ends_at"
             type="datetime-local"
@@ -91,8 +92,8 @@ export default function Draft({ event: e }: { event: Management }) {
       <div className="card stack">
         <h2>Участници · {selected.length}</h2>
         <p>
-          Само избраните участници могат да теглят. Всеки може да вземе повече
-          от един късмет, докато има налични.
+          Покани хората на масата. Всеки от тях може да вземе повече от един
+          късмет, докато има налични.
         </p>
         <Feedback busy={members.isPending} error={members.error} />
         <button
@@ -115,7 +116,7 @@ export default function Draft({ event: e }: { event: Management }) {
                 )
               }
             />
-            @{m.username}
+            <Person person={m} />
           </label>
         ))}
         <Feedback

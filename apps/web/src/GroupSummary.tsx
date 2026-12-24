@@ -1,3 +1,4 @@
+import { Person } from "./Avatar";
 import {
   ArrowRight,
   House,
@@ -20,7 +21,11 @@ export const kinds = {
   community: "Общност",
 };
 const symbols = { family: House, friends: HeartHandshake, community: Globe2 };
-export const roles = { owner: "Собственик", admin: "Админ", member: "Гост" };
+export const roles = {
+  owner: "Главен пекар",
+  admin: "Домакин",
+  member: "Късметлия",
+};
 export function Role({ role }: { role: Group["role"] }) {
   const Symbol = role === "member" ? UserRound : ShieldCheck;
   return (
@@ -64,20 +69,21 @@ export function GroupSummary({ group: g }: { group: Group }) {
             <p>
               {event.status === "open"
                 ? event.remaining
-                  ? "Тегленето е отворено"
-                  : "Няма останали късмети"
+                  ? "Баницата е на масата!"
+                  : "Останаха само трохи!"
                 : new Date(event.starts_at).toLocaleString("bg-BG", {
                     dateStyle: "medium",
                     timeStyle: "short",
                   })}
             </p>
             <b>
-              Остават {event.remaining} от {event.total}
+              {event.remaining === 1 ? "Остава" : "Остават"} {event.remaining}{" "}
+              от {event.total}
             </b>
           </div>
         </div>
       ) : (
-        <p>Няма предстоящо теглене.</p>
+        <p>Чакаме следващия повод.</p>
       )}
       <div className="summary-footer">
         Към групата <ArrowRight />
@@ -92,21 +98,23 @@ export function GroupCounts({ base }: { base: string }) {
     <section className="card stack counts">
       <h2>
         <UsersRound />
-        Тегления в групата
+        Кой колко парчета взе?
       </h2>
       <Feedback error={counts.error} busy={counts.isPending} />
       {counts.data && (
         <table>
           <thead>
             <tr>
-              <th scope="col">Участник</th>
-              <th scope="col">Изтеглени късмети</th>
+              <th scope="col">На масата</th>
+              <th scope="col">Парчета</th>
             </tr>
           </thead>
           <tbody>
             {counts.data.map((row) => (
               <tr key={row.username}>
-                <th scope="row">@{row.username}</th>
+                <th scope="row">
+                  <Person person={row} />
+                </th>
                 <td>
                   <strong>{row.draw_count}</strong>
                 </td>

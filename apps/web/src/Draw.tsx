@@ -1,6 +1,6 @@
 import type { components } from "./api/generated/types";
 import { Listen } from "./Voice";
-import { useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError, client, useAction, useData } from "./api";
 import { Back, Feedback } from "./ui";
@@ -15,17 +15,117 @@ const date = (s: string) =>
     dateStyle: "long",
     timeStyle: "short",
   });
-function Strip({ result: r }: { result: Result }) {
+function Ribbon() {
+  const id = useId();
   return (
-    <div className="strip stack">
-      <blockquote>{r.display_text}</blockquote>
-      <b>От {r.author_username ? "@" + r.author_username : "FortuneBite"}</b>
-      {r.audio_url && (
-        <>
-          <Listen key={r.audio_url} url={r.audio_url} label="Чуй късмета" />
-          <p>Синтетичен глас</p>
-        </>
-      )}
+    <svg aria-hidden="true" className="silk" viewBox="0 0 220 132">
+      <defs>
+        <linearGradient id={id + "satin"} x1="0" x2="0.9" y1="0" y2="0.4">
+          <stop stopColor="#780e21" />
+          <stop offset=".18" stopColor="#ca132e" />
+          <stop offset=".38" stopColor="#ff6956" />
+          <stop offset=".52" stopColor="#e72536" />
+          <stop offset=".8" stopColor="#b80926" />
+          <stop offset="1" stopColor="#6d0921" />
+        </linearGradient>
+        <linearGradient id={id + "fold"} x1="0" x2=".2" y1="0" y2="1">
+          <stop stopColor="#ee3648" />
+          <stop offset=".55" stopColor="#9a0a22" />
+          <stop offset="1" stopColor="#50081a" />
+        </linearGradient>
+      </defs>
+      <rect
+        className="tie-band"
+        x="96"
+        y="46"
+        width="28"
+        height="40"
+        rx="4"
+        fill={"url(#" + id + "satin)"}
+      />
+      {[false, true].map((right) => (
+        <g
+          key={String(right)}
+          transform={right ? "translate(220 0) scale(-1 1)" : undefined}
+        >
+          <g className="tie-half">
+            <path
+              className="tie-tail"
+              d="M111 64C84 57 74 87 30 88L45 100 35 113C89 106 86 77 113 73Z"
+              fill={"url(#" + id + "satin)"}
+            />
+            <g className="tie-loop">
+              <path
+                d="M109 65C100 53 73 18 47 28C34 33 33 55 42 70Q56 90 109 70Z"
+                fill={"url(#" + id + "satin)"}
+              />
+              <path
+                d="M108 68C79 77 47 81 44 66C41 49 84 54 108 68Z"
+                fill={"url(#" + id + "fold)"}
+              />
+              <path
+                d="M44 65Q47 45 104 66M51 30Q68 24 83 40"
+                fill="none"
+                stroke="#ffafa0"
+                strokeWidth="1.5"
+                opacity=".65"
+              />
+            </g>
+          </g>
+        </g>
+      ))}
+      <path
+        className="tie-knot"
+        d="M98 54Q110 50 123 55L121 76Q109 83 97 76Z"
+        fill={"url(#" + id + "satin)"}
+      />
+    </svg>
+  );
+}
+
+function Strip({
+  result: r,
+  opening = false,
+}: {
+  result: Result;
+  opening?: boolean;
+}) {
+  const paper = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const container = paper.current?.parentElement;
+    if (!opening || !container) return;
+    const box = container.getBoundingClientRect();
+    if (box.bottom > window.innerHeight && box.top > 0) {
+      container.scrollIntoView({
+        block: box.height > window.innerHeight ? "start" : "nearest",
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "instant"
+          : "smooth",
+      });
+    }
+  }, [opening]);
+  return (
+    <div className="fortune-scroll" ref={paper}>
+      <div className="paper-roll roll-head" aria-hidden="true" />
+      <div className="strip stack">
+        <svg className="gilding" viewBox="0 0 128 20" aria-hidden="true">
+          <path d="M0 10H47M81 10H128" stroke="currentColor" />
+          <path
+            d="M64 0Q65 9 73 10Q65 11 64 20Q63 11 55 10Q63 9 64 0M51 7L54 10 51 13 48 10ZM77 7L80 10 77 13 74 10Z"
+            fill="currentColor"
+          />
+        </svg>
+        <blockquote>{r.display_text}</blockquote>
+        <b>От {r.author_username ? "@" + r.author_username : "FortuneBite"}</b>
+        {r.audio_url && (
+          <>
+            <Listen key={r.audio_url} url={r.audio_url} label="Чуй късмета" />
+            <p>Синтетичен глас</p>
+          </>
+        )}
+      </div>
+      <div className="paper-roll roll-foot" aria-hidden="true" />
+      {opening && <Ribbon />}
     </div>
   );
 }
@@ -74,13 +174,13 @@ export function Draw({ base }: { base: string }) {
   return (
     <section
       className={"draw-stage stack" + (revealed ? " reveal" : "")}
-      aria-label="Теглене"
+      aria-label="Баница с късмети"
     >
       <div className="tray" key={"tray-" + result?.draw_id}>
         <Banitsa total={total} remaining={remaining} />
       </div>
       <div className="tray-count" aria-live="polite">
-        Остават{" "}
+        {remaining === 1 ? "Остава" : "Остават"}{" "}
         <strong>
           {remaining} от {total}
         </strong>
@@ -91,27 +191,29 @@ export function Draw({ base }: { base: string }) {
           onClick={() => draw.mutate(undefined)}
         >
           {draw.isPending
-            ? "Теглене…"
+            ? "Режем парче…"
             : result
-              ? "Изтегли още един"
-              : "Изтегли късмет"}
+              ? "Още едно парче"
+              : "Грабни парче"}
         </button>
       ) : (
         <p>
           {status === "open"
-            ? "Няма готови късмети."
-            : "В момента тегленето не е отворено."}
+            ? "Останаха само трохи!"
+            : status === "scheduled"
+              ? "Баницата още е във фурната."
+              : "Прибрахме тавата."}
         </p>
       )}
       <Feedback error={draw.error} />
       {result && (
-        <div key={result.draw_id} role="status">
-          <Strip result={result} />
+        <div className="draw-result" key={result.draw_id} role="status">
+          <Strip result={result} opening={revealed} />
         </div>
       )}
       {result && (
         <Link className="text" to={"/history?event=" + result.event_id}>
-          Моите късмети от този празник · {results.length} →
+          Моите късмети от този повод · {results.length} →
         </Link>
       )}
     </section>
@@ -128,12 +230,12 @@ export function History() {
       <h1>Моите късмети</h1>
       {event && (
         <Link className="text" to="/history">
-          Виж всички празници
+          Виж всички поводи
         </Link>
       )}
-      <p>Само ти виждаш своите резултати до 90 дни след края на празника.</p>
+      <p>Само ти виждаш своите резултати до 90 дни след края на повода.</p>
       <Feedback busy={history.isPending} error={history.error} />
-      {items?.length === 0 && <p>Все още нямаш изтеглени късмети.</p>}
+      {items?.length === 0 && <p>Тук ще те чака първото ти късметче.</p>}
       <div className="tiles">
         {items?.map((r) => (
           <article key={r.draw_id} className="stack card">

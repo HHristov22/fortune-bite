@@ -460,7 +460,7 @@ def addition_size(db, event, *, manual=False, requested=None):
         conflict("Тегленето е приключило.")
     size = requested or 1
     if count + size > 200:
-        conflict("Един празник може да има до 200 късмета.", "capacity_full")
+        conflict("Можеш да добавиш до 200 късмета за един повод.", "capacity_full")
     db.execute(
         text("""UPDATE events SET target_count=:target,
             source_mode=CASE WHEN :manual AND source_mode='builtin' THEN 'mixed' ELSE source_mode END

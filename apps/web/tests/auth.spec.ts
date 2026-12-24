@@ -28,7 +28,12 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
   await p.setViewportSize({ width: 360, height: 800 });
   await link(p, "Създай акаунт").click();
   await expect(p.getByLabel("Собствено име")).toBeVisible();
+  await expect(p.getByRole("dialog", { name: "Създай акаунт" })).toBeVisible();
+  await expect(p.getByRole("radio")).toHaveCount(20);
+  await expect(p.locator("input[name=avatar_id]:checked")).toHaveCount(0);
   await snap(p, "register");
+  await p.keyboard.press("Escape");
+  await expect(link(p, "Създай акаунт")).toBeFocused();
   const username = await account(p, email, ["Христо", "Кирилов", "Христов"]);
   expect(username).toMatch(/^@hkh\d{4}$/);
   await snap(p, "groups");
@@ -36,6 +41,20 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
   await snap(p, "menu");
   await link(p, "Моят профил").click();
   await expect(p.locator("main").getByText(username)).toBeVisible();
+  await button(p, "Смени героя").click();
+  await expect(
+    p.getByRole("radio", { name: "Кевин", exact: true }),
+  ).toBeChecked();
+  await p.getByRole("radio", { name: "Елза", exact: true }).check();
+  await snap(p, "avatars");
+  await button(p, "Запази героя").click();
+  await expect(p.getByRole("dialog")).toHaveCount(0);
+  await p.reload();
+  await button(p, "Смени героя").click();
+  await expect(
+    p.getByRole("radio", { name: "Елза", exact: true }),
+  ).toBeChecked();
+  await p.keyboard.press("Escape");
   await logout(p);
   await expect(link(p, "Вход")).toBeVisible();
   await p.goto("/groups");

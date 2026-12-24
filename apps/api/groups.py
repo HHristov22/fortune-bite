@@ -59,8 +59,14 @@ class NearestEvent(BaseModel):
     remaining: int
 
 
-class DrawCount(BaseModel):
+class GroupIdentity(BaseModel):
     username: str
+    first_name: str
+    last_name: str
+    avatar_id: int = Field(ge=1, le=20)
+
+
+class DrawCount(GroupIdentity):
     draw_count: int
 
 
@@ -102,9 +108,8 @@ class CodeInfo(BaseModel):
     revoked_at: datetime | None
 
 
-class Member(BaseModel):
+class Member(GroupIdentity):
     id: UUID
-    username: str
     role: Role
 
 
@@ -244,7 +249,7 @@ def draw_counts(g: UUID, db: DB, user: User):
     membership(db, g, user["id"])
     return rows(
         db,
-        """SELECT u.username,coalesce(t.draw_count,0) AS draw_count
+        """SELECT u.username,u.first_name,u.last_name,u.avatar_id,coalesce(t.draw_count,0) AS draw_count
         FROM memberships m JOIN users u ON u.id=m.user_id
         LEFT JOIN (
             SELECT d.user_id,count(*) AS draw_count FROM draws d
@@ -381,7 +386,7 @@ def members(g: UUID, db: DB, user: User):
     membership(db, g, user["id"], host=True)
     return rows(
         db,
-        """SELECT u.id,u.username,m.role FROM memberships m JOIN users u ON u.id=m.user_id
+        """SELECT u.id,u.username,u.first_name,u.last_name,u.avatar_id,m.role FROM memberships m JOIN users u ON u.id=m.user_id
         WHERE group_id=:g AND status='active' AND disabled_at IS NULL ORDER BY m.created_at,u.id""",
         g=g,
     )

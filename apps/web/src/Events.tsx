@@ -23,7 +23,7 @@ const labels = {
   preparing: "Подготовка на записи",
   ready: "Готов за публикуване",
   scheduled: "Насрочен",
-  open: "Тегленето е отворено",
+  open: "Баницата е на масата!",
   closed: "Приключил",
 };
 export type Celebration = components["schemas"]["Event"];
@@ -55,28 +55,33 @@ export function EventList({ base, host }: { base: string; host: boolean }) {
       <div className="row spread mt-5">
         <h2 className="section-title">
           <CalendarDays />
-          Празници
+          Поводи
         </h2>
         {host && (
           <Link className="btn secondary" to={base + "/events/new"}>
             <Plus />
-            Нов празник
+            Нов повод
           </Link>
         )}
       </div>
       <Feedback error={events.error} busy={events.isPending} />
-      {events.data?.length === 0 && <p>Все още няма празници.</p>}
+      {events.data?.length === 0 && <p>Все още няма поводи.</p>}
       {events.data?.map((e) => (
         <article key={e.id} className="card event-card">
           {(e.status === "open" || e.status === "scheduled") && (
             <Pastry total={e.total} remaining={e.remaining} />
           )}
           <div className="event-details">
-            <span className={"status-tag " + e.status}>{labels[e.status]}</span>
+            <span className={"status-tag " + e.status}>
+              {e.status === "open" && !e.remaining
+                ? "Останаха само трохи!"
+                : labels[e.status]}
+            </span>
             <h3>{e.title}</h3>
             {(e.status === "open" || e.status === "scheduled") && (
               <b>
-                Остават {e.remaining} от {e.total}
+                {e.remaining === 1 ? "Остава" : "Остават"} {e.remaining} от{" "}
+                {e.total}
               </b>
             )}
             <Schedule event={e} />
@@ -115,7 +120,7 @@ export function NewEvent() {
   return (
     <>
       <Back to={base}>Група</Back>
-      <h1>Нов празник</h1>
+      <h1>Нов повод</h1>
       <form
         className="card stack narrow"
         onSubmit={(e) => {
@@ -308,14 +313,15 @@ function Controls({ event: e }: { event: Management }) {
       {published ? (
         <div className="row spread">
           <h2>
-            Остават {e.remaining} от {e.total}
+            {e.remaining === 1 ? "Остава" : "Остават"} {e.remaining} от{" "}
+            {e.total}
           </h2>
         </div>
       ) : (
         <Counter event={e} />
       )}
       <p>
-        Изтеглили {e.drawn_count} от {e.participant_ids.length}
+        Опитаха {e.drawn_count} от {e.participant_ids.length}
       </p>
       {canWrite && (
         <button onClick={() => setAdding(true)}>
@@ -430,9 +436,7 @@ function Controls({ event: e }: { event: Management }) {
             className="quiet"
             onClick={() => {
               if (
-                confirm(
-                  "Да върна ли празника в чернова и да спра подготовката?",
-                )
+                confirm("Да върна ли повода в чернова и да спра подготовката?")
               )
                 action.mutate({
                   path: "collect",
@@ -453,7 +457,7 @@ function Controls({ event: e }: { event: Management }) {
           <button
             className="secondary"
             onClick={() => {
-              if (confirm("Да приключа ли тегленето за всички?"))
+              if (confirm("Да прибера ли баницата за всички?"))
                 action.mutate({ path: "close" });
             }}
           >
@@ -470,7 +474,11 @@ function Heading({ event: e }: { event: Celebration }) {
       <Back to={"/groups/" + e.group_id}>Към групата</Back>
       <div className="row spread">
         <h1>{e.title}</h1>
-        <span className="badge">{labels[e.status]}</span>
+        <span className="badge">
+          {e.status === "open" && !e.remaining
+            ? "Тавата е празна"
+            : labels[e.status]}
+        </span>
       </div>
       <Schedule event={e} />
     </>
@@ -505,7 +513,7 @@ export function EventPage() {
   return (
     <>
       <Heading event={e} />
-      {!e.is_participant && <p>Не си включен в тегленето за този празник.</p>}
+      {!e.is_participant && <p>За този повод още нямаш място на масата.</p>}
       {e.can_manage && (
         <Link className="btn secondary self-start" to={base + "/manage"}>
           <Settings2 />
@@ -516,8 +524,8 @@ export function EventPage() {
         <section className="card stack">
           <Counter event={e} />
           <p>
-            Късметите се подготвят. Когато празникът започне, избраните
-            участници ще могат да теглят.
+            Късметите се подготвят. Когато дойде време за баницата, избраните
+            участници ще могат да си вземат парче.
           </p>
         </section>
       )}

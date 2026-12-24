@@ -117,7 +117,7 @@ def session_user(request: Request, db: DB):
         return None
     row = (
         db.execute(
-            text("""SELECT u.id, u.username, u.email,u.first_name,u.middle_name,u.last_name,
+            text("""SELECT u.id, u.username, u.avatar_id, u.email,u.first_name,u.middle_name,u.last_name,
         s.id AS session_id, s.csrf_digest
         FROM sessions s JOIN users u ON u.id=s.user_id
         WHERE token_digest=:token AND s.revoked_at IS NULL AND u.disabled_at IS NULL

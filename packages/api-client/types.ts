@@ -140,6 +140,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change Avatar */
+        patch: operations["change_avatar_api_v1_me_avatar_patch"];
+        trace?: never;
+    };
     "/api/v1/auth/logout": {
         parameters: {
             query?: never;
@@ -733,6 +750,11 @@ export interface components {
             /** Expected Version */
             expected_version: number;
         };
+        /** Avatar */
+        Avatar: {
+            /** Avatar Id */
+            avatar_id: number;
+        };
         /** Challenge */
         Challenge: {
             /**
@@ -787,6 +809,8 @@ export interface components {
         };
         /** Confirm */
         Confirm: {
+            /** Avatar Id */
+            avatar_id: number;
             /** First Name */
             first_name: string;
             /** Middle Name */
@@ -869,6 +893,12 @@ export interface components {
         DrawCount: {
             /** Username */
             username: string;
+            /** First Name */
+            first_name: string;
+            /** Last Name */
+            last_name: string;
+            /** Avatar Id */
+            avatar_id: number;
             /** Draw Count */
             draw_count: number;
         };
@@ -1280,13 +1310,19 @@ export interface components {
         };
         /** Member */
         Member: {
+            /** Username */
+            username: string;
+            /** First Name */
+            first_name: string;
+            /** Last Name */
+            last_name: string;
+            /** Avatar Id */
+            avatar_id: number;
             /**
              * Id
              * Format: uuid
              */
             id: string;
-            /** Username */
-            username: string;
             /**
              * Role
              * @enum {string}
@@ -1433,6 +1469,8 @@ export interface components {
         Profile: {
             /** Username */
             username: string;
+            /** Avatar Id */
+            avatar_id: number;
             /**
              * Id
              * Format: uuid
@@ -1464,6 +1502,8 @@ export interface components {
         };
         /** Register */
         Register: {
+            /** Avatar Id */
+            avatar_id: number;
             /** Email */
             email: string;
             /** First Name */
@@ -1817,6 +1857,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Profile"];
+                };
+            };
+        };
+    };
+    change_avatar_api_v1_me_avatar_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Avatar"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

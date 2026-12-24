@@ -49,6 +49,17 @@ export async function account(p: Page, email: string, names?: string[]) {
     await expect(p.getByRole("heading", { name: "Моите групи" })).toBeVisible();
     return currentUser(p);
   }
+  await p
+    .getByRole("radio", {
+      name:
+        names[0] === "Яна"
+          ? "Елза"
+          : names[0] === "Мария"
+            ? "Синди Лу"
+            : "Кевин",
+      exact: true,
+    })
+    .check();
   await button(p, "Изпрати код").click();
   const otp = p.getByLabel("Код от имейла");
   await expect(otp).toBeVisible();

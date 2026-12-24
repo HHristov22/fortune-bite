@@ -123,7 +123,7 @@ def check_capacity(db, e, count, *, replacing):
         {"g": group, "e": e, "replacing": replacing},
     )
     if pending + count > 1000:
-        fail(429, "queue_full", "Изчакай подготовката на другите празници.")
+        fail(429, "queue_full", "Изчакай подготовката на другите поводи.")
 
 
 def enqueue_new(db, e, fortune_id=None):
@@ -132,7 +132,7 @@ def enqueue_new(db, e, fortune_id=None):
     if not rows:
         return
     if any(row.model_revision != MODEL_REVISION for row in rows):
-        fail(409, "model_version", "Моделът за този празник е недостъпен.")
+        fail(409, "model_version", "Моделът за този повод е недостъпен.")
     check_capacity(db, e, len(rows), replacing=False)
     db.execute(
         text("""
@@ -157,7 +157,7 @@ def enqueue(db, e):
     invalidate(db, e)
     for row in rows:
         if row.model_revision != MODEL_REVISION:
-            fail(409, "model_version", "Моделът за този празник е недостъпен.")
+            fail(409, "model_version", "Моделът за този повод е недостъпен.")
         asset = db.execute(
             text("""
           insert into audio_assets(event_id,fortune_id,fingerprint) values(:e,:f,:fp)
@@ -271,7 +271,7 @@ def host(db, e, user, lock=False):
         .first()
     )
     if not row:
-        fail(404, "event_missing", "Няма такъв празник.")
+        fail(404, "event_missing", "Няма такъв повод.")
     return row
 
 

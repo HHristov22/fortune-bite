@@ -28,6 +28,10 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class Avatar(Input):
+    avatar_id: int = Field(strict=True, ge=1, le=20)
+
+
 class Names(Input):
     first_name: str = Field(max_length=100)
     middle_name: str = Field(max_length=100)
@@ -56,7 +60,7 @@ class Address(Input):
             raise ValueError("email") from exc
 
 
-class Register(Names, Address):
+class Register(Names, Address, Avatar):
     pass
 
 
@@ -73,7 +77,7 @@ class Verify(Password):
     code: str = Field(pattern=r"^[0-9]{6}$")
 
 
-class Confirm(Verify, Names):
+class Confirm(Verify, Names, Avatar):
     pass
 
 
@@ -88,6 +92,7 @@ class Identity(BaseModel):
 
 
 class Profile(Identity):
+    avatar_id: int = Field(ge=1, le=20)
     id: UUID
     first_name: str
     middle_name: str
@@ -246,6 +251,7 @@ def verify(db, request, response, data, purpose):
                         first_name=data.first_name,
                         middle_name=data.middle_name,
                         last_name=data.last_name,
+                        avatar_id=data.avatar_id,
                     )
                     .on_conflict_do_nothing(index_elements=["username"])
                     .returning(Account.id)
@@ -349,6 +355,22 @@ def login_verify(
 @router.get("/me")
 def profile(user: User) -> Profile:
     return Profile.model_validate(user)
+
+
+@router.patch("/me/avatar")
+def change_avatar(data: Avatar, user: User, db: DB) -> Profile:
+    row = (
+        db.execute(
+            text("""UPDATE users SET avatar_id=:avatar WHERE id=:u AND disabled_at IS NULL
+        RETURNING id,username,first_name,middle_name,last_name,email,avatar_id"""),
+            {"avatar": data.avatar_id, "u": user["id"]},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        fail(401, "expired", "Сесията изтече.")
+    return Profile.model_validate(row)
 
 
 def revoke(db, user):

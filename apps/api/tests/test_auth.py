@@ -9,7 +9,9 @@ from sqlalchemy import text
 from core import engine, local, origin
 from main import app
 
-names = dict(first_name="Христо", middle_name="Кирилов", last_name="Христов")
+names = dict(
+    first_name="Христо", middle_name="Кирилов", last_name="Христов", avatar_id=20
+)
 base = "/api/v1"
 password = "12345678"
 
@@ -284,3 +286,52 @@ def test_only_password_rule_is_minimum_length():
         assert Password(password=value).password.get_secret_value() == value
     with pytest.raises(ValidationError):
         Password(password="1234567")
+
+
+def test_avatar_required_at_signup_and_protected_profile_change():
+    c = client()
+    email = f"{uuid4()}@example.test"
+    fields = {key: value for key, value in names.items() if key != "avatar_id"}
+    register = base + "/auth/register"
+    avatar = base + "/me/avatar"
+    invalid = [{}, *({"avatar_id": v} for v in [0, 21, None, True, "1", 2.5])]
+    assert c.patch(avatar, json={"avatar_id": 1}).status_code == 401
+    for value in invalid:
+        assert (
+            c.post(
+                register + "/start", json={**fields, "email": email, **value}
+            ).status_code
+            == 422
+        )
+    otp = challenge(c, email)
+    for value in invalid:
+        assert (
+            c.post(register + "/verify", json={**fields, **otp, **value}).status_code
+            == 422
+        )
+    try:
+        assert c.post(register + "/verify", json={**names, **otp}).status_code == 201
+        initial = c.get(base + "/me").json()
+        assert initial["avatar_id"] == 20
+        assert c.patch(avatar, json={"avatar_id": 1}).status_code == 403
+        headers = {"X-CSRF-Token": c.cookies["csrf"]}
+        for value in [*invalid, {"avatar_id": 1, "id": str(uuid4())}]:
+            assert c.patch(avatar, json=value, headers=headers).status_code == 422
+        assert c.get(base + "/me").json() == initial
+        changed = c.patch(avatar, json={"avatar_id": 1}, headers=headers)
+        assert changed.status_code == 200 and changed.json() == {
+            **initial,
+            "avatar_id": 1,
+        }
+        other = client()
+        assert (
+            other.post(
+                base + "/auth/login/start",
+                json={"identifier": email, "password": password},
+            ).status_code
+            == 200
+        )
+        assert other.get(base + "/me").json() == changed.json()
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM users WHERE email=:e"), {"e": email})

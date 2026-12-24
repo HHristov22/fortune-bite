@@ -39,8 +39,8 @@ def household(*routers):
             )
             identities[actor] = dict(
                 conn.execute(
-                    text("""INSERT INTO users(email,first_name,middle_name,last_name,username)
-                VALUES(:email,'Тест','Примерен','Потребител',:username) RETURNING id,username"""),
+                    text("""INSERT INTO users(email,first_name,middle_name,last_name,username,avatar_id)
+                VALUES(:email,'Тест','Примерен','Потребител',:username,12) RETURNING id,username"""),
                     {"email": f"{uuid4()}@example.test", "username": name},
                 )
                 .mappings()
@@ -172,3 +172,32 @@ def test_code_limits_and_invite_race(family):
     assert len(owner.get(path + "/members").json()) == 3
     second = target.post("/groups", json={"name": "Втора"}).json()
     assert second["role"] == "owner" and len(target.get("/groups").json()) == 2
+
+
+def test_member_identity_visible_only_in_active_group(family):
+    clients, users = family
+    owner, member, outsider = clients["maria"], clients["hristo"], clients["yana"]
+    group = owner.post("/groups", json={"name": "Само за членове"}).json()
+    path = "/groups/" + group["id"]
+    assert member.post("/groups/join", json={"code": group["code"]}).is_success
+    assert outsider.get(path + "/counts").status_code == 404
+    assert outsider.get(path + "/members").status_code == 404
+    keys = {"username", "first_name", "last_name", "avatar_id"}
+    for viewer, route, extra in [
+        (member, "/counts", {"draw_count"}),
+        (owner, "/members", {"id", "role"}),
+    ]:
+        rows = viewer.get(path + route).json()
+        assert len(rows) == 2
+        for row in rows:
+            assert set(row) == keys | extra
+            assert (
+                row["first_name"] == "Тест"
+                and row["last_name"] == "Потребител"
+                and row["avatar_id"] == 12
+            )
+    assert owner.patch(
+        path + "/members/" + str(users["hristo"]["id"]), json={"action": "remove"}
+    ).is_success
+    assert member.get(path + "/counts").status_code == 404
+    assert len(owner.get(path + "/counts").json()) == 1

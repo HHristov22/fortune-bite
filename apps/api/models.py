@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import TIMESTAMP, ForeignKey, text
+from sqlalchemy import TIMESTAMP, ForeignKey, SmallInteger, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -18,6 +18,7 @@ class Account(Base):
     username: Mapped[str] = mapped_column(unique=True)
     password_hash: Mapped[str | None]
     last_active_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    avatar_id: Mapped[int] = mapped_column(SmallInteger)
     first_name: Mapped[str]
     middle_name: Mapped[str]
     last_name: Mapped[str]

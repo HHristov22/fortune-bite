@@ -1,3 +1,4 @@
+import { Person } from "./Avatar";
 import type { components } from "./api/generated/types";
 import { Options, Defaults } from "./Defaults";
 import { EventList } from "./Events";
@@ -199,7 +200,7 @@ export function SettingsForm({ group: g }: { group?: Group }) {
           mode={g?.default_source_mode ?? "mixed"}
           voice={g?.default_voice_id ?? "woman2"}
         />
-        <p>Можеш да промениш тези настройки за всеки празник.</p>
+        <p>Можеш да промениш тези настройки за всеки повод.</p>
         <Feedback
           error={save.error}
           success={g && save.isSuccess ? "Промените са запазени." : ""}
@@ -300,7 +301,7 @@ function Members({ base, owner }: { base: string; owner: boolean }) {
       {members.data?.map((m) => (
         <div className="entry" key={m.id}>
           <div className="row spread">
-            <b>@{m.username}</b>
+            <Person person={m} />
             <Role role={m.role} />
           </div>
           <div className="row">
@@ -315,7 +316,9 @@ function Members({ base, owner }: { base: string; owner: boolean }) {
                   })
                 }
               >
-                {m.role === "member" ? "Направи админ" : "Направи гост"}
+                {m.role === "member"
+                  ? "Дай права на домакин"
+                  : "Върни ролята на късметлия"}
               </button>
             )}
             {m.role === "member" && (

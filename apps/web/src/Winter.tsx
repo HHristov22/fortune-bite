@@ -1,5 +1,3 @@
-import { Snowflake } from "lucide-react";
-
 // Fixed placement keeps the sky still when a form re-renders.
 const fraction = (i: number) => (Math.sin(i * 764.31) * 14387.7) % 1;
 function Garland() {
@@ -225,42 +223,11 @@ function Village() {
 export function Winter() {
   return (
     <div className="winter" aria-hidden="true">
-      <div className="flakes">
-        {Array.from({ length: 90 }, (_, i) => (
-          <i
-            key={i}
-            style={{
-              left: Math.abs(fraction(i)) * 100 + "%",
-              top: Math.abs(fraction(i + 107)) * 100 + "%",
-              animationDelay: -i * 0.71 + "s",
-              width: 2 + (i % 4),
-            }}
-          />
-        ))}
-      </div>
       <Garland />
       <svg className="garland mirror" viewBox="0 0 450 310">
         <use href="#bough" />
       </svg>
       <Village />
-      {[
-        [12, 47],
-        [25, 32],
-        [84, 36],
-        [88, 29],
-        [69, 18],
-        [19, 53],
-      ].map(([x, y], i) => (
-        <Snowflake
-          key={x}
-          style={{
-            left: x + "%",
-            top: y + "%",
-            width: 18 + (i % 3) * 9,
-            height: "auto",
-          }}
-        />
-      ))}
     </div>
   );
 }

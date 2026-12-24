@@ -93,7 +93,7 @@ def personal(db, e, user):
       AND g.archived_at IS NULL FOR SHARE OF m,u,g"""),
         p,
     ):
-        fail(404, "not_found", "Празникът не е достъпен.")
+        fail(404, "not_found", "Този повод не е достъпен.")
     now = db.scalar(text("SELECT clock_timestamp()"))
     status = event.status
     deadline = event.purge_after or (

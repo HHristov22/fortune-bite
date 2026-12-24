@@ -1,4 +1,5 @@
 .draw-stage {
+  overflow: clip;
   align-items: center;
   text-align: center;
   background:
@@ -18,21 +19,178 @@
   color: var(--color-ink);
   font-variant-numeric: tabular-nums;
 }
-.draw-stage .strip {
-  border-radius: 0.5rem;
-  padding: 1.2rem;
-  gap: 0.55rem;
-}
-.draw-stage .strip p {
-  font-size: 0.8rem;
-}
 .draw-stage a {
   font-size: 0.9rem;
   font-weight: 750;
 }
+.draw-result {
+  scroll-margin-block: 4.75rem 1.25rem;
+  width: min(100%, 34rem);
+  margin-block: 0.75rem 0.35rem;
+}
+.fortune-scroll {
+  --roll: 1.22rem;
+  --edge: #af732e;
+  position: relative;
+  transform-origin: center top;
+  isolation: isolate;
+  width: 100%;
+  margin-inline: auto;
+  max-width: 34rem;
+  padding-block: var(--roll);
+  filter: drop-shadow(0 6px 6px #71431525);
+}
+.fortune-scroll .strip {
+  position: relative;
+  margin-inline: 0.62rem;
+  border: 0;
+  box-shadow:
+    inset 0 9px 13px -10px #6d330caa,
+    inset 0 -7px 10px -8px #723c15a8;
+  background:
+    linear-gradient(90deg, #edca8d, transparent 4%, transparent 95%, #ecc37e),
+    repeating-linear-gradient(5deg, #a1640d06 0 1px, transparent 1px 3px),
+    radial-gradient(ellipse at 50% 40%, #fffdf2, #ffefc9 80%, #f7d8a1);
+  padding: 1.15rem clamp(1.15rem, 4vw, 2rem) 1.45rem;
+  gap: 0.6rem;
+  animation: none;
+}
+.fortune-scroll .strip::before {
+  content: "";
+  position: absolute;
+  inset: 0 0.45rem;
+  border-inline: 3px double #b0772e6b;
+  pointer-events: none;
+}
+.gilding {
+  width: 7rem;
+  height: 1.2rem;
+  color: #aa752c;
+}
+.fortune-scroll blockquote {
+  max-width: 100%;
+  color: #3e301e;
+  line-height: 1.44;
+  white-space: pre-line;
+  hyphens: auto;
+}
+.fortune-scroll .strip b {
+  font-size: 0.94rem;
+  font-weight: 750;
+  color: #8d1931;
+}
+.fortune-scroll .strip p {
+  font-size: 0.8rem;
+  color: #725637;
+}
+.fortune-scroll .strip button {
+  color: #fffaf0;
+  border-color: transparent;
+  background: #184439;
+  margin-top: 0.35rem;
+}
+.fortune-scroll .strip button:hover {
+  background: #0c3028;
+}
+.paper-roll {
+  height: var(--roll);
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0.17rem;
+  background: linear-gradient(
+    180deg,
+    #c9893f,
+    #f8d59b 11%,
+    #fff7db 31%,
+    #fff2ca 43%,
+    #e8ba72 79%,
+    #c88739 93%,
+    #996229
+  );
+  border-radius: 0.45rem;
+  box-shadow:
+    inset 0 0 0 1px #a3672655,
+    0 2px 3px #64340625;
+}
+.roll-head {
+  top: 0;
+}
+.roll-foot {
+  top: calc(100% - var(--roll));
+}
+.paper-roll::before,
+.paper-roll::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 0.68rem;
+  height: 100%;
+  border-radius: 50%;
+  border: 1px solid var(--edge);
+  background: radial-gradient(
+    ellipse at 48% 47%,
+    #804a20 16%,
+    #f6d79e 21% 30%,
+    #a5672a 36% 43%,
+    #ffecbf 49% 58%,
+    #b9833c 64%,
+    #efd59c 70%
+  );
+}
+.paper-roll::before {
+  left: -0.16rem;
+}
+.paper-roll::after {
+  right: -0.16rem;
+}
+.silk {
+  display: none;
+  position: absolute;
+  width: min(80%, 13.75rem);
+  left: 50%;
+  top: var(--roll);
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  pointer-events: none;
+  overflow: visible;
+  filter: drop-shadow(0 3px 2px #6c091c4d);
+}
 @media (prefers-reduced-motion: no-preference) {
   .draw-stage.reveal .tray {
     animation: serve 0.52s ease-out both;
+  }
+  .reveal .fortune-scroll {
+    animation: gift-arrive 0.6s cubic-bezier(0.15, 0.83, 0.3, 1.14) backwards;
+  }
+  .reveal .fortune-scroll .strip {
+    animation: paper-open 0.78s 0.8s cubic-bezier(0.33, 0.04, 0.16, 1) backwards;
+  }
+  .reveal .roll-foot {
+    animation: roll-away 0.78s 0.8s cubic-bezier(0.33, 0.04, 0.16, 1) backwards;
+  }
+  .reveal .silk {
+    display: block;
+    animation: untied 1.1s both;
+  }
+  .tie-half,
+  .tie-loop,
+  .tie-tail,
+  .tie-band,
+  .tie-knot {
+    transform-origin: 110px 66px;
+  }
+  .tie-half {
+    animation: pull-free 0.53s 0.49s ease-in both;
+  }
+  .tie-loop {
+    animation: loosen 0.42s 0.42s ease-in both;
+  }
+  .tie-tail {
+    animation: straighten 0.4s 0.5s ease-in-out both;
+  }
+  .tie-band,
+  .tie-knot {
+    animation: release-knot 0.28s 0.61s ease-in both;
   }
   @keyframes serve {
     from {
@@ -42,9 +200,77 @@
       transform: none;
     }
   }
-}
-@media (prefers-reduced-motion: reduce) {
-  .draw-stage.reveal .strip {
+  @keyframes gift-arrive {
+    from {
+      opacity: 0;
+      transform: translateY(-3rem) scale(0.63) rotate(-6deg);
+    }
+    60% {
+      opacity: 1;
+      transform: translateY(0.5rem) scale(0.91) rotate(2deg);
+    }
+    to {
+      transform: none;
+    }
+  }
+  @keyframes untied {
+    0%,
+    74% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+      visibility: hidden;
+    }
+  }
+  @keyframes pull-free {
+    0% {
+      transform: translate(0);
+    }
+    40% {
+      transform: translate(-3px, 2px) rotate(8deg);
+    }
+    100% {
+      transform: translate(-42px, 23px) rotate(28deg);
+      opacity: 0;
+    }
+  }
+  @keyframes loosen {
+    to {
+      transform: scale(1.15, 0.12) rotate(-19deg);
+    }
+  }
+  @keyframes straighten {
+    to {
+      transform: rotate(21deg) scaleX(1.1);
+    }
+  }
+  @keyframes release-knot {
+    to {
+      transform: translateY(12px) scale(0.25) rotate(42deg);
+      opacity: 0;
+    }
+  }
+  @keyframes roll-away {
+    from {
+      top: var(--roll);
+    }
+    to {
+      top: calc(100% - var(--roll));
+    }
+  }
+  @keyframes paper-open {
+    from {
+      clip-path: inset(0 0 100% 0);
+    }
+    to {
+      clip-path: inset(0);
+    }
+  }
+  .reveal .fortune-scroll:focus-within :is(.strip, .roll-foot) {
     animation: none;
+  }
+  .reveal .fortune-scroll:focus-within .silk {
+    display: none;
   }
 }
