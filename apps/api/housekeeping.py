@@ -12,7 +12,7 @@ def prune():
             ("otp_challenges", "expires_at < now() - interval '24 hours'"),
             (
                 "sessions",
-                "expires_at < now() OR revoked_at IS NOT NULL OR last_seen_at < now()-interval '7 days'",
+                "expires_at < now() OR revoked_at IS NOT NULL OR last_seen_at < now()-interval '168 hours'",
             ),
             ("invites", "expires_at < now()-interval '30 days'"),
             ("personal_invites", "expires_at < now()-interval '30 days'"),

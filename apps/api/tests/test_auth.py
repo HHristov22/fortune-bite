@@ -11,6 +11,7 @@ from main import app
 
 names = dict(first_name="Христо", middle_name="Кирилов", last_name="Христов")
 base = "/api/v1"
+password = "test-only-secret-phrase"
 
 
 def client():
@@ -22,6 +23,8 @@ def challenge(c, email, action="register"):
     data = {"email": email}
     if action == "register":
         data.update(names)
+    else:
+        data = {"identifier": email, "password": password}
     response = c.post(f"{base}/auth/{action}/start", json=data)
     assert response.status_code == 202, response.text
     messages = httpx.get(
@@ -30,7 +33,11 @@ def challenge(c, email, action="register"):
     message = next(m for m in messages if m["To"][0]["Address"] == email)
     code = re.search(r"\b[0-9]{6}\b", message["Snippet"])[0]
     assert code not in response.text
-    return {"challenge_id": response.json()["challenge_id"], "code": code}
+    return {
+        "password": password,
+        "challenge_id": response.json()["challenge_id"],
+        "code": code,
+    }
 
 
 def test_mailpit_and_race():
@@ -78,9 +85,19 @@ def test_mailpit_and_race():
     assert old.get(base + "/me").status_code == 401
     other = client()
     assert other.post(url, json=data).status_code == 422
-    login = challenge(other, email, "login")
+    for identifier in (email, "@" + handle, handle.upper()):
+        response = client().post(
+            base + "/auth/login/start",
+            json={"identifier": identifier, "password": password},
+        )
+        assert response.status_code == 200 and response.json() == {"username": handle}
+        assert "Max-Age=604800" in response.headers["set-cookie"]
     assert (
-        other.post(base + "/auth/login/verify", json=login).json()["username"] == handle
+        other.post(
+            base + "/auth/login/start",
+            json={"identifier": email, "password": "wrong-test-password"},
+        ).status_code
+        == 401
     )
     with engine.begin() as conn:
         assert (
@@ -166,3 +183,92 @@ def test_duplicate_registration_and_forced_collision(monkeypatch):
                 text("DELETE FROM users WHERE email IN (:first,:second)"),
                 {"first": first, "second": second},
             )
+
+
+def test_sliding_168_hours_and_step_up():
+    email = f"{uuid4()}@example.test"
+    c = client()
+    assert (
+        c.post(
+            base + "/auth/register/verify", json={**names, **challenge(c, email)}
+        ).status_code
+        == 201
+    )
+    params = {"e": email}
+    headers = {"X-CSRF-Token": c.cookies["csrf"]}
+
+    def age(hours):
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    """UPDATE users SET last_active_at=now()-:h*interval '1 hour' WHERE email=:e"""
+                ),
+                {**params, "h": hours},
+            )
+            conn.execute(
+                text("""UPDATE sessions s SET created_at=now()-interval '45 days',
+             last_seen_at=u.last_active_at, expires_at=u.last_active_at+interval '168 hours'
+             FROM users u WHERE s.user_id=u.id AND u.email=:e"""),
+                params,
+            )
+
+    try:
+        age(167)
+        assert c.get(base + "/me").status_code == 200
+        assert c.get(base + "/invitations").status_code == 200
+        with engine.connect() as conn:
+            assert conn.scalar(
+                text(
+                    "select last_active_at<now()-interval '166 hours' from users where email=:e"
+                ),
+                params,
+            )
+        assert c.post(base + "/auth/activity").status_code == 403
+        assert c.post(base + "/auth/activity", headers=headers).status_code == 204
+        with engine.connect() as conn:
+            assert conn.scalar(
+                text("""select s.expires_at=s.last_seen_at+interval '168 hours'
+            and s.last_seen_at=u.last_active_at and s.last_seen_at>now()-interval '1 minute'
+            from sessions s join users u on u.id=s.user_id where email=:e"""),
+                params,
+            )
+        age(168)
+        assert c.get(base + "/me").status_code == 401
+        assert c.post(base + "/auth/activity", headers=headers).status_code == 401
+        otp = challenge(c, email, "login")
+        assert c.get(base + "/me").status_code == 401
+        assert c.post(base + "/auth/login/verify", json=otp).status_code == 200
+        assert c.get(base + "/me").status_code == 200
+        assert client().post(base + "/auth/login/verify", json=otp).status_code == 422
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("delete from users where email=:e"), params)
+
+
+def test_existing_account_requires_verification_for_first_password():
+    c = client()
+    email = f"{uuid4()}@example.test"
+    params = {"e": email}
+    try:
+        assert (
+            c.post(
+                base + "/auth/register/verify", json={**names, **challenge(c, email)}
+            ).status_code
+            == 201
+        )
+        with engine.begin() as conn:
+            conn.execute(
+                text("update users set password_hash=null where email=:e"), params
+            )
+        new = client()
+        otp = challenge(new, email, "login")
+        assert new.get(base + "/me").status_code == 401
+        assert new.post(base + "/auth/login/verify", json=otp).status_code == 200
+        assert c.get(base + "/me").status_code == 401
+        with engine.connect() as conn:
+            assert conn.scalar(
+                text("select password_hash from users where email=:e"), params
+            ).startswith("$argon2id$")
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("delete from users where email=:e"), params)

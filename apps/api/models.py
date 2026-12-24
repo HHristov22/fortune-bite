@@ -16,6 +16,8 @@ class Account(Base):
     )
     email: Mapped[str] = mapped_column(unique=True)
     username: Mapped[str] = mapped_column(unique=True)
+    password_hash: Mapped[str | None]
+    last_active_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
     first_name: Mapped[str]
     middle_name: Mapped[str]
     last_name: Mapped[str]

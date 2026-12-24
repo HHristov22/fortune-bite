@@ -23,6 +23,14 @@ export async function account(p: Page, email: string, names?: string[]) {
     ].entries())
       await p.getByLabel(label).fill(names[i]);
   await p.getByLabel("Имейл").fill(email);
+  await p
+    .getByLabel("Парола", { exact: true })
+    .fill("test-only-" + email.slice(-12) + "-secret");
+  if (!names) {
+    await button(p, "Влез").click();
+    await expect(p.getByRole("heading", { name: "Моите групи" })).toBeVisible();
+    return (await p.locator("header button").first().innerText()).trim();
+  }
   await button(p, "Изпрати код").click();
   const otp = p.getByLabel("Код от имейла");
   await expect(otp).toBeVisible();

@@ -1,14 +1,16 @@
 import hmac
 import secrets
 import smtplib
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from email.message import EmailMessage
 from uuid import UUID, uuid4
 
 import httpx
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError
 from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 
@@ -17,6 +19,9 @@ from models import Account, LoginSession
 from username import UsernameUnavailable, normalize_name, reserve_username
 
 router = APIRouter()
+hasher = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
+dummy_hash = hasher.hash(secrets.token_urlsafe(32))
+IDLE_SECONDS = 7 * 24 * 3600
 
 
 class Input(BaseModel):
@@ -55,7 +60,15 @@ class Register(Names, Address):
     pass
 
 
-class Verify(Input):
+class Password(Input):
+    password: SecretStr = Field(min_length=12, max_length=128)
+
+
+class Login(Password):
+    identifier: str = Field(min_length=1, max_length=254)
+
+
+class Verify(Password):
     challenge_id: UUID
     code: str = Field(pattern=r"^[0-9]{6}$")
 
@@ -144,7 +157,6 @@ def start(db, request, email, purpose):
         params,
     )
     db.commit()
-    # Identical delivery path, including unknown login addresses.
     try:
         send_code(email, code)
     except (OSError, smtplib.SMTPException, httpx.HTTPError, RuntimeError, KeyError):
@@ -161,9 +173,40 @@ def register_start(data: Register, request: Request, db: DB) -> Challenge:
     return start(db, request, data.email, "register")
 
 
-@router.post("/auth/login/start", status_code=202)
-def login_start(data: Address, request: Request, db: DB) -> Challenge:
-    return start(db, request, data.email, "login")
+def correct_password(account, password):
+    stored = account.password_hash if account else None
+    try:
+        return hasher.verify(stored or dummy_hash, password) and bool(stored)
+    except VerifyMismatchError:
+        return False
+
+
+@router.post("/auth/login/start", responses={202: {"model": Challenge}})
+def login_start(
+    data: Login, request: Request, response: Response, db: DB
+) -> Identity | Challenge:
+    identifier = data.identifier.strip().lower().removeprefix("@")
+    limit(db, "password-ip:" + ip(request), 60, 600)
+    limit(db, "password-id:" + identifier, 10, 600)
+    field = Account.email if "@" in identifier else Account.username
+    account = db.scalar(
+        select(Account).where(field == identifier, Account.disabled_at.is_(None))
+    )
+    valid = correct_password(account, data.password.get_secret_value())
+    if not account or (account.password_hash and not valid):
+        fail(401, "credentials", "Невалидно име или парола.")
+    active = db.scalar(
+        text(
+            "SELECT last_active_at > clock_timestamp()-interval '168 hours' FROM users WHERE id=:u"
+        ),
+        {"u": account.id},
+    )
+    if not account.password_hash or not active:
+        email = account.email
+        db.commit()
+        response.status_code = 202
+        return start(db, request, email, "login")
+    return issue_session(db, request, response, account)
 
 
 def verify(db, request, response, data, purpose):
@@ -190,12 +233,15 @@ def verify(db, request, response, data, purpose):
             db.commit()
             fail(409, "email_exists", "Вече имаш профил. Избери „Вход“.")
 
+        hashed = hasher.hash(data.password.get_secret_value())
+
         def attempt(username):
             return (
                 db.scalar(
                     insert(Account)
                     .values(
                         username=username,
+                        password_hash=hashed,
                         email=row.email,
                         first_name=data.first_name,
                         middle_name=data.middle_name,
@@ -212,11 +258,31 @@ def verify(db, request, response, data, purpose):
         except UsernameUnavailable:
             fail(503, "username", "Опитай отново след малко.")
     account = db.scalar(
-        select(Account).where(Account.email == row.email, Account.disabled_at.is_(None))
+        select(Account)
+        .where(Account.email == row.email, Account.disabled_at.is_(None))
+        .with_for_update()
     )
     if not account:
         db.commit()
         fail(422, "invalid_code", "Входът е неуспешен. Провери профила си.")
+    if purpose == "login":
+        password = data.password.get_secret_value()
+        if not account.password_hash:
+            account.password_hash = hasher.hash(password)
+            db.execute(
+                text(
+                    "UPDATE sessions SET revoked_at=now() WHERE user_id=:u AND revoked_at IS NULL"
+                ),
+                {"u": account.id},
+            )
+        elif not correct_password(account, password):
+            db.commit()
+            fail(401, "credentials", "Невалидно име или парола.")
+    return issue_session(db, request, response, account)
+
+
+def issue_session(db, request, response, account):
+    account.last_active_at = db.scalar(text("SELECT clock_timestamp()"))
     if request.state.user:
         revoke(db, request.state.user)
     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
@@ -225,19 +291,45 @@ def verify(db, request, response, data, purpose):
             user_id=account.id,
             token_digest=digest(token),
             csrf_digest=digest(csrf),
-            expires_at=datetime.now(UTC) + timedelta(days=30),
+            expires_at=account.last_active_at + timedelta(seconds=IDLE_SECONDS),
         )
     )
+    cookies(response, token, csrf)
+    return Identity(username=account.username)
+
+
+def cookies(response, token, csrf):
     for key, value in (("session", token), ("csrf", csrf)):
         response.set_cookie(
             prefix + key,
             value,
-            max_age=2592000,
+            max_age=IDLE_SECONDS,
             secure=not local,
             httponly=key == "session",
             samesite="lax",
         )
-    return Identity(username=account.username)
+
+
+@router.post("/auth/activity", status_code=204)
+def activity(request: Request, response: Response, user: User, db: DB):
+    seen = db.scalar(
+        text("""UPDATE sessions SET last_seen_at=statement_timestamp(),
+      expires_at=statement_timestamp()+interval '168 hours'
+      WHERE id=:s AND revoked_at IS NULL AND expires_at>clock_timestamp()
+      AND last_seen_at>clock_timestamp()-interval '168 hours' RETURNING last_seen_at"""),
+        {"s": user["session_id"]},
+    )
+    if not seen:
+        fail(401, "expired", "Сесията изтече.")
+    db.execute(
+        text(
+            "UPDATE users SET last_active_at=greatest(last_active_at,:seen) WHERE id=:u"
+        ),
+        {"seen": seen, "u": user["id"]},
+    )
+    cookies(
+        response, request.cookies[prefix + "session"], request.cookies[prefix + "csrf"]
+    )
 
 
 @router.post("/auth/register/verify", status_code=201)

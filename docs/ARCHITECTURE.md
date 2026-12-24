@@ -33,6 +33,7 @@ flowchart LR
 | `/health` | GET |
 | `/ready` | GET |
 | `/auth/register/start` | POST |
+| `/auth/activity` | POST |
 | `/auth/login/start` | POST |
 | `/auth/register/verify` | POST |
 | `/auth/login/verify` | POST |

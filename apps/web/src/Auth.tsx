@@ -44,7 +44,11 @@ const schema = z.object({
   first_name: name.optional(),
   middle_name: name.optional(),
   last_name: name.optional(),
-  email: z.string().trim().email("Провери имейл адреса."),
+  email: z.string().trim().min(1, "Въведи имейл или потребителско име."),
+  password: z
+    .string()
+    .min(12, "Използвай поне 12 знака.")
+    .max(128, "До 128 знака."),
 });
 type Challenge = components["schemas"]["Challenge"];
 export function Auth({ signup }: { signup: boolean }) {
@@ -69,7 +73,17 @@ export function Auth({ signup }: { signup: boolean }) {
   const send = async (data: z.infer<typeof schema>) => {
     setError(undefined);
     try {
-      const next = await api<Challenge>(path + "/start", "POST", data);
+      const { password, ...registration } = data;
+      const next = await api<Challenge | components["schemas"]["Identity"]>(
+        path + "/start",
+        "POST",
+        signup ? registration : { identifier: data.email, password },
+      );
+      if ("username" in next) {
+        await client.invalidateQueries({ queryKey: ["/me"] });
+        nav("/groups", { replace: true });
+        return;
+      }
       setChallenge(next);
       setWait(next.retry_after);
       setOtp("");
@@ -104,8 +118,8 @@ export function Auth({ signup }: { signup: boolean }) {
               <MailCheck size={36} />
               <h1>Провери пощата си</h1>
               <p>
-                Въведи шестцифрения код за <b>{getValues("email")}</b>. Той важи{" "}
-                {Math.ceil(challenge.expires_in / 60)} минути.
+                Въведи шестцифрения код от имейла за <b>{getValues("email")}</b>
+                . Той важи {Math.ceil(challenge.expires_in / 60)} минути.
               </p>
               <label>
                 Код от имейла
@@ -124,17 +138,21 @@ export function Auth({ signup }: { signup: boolean }) {
           ) : (
             <>
               <h1>{signup ? "Създай акаунт" : "Вход"}</h1>
-              <p>Ще ти изпратим еднократен код по имейл.</p>
+              <p>
+                {signup
+                  ? "Ще ти изпратим код за потвърждение на имейла."
+                  : "След 7 дни без активност ще поискаме и код по имейл."}
+              </p>
               {fields
                 .filter(([k]) => signup || k === "email")
                 .map(([key, label, auto]) => (
                   <label key={key}>
-                    {label}
+                    {signup ? label : "Имейл или потребителско име"}
                     <input
                       {...register(key)}
                       required
-                      autoComplete={auto}
-                      type={key === "email" ? "email" : "text"}
+                      autoComplete={signup ? auto : "username"}
+                      type={signup && key === "email" ? "email" : "text"}
                       aria-invalid={Boolean(errors[key])}
                     />
                     {errors[key] && (
@@ -144,6 +162,27 @@ export function Auth({ signup }: { signup: boolean }) {
                     )}
                   </label>
                 ))}
+              <label>
+                Парола
+                <input
+                  type="password"
+                  autoComplete={signup ? "new-password" : "current-password"}
+                  required
+                  {...register("password")}
+                  aria-invalid={Boolean(errors.password)}
+                  aria-describedby="password-hint"
+                />
+                {errors.password && (
+                  <span className="error" role="alert">
+                    {errors.password.message}
+                  </span>
+                )}
+              </label>
+              <p id="password-hint">
+                {signup
+                  ? "Избери парола с 12 до 128 знака."
+                  : "Ако профилът ти още няма парола, въведи нова с поне 12 знака и я потвърди с код по имейл."}
+              </p>
             </>
           )}
           <Feedback error={error} />
@@ -156,7 +195,13 @@ export function Auth({ signup }: { signup: boolean }) {
               </Link>
             )}
           <button disabled={isSubmitting}>
-            {isSubmitting ? "Момент…" : challenge ? "Потвърди" : "Изпрати код"}{" "}
+            {isSubmitting
+              ? "Момент…"
+              : challenge
+                ? "Потвърди"
+                : signup
+                  ? "Изпрати код"
+                  : "Влез"}{" "}
             <ArrowRight />
           </button>
           {challenge ? (
@@ -170,7 +215,7 @@ export function Auth({ signup }: { signup: boolean }) {
                   setError(undefined);
                 }}
               >
-                Промени имейла
+                Промени данните
               </button>
               <button
                 type="button"

@@ -47,7 +47,7 @@ export async function api<T = void>(
     );
   }
   if (!res.ok) {
-    if (res.status === 401 && path != "/me")
+    if (res.status === 401 && path != "/me" && !path.startsWith("/auth/login/"))
       window.dispatchEvent(new Event("session-ended"));
     const data = await res.json().catch(() => ({}));
     throw new ApiError(

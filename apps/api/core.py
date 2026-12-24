@@ -118,22 +118,15 @@ def session_user(request: Request, db: DB):
     row = (
         db.execute(
             text("""SELECT u.id, u.username, u.email,u.first_name,u.middle_name,u.last_name,
-        s.id AS session_id, s.csrf_digest, s.last_seen_at < now()-interval '5 minutes' AS touch
+        s.id AS session_id, s.csrf_digest
         FROM sessions s JOIN users u ON u.id=s.user_id
         WHERE token_digest=:token AND s.revoked_at IS NULL AND u.disabled_at IS NULL
-        AND s.expires_at>now() AND s.last_seen_at>now()-interval '7 days'"""),
+        AND s.expires_at>clock_timestamp() AND s.last_seen_at>clock_timestamp()-interval '168 hours'"""),
             {"token": digest(token)},
         )
         .mappings()
         .first()
     )
-    if row and row.touch:
-        db.execute(
-            text(
-                "UPDATE sessions SET last_seen_at=now() WHERE id=:id AND last_seen_at<now()-interval '5 minutes'"
-            ),
-            {"id": row.session_id},
-        )
     return dict(row) if row else None
 
 

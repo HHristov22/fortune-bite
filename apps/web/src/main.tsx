@@ -1,3 +1,4 @@
+import { useActivity } from "./useActivity";
 import { History } from "./Draw";
 import { NewEvent, Manage, EventPage } from "./Events";
 import { Dashboard, Inbox, Join, SettingsForm, GroupPage } from "./Groups";
@@ -46,6 +47,7 @@ function App() {
       }
     },
   });
+  useActivity(me?.id);
   const logout = useAction(() => api("/auth/logout", "POST"), endSession);
   useEffect(() => {
     function restore(ev: PageTransitionEvent) {
