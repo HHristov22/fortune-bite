@@ -646,3 +646,19 @@ header .quiet:hover {
 .brand .banitsa-logo {
   width: min(13.5rem, 75vw);
 }
+.password-field {
+  position: relative;
+}
+.password-field input {
+  padding-inline-end: 3.25rem;
+}
+.password-field input::-ms-reveal {
+  display: none;
+}
+.password-field button {
+  position: absolute;
+  inset-inline-end: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+}

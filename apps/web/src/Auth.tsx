@@ -1,7 +1,7 @@
 import type { components } from "./api/generated/types";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, MailCheck } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, MailCheck } from "lucide-react";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -63,6 +63,7 @@ export function Auth({ signup }: { signup: boolean }) {
   const [challenge, setChallenge] = useState<Challenge>();
   const [wait, setWait] = useState(0);
   const [error, setError] = useState<Error>();
+  const [visible, setVisible] = useState(false);
   const [otp, setOtp] = useState("");
   const nav = useNavigate();
   const path = "/auth/" + (signup ? "register" : "login");
@@ -86,6 +87,7 @@ export function Auth({ signup }: { signup: boolean }) {
         nav("/groups", { replace: true });
         return;
       }
+      setVisible(false);
       setChallenge(next);
       setWait(next.retry_after);
       setOtp("");
@@ -164,22 +166,38 @@ export function Auth({ signup }: { signup: boolean }) {
                     )}
                   </label>
                 ))}
-              <label>
-                Парола
-                <input
-                  type="password"
-                  autoComplete={signup ? "new-password" : "current-password"}
-                  required
-                  {...register("password")}
-                  aria-invalid={Boolean(errors.password)}
-                  aria-describedby="password-hint"
-                />
+              <div>
+                <label htmlFor="password">Парола</label>
+                <div className="password-field">
+                  <input
+                    id="password"
+                    type={visible ? "text" : "password"}
+                    autoComplete={signup ? "new-password" : "current-password"}
+                    required
+                    {...register("password")}
+                    aria-invalid={Boolean(errors.password)}
+                    aria-describedby="password-hint"
+                  />
+                  <button
+                    type="button"
+                    className="quiet"
+                    aria-label={visible ? "Скрий паролата" : "Покажи паролата"}
+                    aria-controls="password"
+                    onClick={() => setVisible((v) => !v)}
+                  >
+                    {visible ? (
+                      <EyeOff aria-hidden="true" />
+                    ) : (
+                      <Eye aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
                 {errors.password && (
                   <span className="error" role="alert">
                     {errors.password.message}
                   </span>
                 )}
-              </label>
+              </div>
               <p id="password-hint">
                 {signup
                   ? "Избери парола с поне 8 знака."

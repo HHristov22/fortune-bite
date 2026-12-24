@@ -52,3 +52,17 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
     30,
   );
 });
+
+for (const route of ["/login", "/register"]) {
+  test("password visibility on " + route, async ({ page }) => {
+    await page.goto(route);
+    const field = page.getByLabel("Парола", { exact: true });
+    await field.fill("abcdefgh");
+    await expect(field).toHaveAttribute("type", "password");
+    await button(page, "Покажи паролата").click();
+    await expect(field).toHaveAttribute("type", "text");
+    await button(page, "Скрий паролата").click();
+    await expect(field).toHaveAttribute("type", "password");
+    await expect(field).toHaveValue("abcdefgh");
+  });
+}
