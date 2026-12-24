@@ -51,11 +51,12 @@ def queue(monkeypatch, tmp_path):
     monkeypatch.setattr(worker, "engine", engine)
     try:
         with engine.begin() as conn:
-            conn.exec_driver_sql(
-                (
-                    Path(__file__).parents[1] / "migrations/versions/initial.sql"
-                ).read_text()
-            )
+            for migration in ("initial.sql", "multiple.sql"):
+                conn.exec_driver_sql(
+                    (
+                        Path(__file__).parents[1] / "migrations/versions" / migration
+                    ).read_text()
+                )
             conn.exec_driver_sql("""
                 insert into users(email,first_name,middle_name,last_name,username) values
                 ('owner@example.test','A','B','C','abc0001'),('member@example.test','D','E','F','def0002');
@@ -183,7 +184,7 @@ def test_playback_and_recovery(queue, monkeypatch, real):
     draw = client.post(f"/events/{event}/draw", json={})
     assert draw.status_code == 201
     path = draw.json()["audio_url"].removeprefix("/api/v1")
-    assert path == f"/events/{event}/me/audio"
+    assert path == f"/events/{event}/me/audio?draw_id={draw.json()['draw_id']}"
     pcm = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", "pipe:0", "-f", "s16le", "pipe:1"],
         input=expected.content,
@@ -270,3 +271,116 @@ def test_purge_after_automatic_close(queue, monkeypatch):
     with engine.begin() as conn:
         for table in ("events", "draws", "audio_assets", "jobs", "fortunes"):
             assert conn.scalar(text(f"select count(*) from {table}")) == 0
+
+
+def test_live_append_preserves_recordings_and_lease(queue, monkeypatch):
+    engine, event, client = queue
+
+    def synth(row):
+        return worker.encode(
+            wav(
+                b"\x00\x40\x00\xc0"
+                * (1200 if row["spoken_text"] == "Радост!" else 2400)
+            )
+        )
+
+    monkeypatch.setattr(worker, "synthesize", synth)
+    assert worker.once()
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "update events set status='open', ends_at=now()+interval '1 day'"
+        )
+        old = conn.execute(
+            text(
+                "select a.id,a.object_key,j.id,j.attempts,j.updated_at from audio_assets a join jobs j on j.asset_id=a.id"
+            )
+        ).one()
+    draw_path = f"/events/{event}/draw"
+    first = client.post(draw_path, json={}).json()["draw_id"]
+    path = f"/events/{event}/me/audio"
+    initial = client.get(path)
+    assert initial.status_code == 200
+
+    def append(phrase):
+        response = client.post(
+            f"/events/{event}/fortunes", json={"display_text": phrase}
+        )
+        assert response.status_code == 201, response.text
+
+    append("Успех!")
+    with engine.begin() as conn:
+        claimed = worker.claim(conn)
+        assert claimed["spoken_text"] == "Успех!"
+    append("Пътуване!")
+    with engine.begin() as conn:
+        audio.enqueue_new(conn, event)
+        assert conn.scalar(text("select count(*) from jobs")) == 3
+        assert (
+            conn.scalar(text("select lease_token from jobs where status='running'"))
+            == claimed["token"]
+        )
+        assert conn.scalar(text("select count(*) from jobs where status='queued'")) == 1
+        assert (
+            old
+            == conn.execute(
+                text(
+                    "select a.id,a.object_key,j.id,j.attempts,j.updated_at from audio_assets a join jobs j on j.asset_id=a.id where j.status='succeeded'"
+                )
+            ).one()
+        )
+        assert conn.scalar(text("select status from events")) == "open"
+
+    assert client.get(path).content == initial.content
+    assert client.get(path, params={"draw_id": first}).content == initial.content
+    assert client.get(path, params={"draw_id": uuid4()}).status_code == 404
+    assert (
+        client.get(
+            path, params={"draw_id": first}, headers={"actor": "member"}
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(f"/events/{uuid4()}/me/audio", params={"draw_id": first}).status_code
+        == 404
+    )
+    request = {"request_id": str(uuid4())}
+    assert client.post(draw_path, json=request).status_code == 409
+    data, ms = synth(claimed)
+    store.put("second.mp3", data)
+    with engine.begin() as conn:
+        assert worker.finish(conn, claimed, "second.mp3", ms)
+    result = client.post(draw_path, json=request)
+    assert result.status_code == 201
+    second = result.json()["draw_id"]
+    assert client.post(draw_path, json=request).json() == result.json()
+    assert [r["draw_id"] for r in client.get("/history").json()] == [second, first]
+    assert data != initial.content
+    assert client.get(path).content == data
+    assert client.get(path, params={"draw_id": second}).content == data
+    assert client.get(path, params={"draw_id": first}).content == initial.content
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "update memberships set status='removed', role='member' where role='owner'"
+        )
+    assert client.get(path, params={"draw_id": first}).status_code == 404
+
+
+def test_scheduled_append_does_not_open_event(queue, monkeypatch):
+    engine, event, client = queue
+    monkeypatch.setattr(
+        worker, "synthesize", lambda row: worker.encode(wav(b"\x00\x40\x00\xc0" * 1200))
+    )
+    assert worker.once()
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            """update events set status='scheduled',starts_at=now()+interval '1 hour',ends_at=now()+interval '2 hours'"""
+        )
+    response = client.post(
+        f"/events/{event}/fortunes", json={"display_text": "Здраве!"}
+    )
+    assert response.status_code == 201
+    assert worker.once()
+    assert not worker.once()
+    detail = client.get(f"/events/{event}/preparation").json()
+    assert detail["status"] == "scheduled" and detail["ready"] == 2
+    assert client.post(f"/events/{event}/draw", json={}).status_code == 409

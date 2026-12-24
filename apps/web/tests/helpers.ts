@@ -5,12 +5,32 @@ export const link = (p: Page, name: string) =>
   p.getByRole("link", { name, exact: true });
 export async function snap(p: Page, name: string) {
   await p.evaluate(() => document.fonts.ready);
-  await p.screenshot({ path: "test-results/" + name + ".png", fullPage: true });
+  await p.screenshot({
+    path: "test-results/" + name + ".png",
+    fullPage: true,
+    animations: "disabled",
+  });
   expect(
     await p.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth,
     ),
   ).toBeLessThanOrEqual(1);
+}
+export async function menu(p: Page) {
+  if (await button(p, "Меню").isVisible()) await button(p, "Меню").click();
+  return p.getByRole("navigation", { name: "Меню" });
+}
+export async function logout(p: Page) {
+  await menu(p);
+  await button(p, "Изход").click();
+  await expect(link(p, "Вход")).toBeVisible();
+}
+async function currentUser(p: Page) {
+  const nav = await menu(p);
+  const handle = await nav.locator(".account-summary p").innerText();
+  if (await p.getByRole("dialog", { name: "Меню" }).isVisible())
+    await p.keyboard.press("Escape");
+  return handle.trim();
 }
 export async function account(p: Page, email: string, names?: string[]) {
   await p.goto("/");
@@ -27,7 +47,7 @@ export async function account(p: Page, email: string, names?: string[]) {
   if (!names) {
     await button(p, "Влез").click();
     await expect(p.getByRole("heading", { name: "Моите групи" })).toBeVisible();
-    return (await p.locator("header button").first().innerText()).trim();
+    return currentUser(p);
   }
   await button(p, "Изпрати код").click();
   const otp = p.getByLabel("Код от имейла");
@@ -48,5 +68,5 @@ export async function account(p: Page, email: string, names?: string[]) {
   await otp.fill(code);
   await button(p, "Потвърди").click();
   await expect(p.getByRole("heading", { name: "Моите групи" })).toBeVisible();
-  return (await p.locator("header button").first().innerText()).trim();
+  return currentUser(p);
 }

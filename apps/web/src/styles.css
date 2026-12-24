@@ -289,11 +289,6 @@ textarea {
   width: 100%;
   padding-bottom: 3vh;
 }
-.cookie {
-  display: block;
-  width: min(100%, 21rem);
-  margin-inline: auto;
-}
 .tagline {
   font-weight: 610;
   font-size: clamp(1.15rem, 3vw, 1.52rem);
@@ -431,17 +426,6 @@ progress::-webkit-progress-value {
 progress::-moz-progress-bar {
   background: var(--color-clay);
 }
-.draw {
-  align-items: center;
-  text-align: center;
-  padding: 1.75rem 0 3rem;
-  isolation: isolate;
-  overflow: clip;
-}
-.draw button {
-  min-height: 54px;
-  padding-inline: 2rem;
-}
 .strip {
   background: linear-gradient(100deg, #fff1c8, #fff8e4 35%, #fff5d8);
   border-block: 1px solid #deb971;
@@ -458,34 +442,8 @@ progress::-moz-progress-bar {
   font: 580 clamp(1.2rem, 2.1vw, 1.56rem)/1.44 var(--font-serif);
   text-wrap: balance;
 }
-.draw .cookie {
-  width: min(21rem, 60%);
-  overflow: visible;
-}
-.cracked .left-shell,
-.cracked .right-shell {
-  transform-origin: 50% 50%;
-  animation: split 0.8s cubic-bezier(0.36, 0.1, 0.25, 1.35) both;
-  --direction: -1;
-}
-.cracked .right-shell {
-  --direction: 1;
-}
 .reveal .strip {
   animation: unfold 0.68s 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-@keyframes split {
-  0%,
-  23% {
-    transform: none;
-  }
-  12% {
-    transform: rotate(calc(var(--direction) * -4deg));
-  }
-  100% {
-    transform: translateX(calc(var(--direction) * 24%))
-      rotate(calc(var(--direction) * 14deg));
-  }
 }
 @keyframes unfold {
   from {
@@ -519,9 +477,6 @@ progress::-moz-progress-bar {
   }
 }
 
-.cookie {
-  overflow: visible;
-}
 .intro {
   color: #fff7df;
   padding-block: 4.7rem 12svh;
@@ -590,10 +545,6 @@ header .quiet:hover {
 .banner {
   background: linear-gradient(112deg, #fff1ce, #fce1cd);
   border: 1px solid #ead2a7;
-}
-.draw {
-  padding-top: 4.5rem;
-  background: radial-gradient(ellipse closest-side, #fae4b7, transparent);
 }
 .strip {
   border-block: 3px double #c49a46;

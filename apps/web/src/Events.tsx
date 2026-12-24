@@ -3,7 +3,14 @@ import { usePreparation, Recording } from "./Voice";
 import { Draw } from "./Draw";
 import { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Plus } from "lucide-react";
+import { Pastry } from "./GroupSummary";
+import {
+  Plus,
+  PencilLine,
+  Settings2,
+  CalendarDays,
+  ArrowRight,
+} from "lucide-react";
 import { api, useAction, useData } from "./api";
 import { Back, Feedback, Modal } from "./ui";
 import { modes } from "./Defaults";
@@ -42,11 +49,14 @@ function Schedule({ event: e }: { event: Celebration }) {
   );
 }
 export function EventList({ base, host }: { base: string; host: boolean }) {
-  const events = useData<Celebration[]>(base + "/events", 10000);
+  const events = useData<Celebration[]>(base + "/events", 5000);
   return (
     <>
       <div className="row spread mt-5">
-        <h2>Празници</h2>
+        <h2 className="section-title">
+          <CalendarDays />
+          Празници
+        </h2>
         {host && (
           <Link className="btn secondary" to={base + "/events/new"}>
             <Plus />
@@ -57,10 +67,18 @@ export function EventList({ base, host }: { base: string; host: boolean }) {
       <Feedback error={events.error} busy={events.isPending} />
       {events.data?.length === 0 && <p>Все още няма празници.</p>}
       {events.data?.map((e) => (
-        <article key={e.id} className="card row spread">
-          <div className="stack">
+        <article key={e.id} className="card event-card">
+          {(e.status === "open" || e.status === "scheduled") && (
+            <Pastry total={e.total} remaining={e.remaining} />
+          )}
+          <div className="event-details">
+            <span className={"status-tag " + e.status}>{labels[e.status]}</span>
             <h3>{e.title}</h3>
-            <span>{labels[e.status]}</span>
+            {(e.status === "open" || e.status === "scheduled") && (
+              <b>
+                Остават {e.remaining} от {e.total}
+              </b>
+            )}
             <Schedule event={e} />
           </div>
           <div className="row">
@@ -69,6 +87,7 @@ export function EventList({ base, host }: { base: string; host: boolean }) {
                 className="btn secondary"
                 to={"/events/" + e.id + "/manage"}
               >
+                <Settings2 />
                 Управление
               </Link>
             )}
@@ -77,6 +96,7 @@ export function EventList({ base, host }: { base: string; host: boolean }) {
                 ["open", "scheduled", "closed"].includes(e.status))) && (
               <Link className="btn" to={"/events/" + e.id}>
                 Отвори
+                <ArrowRight />
               </Link>
             )}
           </div>
@@ -191,10 +211,7 @@ function Editor({
           onChange={(e) => say(e.target.value)}
         />
       </label>
-      <p>
-        Домакинът вижда текста и автора. Получателят ще види потребителското ти
-        име.
-      </p>
+      <p>Получателят ще види потребителското ти име.</p>
       <Feedback
         error={save.error}
         success={save.isSuccess ? "Късметът е записан." : ""}
@@ -205,18 +222,12 @@ function Editor({
     </form>
   );
 }
-function Writings({
-  event: e,
-  personal = false,
-}: {
-  event: Management | Mine;
-  personal?: boolean;
-}) {
+function Writings({ event: e, userId }: { event: Management; userId: string }) {
   const base = "/events/" + e.id;
   const recordings = usePreparation(
     base,
-    !personal && e.audio_mode === "required" && e.status !== "collecting",
-    e.status === "preparing",
+    e.audio_mode === "required" && e.status !== "collecting",
+    ["preparing", "scheduled", "open"].includes(e.status),
   );
   const [edit, set] = useState<Fortune>();
   const remove = useAction((f: Fortune) =>
@@ -230,7 +241,7 @@ function Writings({
   );
   return (
     <section className="card stack">
-      <h2>{personal ? "Моите текстове" : "Всички късмети"}</h2>
+      <h2>Всички късмети</h2>
       <Feedback error={remove.error || recordings.error} />
       {recordings.data && (
         <p role="status">
@@ -255,7 +266,7 @@ function Writings({
             ))}
           {e.status === "collecting" && (
             <div className="row">
-              {personal && (
+              {f.author_id === userId && (
                 <button className="quiet" onClick={() => set(f)}>
                   Редактирай
                 </button>
@@ -287,36 +298,81 @@ function Controls({ event: e }: { event: Management }) {
     api(base + "/" + path, "POST", { expected_version: e.version, ...body }),
   );
   const left = e.target_count - e.count;
-  const reserve = e.target_count - e.participant_ids.length;
+  const published = e.status === "open" || e.status === "scheduled";
+  const [adding, setAdding] = useState(false);
+  const canWrite = published
+    ? e.total < 200
+    : e.status === "collecting" && left > 0 && e.source_mode !== "builtin";
   return (
     <section className="card stack">
-      <Counter event={e} />
+      {published ? (
+        <div className="row spread">
+          <h2>
+            Остават {e.remaining} от {e.total}
+          </h2>
+        </div>
+      ) : (
+        <Counter event={e} />
+      )}
       <p>
         Изтеглили {e.drawn_count} от {e.participant_ids.length}
       </p>
-      {reserve > 0 && (
-        <p>
-          Ако всички изтеглят, ще{" "}
-          {reserve === 1
-            ? "остане 1 късмет"
-            : "останат " + reserve + " късмета"}
-          .
-        </p>
+      {canWrite && (
+        <button onClick={() => setAdding(true)}>
+          <PencilLine />
+          Напиши късмет
+        </button>
+      )}
+      {adding && canWrite && (
+        <Modal title="Нов късмет" onClose={() => setAdding(false)}>
+          <Editor base={base} onDone={() => setAdding(false)} />
+        </Modal>
+      )}
+      {published && e.total === 200 && (
+        <p>Достигнат е лимитът от 200 късмета.</p>
+      )}
+      {published && canWrite && e.source_mode !== "manual" && (
+        <form
+          className="stack"
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            action.mutate({
+              path: "fill-builtin",
+              body: {
+                count: Number(new FormData(ev.currentTarget).get("count")),
+              },
+            });
+          }}
+        >
+          <label>
+            Брой от каталога
+            <input
+              name="count"
+              required
+              type="number"
+              min={1}
+              max={200 - e.total}
+              defaultValue={1}
+            />
+          </label>
+          <button className="secondary" disabled={action.isPending}>
+            Добави от каталога
+          </button>
+        </form>
+      )}
+      {published && canWrite && e.audio_mode === "required" && (
+        <p>Новите късмети ще са достъпни, когато записите им са готови.</p>
       )}
       <Feedback error={action.error} busy={action.isPending} />
       <fieldset disabled={action.isPending} className="stack">
         {e.status === "collecting" && (
           <>
-            {e.source_mode !== "builtin" && (
-              <Link className="btn secondary" to={base}>
-                Моите текстове
-              </Link>
-            )}
             {left > 0 && (
               <>
                 <p>Свободни места · {left}</p>
                 {e.source_mode !== "manual" && (
                   <button
+                    className="secondary"
                     onClick={() => action.mutate({ path: "fill-builtin" })}
                   >
                     {e.source_mode === "mixed"
@@ -420,7 +476,7 @@ function Heading({ event: e }: { event: Celebration }) {
     </>
   );
 }
-export function Manage() {
+export function Manage({ userId }: { userId: string }) {
   const { data: e, error } = useData<Management>(
     "/events/" + useParams().eventId + "/manage",
     4000,
@@ -436,7 +492,7 @@ export function Manage() {
       ) : (
         <div className="columns">
           <Controls event={e} />
-          <Writings event={e} />
+          <Writings key={e.status} event={e} userId={userId} />
         </div>
       )}
     </>
@@ -450,31 +506,25 @@ export function EventPage() {
     <>
       <Heading event={e} />
       {!e.is_participant && <p>Не си включен в тегленето за този празник.</p>}
+      {e.can_manage && (
+        <Link className="btn secondary self-start" to={base + "/manage"}>
+          <Settings2 />
+          Управление
+        </Link>
+      )}
       {e.status === "collecting" && (
-        <div className="columns">
-          <section className="card stack">
-            <Counter event={e} />
-            {!e.can_add && (
-              <p>
-                {e.source_mode === "builtin"
-                  ? "Домакинът попълва от каталога."
-                  : "Всички места са заети."}
-              </p>
-            )}
-            {e.source_mode !== "builtin" && (
-              <>
-                <h2>Напиши късмет</h2>
-                <Editor base={base} disabled={!e.can_add} />
-              </>
-            )}
-          </section>
-          {e.source_mode !== "builtin" && <Writings event={e} personal />}
-        </div>
+        <section className="card stack">
+          <Counter event={e} />
+          <p>
+            Късметите се подготвят. Когато празникът започне, избраните
+            участници ще могат да теглят.
+          </p>
+        </section>
       )}
       {e.is_participant &&
         ["scheduled", "open", "closed"].includes(e.status) && (
-          <Draw base={base} />
-        )}{" "}
+          <Draw key={base} base={base} />
+        )}
     </>
   );
 }

@@ -13,6 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core import DB, User, fail, limit
+from stock import STOCK_SQL
 
 router = APIRouter(tags=["groups"])
 Voice = Literal["woman", "woman2", "woman3", "man", "man2", "man3"]
@@ -54,6 +55,13 @@ class NearestEvent(BaseModel):
     title: str
     starts_at: datetime
     status: Literal["open", "scheduled"]
+    total: int
+    remaining: int
+
+
+class DrawCount(BaseModel):
+    username: str
+    draw_count: int
 
 
 class Group(Settings):
@@ -206,8 +214,10 @@ INBOX = """SELECT p.id,p.group_id,g.name AS group_name,s.username AS invited_by,
 MY_GROUPS = f"""SELECT g.id,g.name,g.kind,g.default_target_count,g.default_source_mode,
     g.default_voice_id,m.role,(SELECT count(*) FROM ({INBOX}) inbox) AS invitation_count,
     (SELECT json_build_object('id',e.id,'title',e.title,'starts_at',e.starts_at,
+        'total',s.total,'remaining',s.remaining,
         'status',CASE WHEN e.starts_at<=now() THEN 'open' ELSE 'scheduled' END)
      FROM events e JOIN event_participants ep ON ep.event_id=e.id AND ep.user_id=m.user_id
+     CROSS JOIN LATERAL ({STOCK_SQL}) s
      WHERE e.group_id=g.id AND e.status IN ('open','scheduled') AND e.ends_at>now()
        AND e.starts_at IS NOT NULL
      ORDER BY (e.starts_at>now()),abs(extract(epoch from e.starts_at-now())),e.id LIMIT 1
@@ -227,6 +237,25 @@ def get_group(g: UUID, db: DB, user: User):
     if not group:
         missing()
     return group
+
+
+@router.get("/groups/{g}/counts", response_model=list[DrawCount])
+def draw_counts(g: UUID, db: DB, user: User):
+    membership(db, g, user["id"])
+    return rows(
+        db,
+        """SELECT u.username,coalesce(t.draw_count,0) AS draw_count
+        FROM memberships m JOIN users u ON u.id=m.user_id
+        LEFT JOIN (
+            SELECT d.user_id,count(*) AS draw_count FROM draws d
+            JOIN events e ON e.id=d.event_id
+            WHERE e.group_id=:g AND coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp()
+            GROUP BY d.user_id
+        ) t ON t.user_id=m.user_id
+        WHERE m.group_id=:g AND m.status='active' AND u.disabled_at IS NULL
+        ORDER BY u.username""",
+        g=g,
+    )
 
 
 def check_voice(db, voice):

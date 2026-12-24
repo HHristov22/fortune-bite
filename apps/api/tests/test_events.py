@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from importlib.util import find_spec
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
@@ -81,6 +82,14 @@ def write(client, path, value):
     return client.post(path + "/fortunes", json={"display_text": value})
 
 
+def role(party, actor, action="promote"):
+    clients, users, group, _ = party
+    result = clients["maria"].patch(
+        group + "/members/" + users[actor], json={"action": action}
+    )
+    assert result.status_code == 204
+
+
 def test_mixed_and_visibility(party):
     clients, ids, group, path = party
     host, member, friend = clients["maria"], clients["hristo"], clients["yana"]
@@ -104,17 +113,37 @@ def test_mixed_and_visibility(party):
         ).status_code
         == 422
     )
+    assert write(member, path, "Прекрасна година!").status_code == 403
+    assert (
+        member.post(
+            path + "/fill-builtin", json={"expected_version": version(host, path)}
+        ).status_code
+        == 403
+    )
+    assert member.get(path + "/manage").status_code == 403
+    role(party, "hristo")
+    role(party, "yana")
     check(write(member, path, "Прекрасна година!"), 201)
     assert write(friend, path, " ПРЕКРАСНА  година! ").status_code == 409
     check(write(friend, path, "Лято в планината!"), 201)
-    assert member.get(path + "/manage").status_code == 403
+    guest = clients["guest"]
+    member_view = check(guest.get(path + "/contributions/me"))
+    assert (
+        not member_view["can_add"]
+        and not member_view["can_manage"]
+        and not member_view["fortunes"]
+    )
     mine = check(member.get(path + "/contributions/me"))
     assert mine["count"] == 2 and len(mine["fortunes"]) == 1
     assert mine["fortunes"][0]["author_id"] == ids["hristo"]
     url = path + "/fortunes/" + mine["fortunes"][0]["id"]
     data = {"display_text": "Щастлива година!", "content_version": 1}
     assert host.patch(url, json=data).status_code == 403
-    assert friend.delete(url, headers={"If-Match": "1"}).status_code == 403
+    assert guest.delete(url, headers={"If-Match": "1"}).status_code == 403
+    role(party, "hristo", "demote")
+    assert member.patch(url, json=data).status_code == 403
+    assert member.delete(url, headers={"If-Match": "1"}).status_code == 403
+    role(party, "hristo")
     check(member.patch(url, json=data))
     assert member.patch(url, json=data).status_code == 409
     assert host.delete(url, headers={"If-Match": "1"}).status_code == 409
@@ -139,7 +168,8 @@ def test_mixed_and_visibility(party):
     assert check(action(host, path, "publish", mode="now"))["status"] == "open"
     assert check(member.get("/groups"))[0]["nearest_event"]["status"] == "open"
     assert check(clients["guest"].get("/groups"))[0]["nearest_event"] is None
-    assert write(friend, path, "Късно!").status_code == 409
+    assert write(guest, path, "Без права").status_code == 403
+    assert friend.patch(url, json=data).status_code == 409
     assert action(host, path, "collect", confirm=True).status_code == 409
     assert clients["guest"].get(path + "/contributions/me").status_code == 404
     assert check(action(host, path, "close"))["status"] == "closed"
@@ -149,6 +179,8 @@ def test_mixed_and_visibility(party):
 def test_last_slot(party, fill):
     clients, _, _, path = party
     host = start(party, target_count=1, source_mode="mixed" if fill else "manual")
+    role(party, "hristo")
+    role(party, "yana")
     v = version(host, path)
 
     def second():
@@ -204,6 +236,10 @@ def test_builtin_schedule_with_explicit_offset(party):
     check(action(host, path, "prepare"))
     scheduled = check(action(host, path, "publish", mode="scheduled"))
     assert scheduled["status"] == "scheduled"
+    assert check(action(host, path, "fill-builtin", count=2))["remaining"] == 6
+    expanded = check(write(host, path, "Допълнение!"), 201)
+    assert expanded["source_mode"] == "mixed" and expanded["target_count"] == 7
+    assert expanded["status"] == "scheduled"
     assert datetime.fromisoformat(scheduled["ends_at"]) - datetime.fromisoformat(
         scheduled["starts_at"]
     ) == timedelta(hours=1)
@@ -212,7 +248,9 @@ def test_builtin_schedule_with_explicit_offset(party):
 def test_removed_participant_and_reopen(party):
     clients, ids, group, path = party
     host = start(party, target_count=1, participant_ids=[ids["hristo"]])
+    role(party, "hristo")
     check(write(clients["hristo"], path, "Късмет!"), 201)
+    role(party, "hristo", "demote")
     check(action(host, path, "prepare"))
     assert host.patch(
         group + "/members/" + ids["hristo"], json={"action": "remove"}
@@ -285,3 +323,65 @@ def test_builtin_result_and_expiry(party):
     assert host.get(path + "/manage").status_code == 404
     assert not check(host.get(group + "/events"))
     assert not check(host.get("/history"))
+
+
+def test_replenishment_and_group_privacy(party):
+    clients, ids, group, path = party
+    host = start(
+        party,
+        source_mode="builtin",
+        target_count=2,
+        participant_ids=[ids["maria"], ids["hristo"]],
+    )
+    member = clients["hristo"]
+    check(action(host, path, "fill-builtin"))
+    check(action(host, path, "prepare"))
+    check(action(host, path, "publish", mode="now"))
+    assert write(member, path, "Само домакин").status_code == 403
+    initial = check(member.get(group))["nearest_event"]
+    assert initial["total"] == initial["remaining"] == 2
+    for pending in [1, 0]:
+        check(member.post(path + "/draw", json={"request_id": str(uuid4())}), 201)
+        nearest = check(member.get(group))["nearest_event"]
+        assert nearest["remaining"] == pending and nearest["total"] == 2
+        assert check(member.get(group + "/events"))[0]["remaining"] == pending
+    assert check(host.get(path + "/manage"))["drawn_count"] == 1
+    assert not check(host.get(path + "/me"))["results"]
+    counts = check(clients["guest"].get(group + "/counts"))
+    assert len(counts) == 5
+    assert all(set(item) == {"username", "draw_count"} for item in counts)
+    assert sorted(item["draw_count"] for item in counts) == [0, 0, 0, 0, 2]
+    another = check(host.post("/groups", json={"name": "Друга"}), 201)
+    assert check(host.get("/groups/" + another["id"] + "/counts"))[0]["draw_count"] == 0
+    assert member.get("/groups/" + another["id"] + "/counts").status_code == 404
+    assert check(host.get(path + "/contributions/me"))["can_add"]
+    assert race(
+        lambda: write(host, path, "Тайна изненада!"),
+        lambda: write(host, path, "Тайна изненада!"),
+    ) == [201, 409]
+    refill = check(action(host, path, "fill-builtin", count=2))
+    assert refill["remaining"] == 3 and refill["total"] == refill["target_count"] == 5
+    assert check(member.get(path + "/me"))["can_draw"]
+    assert len(check(member.get(path + "/me"))["results"]) == 2
+    assert action(host, path, "fill-builtin", count=196).status_code == 409
+    role(party, "hristo", "remove")
+    assert member.get(group + "/counts").status_code == 404
+    assert len(check(host.get(group + "/counts"))) == 4
+    check(action(host, path, "close"))
+    assert write(host, path, "Късна добавка").status_code == 409
+
+
+def test_expired_tray_cannot_be_extended(party):
+    _, _, _, path = party
+    host = start(party, target_count=1)
+    check(write(host, path, "Пролет!"), 201)
+    check(action(host, path, "prepare"))
+    check(action(host, path, "publish", mode="now"))
+    with core.engine.begin() as conn:
+        conn.execute(
+            text("""UPDATE events SET starts_at=now()-interval '2 hours',
+            ends_at=now()-interval '1 hour' WHERE id=:e"""),
+            {"e": path.split("/")[-1]},
+        )
+    assert write(host, path, "Лято!").status_code == 409
+    assert action(host, path, "fill-builtin").status_code == 409

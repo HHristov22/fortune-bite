@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { account, button, link, snap } from "./helpers";
+import { account, button, link, snap, menu, logout } from "./helpers";
 test("three independent members", async ({ browser }) => {
   const [m, h, y] = await Promise.all(
     [1440, 390, 360].map((width) =>
@@ -10,7 +10,7 @@ test("three independent members", async ({ browser }) => {
   if (audio) test.setTimeout(150000);
   const id = Date.now() + "@example.test";
   await account(m, "m" + id, ["Мария", "Петрова", "Христова"]);
-  await account(h, "h" + id, ["Христо", "Кирилов", "Христов"]);
+  const admin = await account(h, "h" + id, ["Христо", "Кирилов", "Христов"]);
   const username = await account(y, "y" + id, ["Яна", "Петрова", "Николова"]);
   await link(m, "Създай група").click();
   await m.getByLabel("Име на групата").fill("Христови");
@@ -31,6 +31,7 @@ test("three independent members", async ({ browser }) => {
   await button(h, "Изпрати покана").click();
   await expect(h.getByText("Поканата е изпратена.")).toBeVisible();
   await h.keyboard.press("Escape");
+  await menu(y);
   await y.getByRole("link", { name: /Покани/ }).click();
   await expect(button(y, "Приеми")).toBeVisible();
   await snap(y, "inbox");
@@ -38,6 +39,9 @@ test("three independent members", async ({ browser }) => {
   await expect(y.getByRole("heading", { name: "Христови" })).toBeVisible();
   await link(m, "Настройки").click();
   await expect(m.getByText(username, { exact: true })).toBeVisible();
+  const member = m.locator(".entry").filter({ hasText: admin }).last();
+  await member.getByRole("button", { name: "Направи админ" }).click();
+  await expect(member.getByText("Админ", { exact: true })).toBeVisible();
   await snap(m, "settings");
   await link(m, "Христови").click();
 
@@ -55,12 +59,18 @@ test("three independent members", async ({ browser }) => {
   }
   await button(m, "Отвори събирането").click();
   await expect(button(m, "Допълни от каталога")).toBeVisible();
+  await y.reload();
+  await link(y, "Отвори").click();
+  await expect(y.getByText(/Късметите се подготвят/)).toBeVisible();
+  await expect(y.getByRole("textbox")).toHaveCount(0);
+  await expect(link(y, "Управление")).toHaveCount(0);
+  await h.reload();
+  await link(h, "Управление").click();
   for (const [p, text] of [
     [h, "Ще имаш 12 повода за празник!"],
-    [y, "Купи си по-голям куфар, ще ти трябва!"],
+    [m, "Купи си по-голям куфар, ще ти трябва!"],
   ] as const) {
-    await p.reload();
-    await link(p, "Отвори").click();
+    await button(p, "Напиши късмет").click();
     await p.getByLabel("Текст на късмета").fill(text);
     if (p === h)
       await p
@@ -87,7 +97,11 @@ test("three independent members", async ({ browser }) => {
 
   await h.goto("/groups");
   await expect(h.getByText("Тегленето е отворено")).toBeVisible();
+  await snap(h, "active-groups");
   await h.getByRole("link", { name: /Христови/ }).click();
+  await expect(h.getByText("Админ", { exact: true })).toBeVisible();
+  await expect(link(h, "Отвори")).toBeVisible();
+  await snap(h, "active-group");
   await link(h, "Отвори").click();
   await h.emulateMedia({ reducedMotion: "reduce" });
   const manage = m.url();
@@ -101,11 +115,10 @@ test("three independent members", async ({ browser }) => {
     await expect(p.locator(".strip b")).toHaveText(
       /^От (@[a-z]{3}\d{4}|FortuneBite)$/,
     );
-    await p
-      .locator(".reveal")
-      .evaluate(async (el) =>
-        Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)),
-      );
+    await expect(p.locator(".reveal .tray")).toHaveCSS(
+      "animation-name",
+      p === h ? "none" : "serve",
+    );
     if (p === h)
       expect(
         await p
@@ -125,14 +138,72 @@ test("three independent members", async ({ browser }) => {
     await expect(p.locator("blockquote")).toHaveText(result);
   }
   const original = await h.locator("blockquote").innerText();
-  await button(h, "Изход").click();
+  await link(h, "Нова година").click();
+  await expect(
+    h.getByRole("img", { name: "Баница с 1 от 4 късмета" }),
+  ).toBeVisible();
+  await button(h, "Изтегли още един").click();
+  await expect(h.getByText("Няма готови късмети.")).toBeVisible();
+  await expect(h.locator("blockquote")).not.toHaveText(original);
+  const extra = await h.locator("blockquote").innerText();
+  expect(results.has(extra)).toBe(false);
+  await link(h, "Към групата").click();
+  await expect(
+    h.getByRole("row").filter({ hasText: admin }).getByRole("cell"),
+  ).toHaveText("2");
+  await expect(
+    h.getByRole("img", { name: "Баница с 0 от 4 късмета" }),
+  ).toBeVisible();
+  for (const result of results)
+    await expect(h.getByText(result, { exact: true })).toHaveCount(0);
+  await snap(h, "group-counts");
+  await m.goto(manage);
+  await button(m, "Напиши късмет").click();
+  await m.getByLabel("Текст на късмета").fill("Смехът ще бъде твоят спътник!");
+  await button(m, "Добави късмет").click();
+  await expect(m.getByText("Остават 1 от 5")).toBeVisible({
+    timeout: audio ? 60000 : 5000,
+  });
+  await button(m, "Добави от каталога").click();
+  await expect(m.getByText("Остават 2 от 6")).toBeVisible({
+    timeout: audio ? 60000 : 5000,
+  });
+  await h.reload();
+  await expect(
+    h.getByRole("img", { name: "Баница с 2 от 6 късмета" }),
+  ).toBeVisible();
+  await y.goto("/groups/new");
+  await y.getByLabel("Име на групата").fill("Приятели");
+  await y.getByLabel("Вид").selectOption("friends");
+  await expect(y.getByLabel("Глас")).toHaveValue("woman2");
+  await snap(y, "new-group");
+  await button(y, "Създай").click();
+  const otherCode = await y
+    .locator("dialog strong")
+    .innerText({ timeout: 5000 });
+  await button(y, "Готово").click();
+  await h.goto("/groups/join");
+  await h.getByLabel("Код на групата").fill(otherCode);
+  await button(h, "Влез в групата").click();
+  await expect(h.getByText("Гост", { exact: true })).toBeVisible();
+  await expect(link(h, "Настройки")).toHaveCount(0);
+  await h.goto("/groups");
+  await expect(h.getByRole("link", { name: /Приятели.*Гост/ })).toBeVisible();
+  await expect(h.getByRole("link", { name: /Админ.*Христови/ })).toBeVisible();
+  await snap(h, "two-groups");
+  await logout(h);
   await expect(link(h, "Вход")).toBeVisible();
   const second = await browser.newPage({
     viewport: { width: 768, height: 900 },
   });
   await account(second, "h" + id);
+  await second.setViewportSize({ width: 1440, height: 950 });
+  await expect(second.getByText("Гост", { exact: true })).toBeVisible();
+  await snap(second, "two-groups-wide");
+  await second.setViewportSize({ width: 768, height: 900 });
+  await menu(second);
   await link(second, "Моите късмети").click();
-  await expect(second.locator("blockquote")).toHaveText(original);
+  await expect(second.locator("blockquote")).toHaveText([extra, original]);
   await second.close();
   expect(results.size).toBe(3);
   await m.goto(manage);

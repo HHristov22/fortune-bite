@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { account, button, link, snap } from "./helpers";
+import { account, button, link, snap, menu, logout } from "./helpers";
 test("account, sign out, new session", async ({ page: p, browserName }) => {
   const email = "auth" + Date.now() + "@example.test";
   await p.goto("/");
@@ -32,12 +32,16 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
   const username = await account(p, email, ["Христо", "Кирилов", "Христов"]);
   expect(username).toMatch(/^@hkh\d{4}$/);
   await snap(p, "groups");
-  await button(p, "Изход").click();
+  await menu(p);
+  await snap(p, "menu");
+  await link(p, "Моят профил").click();
+  await expect(p.locator("main").getByText(username)).toBeVisible();
+  await logout(p);
   await expect(link(p, "Вход")).toBeVisible();
   await p.goto("/groups");
   await expect(link(p, "Вход")).toBeVisible();
   expect(await account(p, email)).toEqual(username);
-  await button(p, "Изход").click();
+  await logout(p);
   await link(p, "Вход").click();
   await p.getByLabel("Имейл или потребителско име").fill(username);
   await p.getByLabel("Парола", { exact: true }).fill("abcdefgh");

@@ -1,0 +1,50 @@
+.draw-stage {
+  align-items: center;
+  text-align: center;
+  background:
+    radial-gradient(ellipse at 50% 12%, #ffedbc, transparent 58%), #fffaf0;
+  border: 1px solid #ecd8b4;
+  border-radius: 1.75rem;
+  padding: 1.25rem 1rem 1.5rem;
+  gap: 0.85rem;
+}
+.draw-stage .tray {
+  width: min(68%, 15rem);
+}
+.tray-count {
+  color: var(--muted);
+}
+.tray-count strong {
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+.draw-stage .strip {
+  border-radius: 0.5rem;
+  padding: 1.2rem;
+  gap: 0.55rem;
+}
+.draw-stage .strip p {
+  font-size: 0.8rem;
+}
+.draw-stage a {
+  font-size: 0.9rem;
+  font-weight: 750;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .draw-stage.reveal .tray {
+    animation: serve 0.52s ease-out both;
+  }
+  @keyframes serve {
+    from {
+      transform: rotate(-18deg) scale(0.93);
+    }
+    to {
+      transform: none;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .draw-stage.reveal .strip {
+    animation: none;
+  }
+}

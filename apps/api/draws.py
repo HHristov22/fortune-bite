@@ -10,15 +10,18 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 
 from core import DB, User, fail
+from stock import AVAILABLE, stock
 
 router = APIRouter(tags=["draws"])
 
 
-class Empty(BaseModel):
+class DrawRequest(BaseModel):
+    request_id: UUID = UUID(int=0)
     model_config = ConfigDict(extra="forbid")
 
 
 class Result(BaseModel):
+    draw_id: UUID
     event_id: UUID
     display_text: str
     source: Literal["builtin", "manual"]
@@ -41,13 +44,16 @@ class Personal(BaseModel):
     ends_at: datetime | None
     available_until: datetime | None
     can_draw: bool
+    total: int
+    remaining: int
+    results: list[Result]
     result: Result | None
 
 
 RESULT_SQL = """
-SELECT d.event_id,f.display_text,f.author_username,d.drawn_at,
+SELECT d.id AS draw_id,d.event_id,f.display_text,f.author_username,d.drawn_at,
 CASE WHEN f.builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source,
-CASE WHEN e.audio_mode='required' THEN '/api/v1/events/' || e.id || '/me/audio' END AS audio_url,
+CASE WHEN e.audio_mode='required' THEN '/api/v1/events/' || e.id || '/me/audio?draw_id=' || d.id END AS audio_url,
 e.title,g.name AS group_name,COALESCE(e.purge_after,e.ends_at+interval '2160 hours') AS available_until
 FROM draws d JOIN fortunes f ON f.event_id=d.event_id AND f.id=d.fortune_id
 JOIN events e ON e.id=d.event_id JOIN groups g ON e.group_id=g.id
@@ -109,7 +115,12 @@ def personal(db, e, user):
     if deadline and deadline <= now and status == "closed":
         db.commit()
         fail(404, "expired", "Срокът на историята изтече.")
-    result = db.execute(text(RESULT_SQL + " AND d.event_id=:e"), p).mappings().first()
+    results = (
+        db.execute(text(RESULT_SQL + " AND d.event_id=:e ORDER BY d.drawn_at DESC"), p)
+        .mappings()
+        .all()
+    )
+    counts = stock(db, e)
     return Personal(
         title=event.title,
         status=status,
@@ -118,10 +129,12 @@ def personal(db, e, user):
         ends_at=event.ends_at,
         available_until=deadline,
         can_draw=status == "open"
-        and not result
+        and counts["remaining"] > 0
         and (not event.starts_at or now >= event.starts_at)
         and bool(event.ends_at and now < event.ends_at),
-        result=result,
+        **counts,
+        results=results,
+        result=results[0] if results else None,
     )
 
 
@@ -131,28 +144,34 @@ def mine(e: UUID, db: DB, user: User) -> Personal:
 
 
 @router.post("/events/{e}/draw", responses={201: {"model": Result}})
-def draw(e: UUID, body: Empty, response: Response, db: DB, user: User) -> Result:
+def draw(e: UUID, body: DrawRequest, response: Response, db: DB, user: User) -> Result:
     state = personal(db, e, user)
-    if state.result:
+    params = {"e": e, "u": user["id"], "r": body.request_id}
+    query = text(RESULT_SQL + " AND d.event_id=:e AND d.request_id=:r")
+    existing = db.execute(query, params).mappings().first()
+    if existing:
         db.commit()
-        return state.result
+        return Result.model_validate(existing)
     if not state.can_draw:
         db.commit()
+        if state.status == "open" and not state.remaining:
+            fail(409, "no_fortunes", "Няма готови късмети.")
         fail(409, "not_open", "Тегленето не е отворено.")
     ids = db.scalars(
-        text("""SELECT f.id FROM fortunes f WHERE f.event_id=:e
-       AND NOT EXISTS (SELECT 1 FROM draws d WHERE d.event_id=f.event_id AND d.fortune_id=f.id)"""),
-        {"e": e},
+        text(f"""SELECT f.id FROM fortunes f JOIN events e ON e.id=f.event_id
+        WHERE f.event_id=:e AND {AVAILABLE}"""),
+        params,
     ).all()
     if not ids:
-        fail(409, "no_fortunes", "Няма свободен късмет.")
-    params = {"e": e, "u": user["id"], "f": secrets.choice(ids)}
+        fail(409, "no_fortunes", "Няма готови късмети.")
+    params["f"] = secrets.choice(ids)
     db.execute(
-        text("INSERT INTO draws(event_id,user_id,fortune_id) VALUES (:e,:u,:f)"), params
+        text(
+            "INSERT INTO draws(event_id,user_id,fortune_id,request_id) VALUES (:e,:u,:f,:r)"
+        ),
+        params,
     )
-    result = Result.model_validate(
-        db.execute(text(RESULT_SQL + " AND d.event_id=:e"), params).mappings().one()
-    )
+    result = Result.model_validate(db.execute(query, params).mappings().one())
     db.commit()
     response.status_code = 201
     return result

@@ -193,6 +193,23 @@ export interface paths {
         patch: operations["update_group_api_v1_groups__g__patch"];
         trace?: never;
     };
+    "/api/v1/groups/{g}/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Draw Counts */
+        get: operations["draw_counts_api_v1_groups__g__counts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/groups/{g}/codes": {
         parameters: {
             query?: never;
@@ -837,10 +854,32 @@ export interface components {
             is_participant: boolean;
             /** Count */
             count: number;
+            /** Total */
+            total: number;
+            /** Remaining */
+            remaining: number;
             /** Fortunes */
             fortunes: components["schemas"]["Fortune"][];
             /** Can Add */
             can_add: boolean;
+            /** Can Manage */
+            can_manage: boolean;
+        };
+        /** DrawCount */
+        DrawCount: {
+            /** Username */
+            username: string;
+            /** Draw Count */
+            draw_count: number;
+        };
+        /** DrawRequest */
+        DrawRequest: {
+            /**
+             * Request Id
+             * Format: uuid
+             * @default 00000000-0000-0000-0000-000000000000
+             */
+            request_id: string;
         };
         /** Edit */
         Edit: {
@@ -878,8 +917,6 @@ export interface components {
             /** Default Voice Id */
             default_voice_id?: ("woman" | "woman2" | "woman3" | "man" | "man2" | "man3") | null;
         };
-        /** Empty */
-        Empty: Record<string, never>;
         /** Event */
         Event: {
             /**
@@ -928,6 +965,17 @@ export interface components {
             is_participant: boolean;
             /** Count */
             count: number;
+            /** Total */
+            total: number;
+            /** Remaining */
+            remaining: number;
+        };
+        /** Fill */
+        Fill: {
+            /** Expected Version */
+            expected_version: number;
+            /** Count */
+            count?: number | null;
         };
         /** Filled */
         Filled: {
@@ -977,6 +1025,10 @@ export interface components {
             is_participant: boolean;
             /** Count */
             count: number;
+            /** Total */
+            total: number;
+            /** Remaining */
+            remaining: number;
             /** Added */
             added: number;
         };
@@ -1051,6 +1103,11 @@ export interface components {
         };
         /** History */
         History: {
+            /**
+             * Draw Id
+             * Format: uuid
+             */
+            draw_id: string;
             /**
              * Event Id
              * Format: uuid
@@ -1210,6 +1267,10 @@ export interface components {
             is_participant: boolean;
             /** Count */
             count: number;
+            /** Total */
+            total: number;
+            /** Remaining */
+            remaining: number;
             /** Participant Ids */
             participant_ids: string[];
             /** Fortunes */
@@ -1251,6 +1312,10 @@ export interface components {
              * @enum {string}
              */
             status: "open" | "scheduled";
+            /** Total */
+            total: number;
+            /** Remaining */
+            remaining: number;
         };
         /** NewCode */
         NewCode: {
@@ -1341,6 +1406,12 @@ export interface components {
             available_until: string | null;
             /** Can Draw */
             can_draw: boolean;
+            /** Total */
+            total: number;
+            /** Remaining */
+            remaining: number;
+            /** Results */
+            results: components["schemas"]["Result"][];
             result: components["schemas"]["Result"] | null;
         };
         /** Preparation */
@@ -1404,6 +1475,11 @@ export interface components {
         };
         /** Result */
         Result: {
+            /**
+             * Draw Id
+             * Format: uuid
+             */
+            draw_id: string;
             /**
              * Event Id
              * Format: uuid
@@ -1869,6 +1945,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    draw_counts_api_v1_groups__g__counts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                g: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DrawCount"][];
                 };
             };
             /** @description Validation Error */
@@ -2566,7 +2673,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Action"];
+                "application/json": components["schemas"]["Fill"];
             };
         };
         responses: {
@@ -2766,7 +2873,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Empty"];
+                "application/json": components["schemas"]["DrawRequest"];
             };
         };
         responses: {
@@ -2947,7 +3054,9 @@ export interface operations {
     };
     mine_api_v1_events__e__me_audio_get: {
         parameters: {
-            query?: never;
+            query?: {
+                draw_id?: string | null;
+            };
             header?: never;
             path: {
                 e: string;

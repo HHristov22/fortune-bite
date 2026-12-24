@@ -1,6 +1,6 @@
 import { VoicePicker } from "./Voice";
 export const modes = {
-  manual: "От групата",
+  manual: "Написани от админ",
   builtin: "От FortuneBite",
   mixed: "Смесено",
 };

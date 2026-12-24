@@ -3,24 +3,24 @@ import { History } from "./Draw";
 import { NewEvent, Manage, EventPage } from "./Events";
 import { Dashboard, Inbox, Join, SettingsForm, GroupPage } from "./Groups";
 import { createRoot } from "react-dom/client";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import {
   BrowserRouter,
-  Link,
   Routes,
   Route,
   Navigate,
   useLocation,
 } from "react-router-dom";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { LogOut, UserRound } from "lucide-react";
+
 import { api, ApiError, client, useAction } from "./api";
 import { Auth, Home } from "./Auth";
-import { Clipboard, Feedback, Modal } from "./ui";
-import { Logo } from "./Logo";
+import { Feedback } from "./ui";
+import { AccountMenu, ProfilePage } from "./AccountMenu";
 import "@fontsource-variable/bitter";
 import "@fontsource-variable/manrope";
 import "./styles.css";
+import "./workspace.css";
 import type { components } from "./api/generated/types";
 type Profile = components["schemas"]["Profile"];
 
@@ -30,7 +30,7 @@ function endSession() {
 }
 function App() {
   const { pathname } = useLocation();
-  const [profile, setProfile] = useState(false);
+
   const {
     data: me,
     isPending,
@@ -65,7 +65,7 @@ function App() {
   }, []);
   useEffect(() => {
     window.scrollTo(0, 0);
-    setProfile(false);
+
     document.querySelector<HTMLElement>("main")?.focus();
   }, [pathname]);
   if (isPending || error)
@@ -89,57 +89,16 @@ function App() {
       </Routes>
     );
   return (
-    <div key={me.id}>
-      <header>
-        <nav className="wrap row spread">
-          <Link className="brand" to="/groups">
-            <Logo compact />
-          </Link>
-          <div className="row">
-            <button className="quiet" onClick={() => setProfile(true)}>
-              <UserRound />@{me.username}
-            </button>
-            <button
-              className="quiet"
-              disabled={logout.isPending}
-              onClick={() => logout.mutate(undefined)}
-            >
-              <LogOut />
-              Изход
-            </button>
-          </div>
-        </nav>
-      </header>
-      {profile && (
-        <Modal title="Моят профил" onClose={() => setProfile(false)}>
-          <div className="stack">
-            <p>
-              {me.first_name} {me.middle_name} {me.last_name}
-              <br />
-              {me.email}
-            </p>
-            <div className="row">
-              <strong>@{me.username}</strong>
-              <Clipboard value={"@" + me.username} />
-            </div>
-            <p>Приятелите ти могат да те поканят с това име.</p>
-            <Link
-              className="link"
-              to="/history"
-              onClick={() => setProfile(false)}
-            >
-              Моите късмети
-            </Link>
-          </div>
-        </Modal>
-      )}
-      <main key={pathname} className="wrap content stack" tabIndex={-1}>
-        <Feedback error={logout.error} />
+    <div className="workspace" key={me.id}>
+      <AccountMenu
+        me={me}
+        signOut={() => logout.mutate(undefined)}
+        busy={logout.isPending}
+        error={logout.error}
+      />
+      <main key={pathname} className="content stack" tabIndex={-1}>
         <Routes>
-          <Route
-            path="/groups"
-            element={<Dashboard username={me.username} />}
-          />
+          <Route path="/groups" element={<Dashboard />} />
           <Route path="/groups/new" element={<SettingsForm />} />
           <Route path="/groups/join" element={<Join />} />
           <Route path="/groups/:groupId" element={<GroupPage />} />
@@ -148,8 +107,12 @@ function App() {
             element={<GroupPage manage />}
           />
           <Route path="/groups/:groupId/events/new" element={<NewEvent />} />
-          <Route path="/events/:eventId/manage" element={<Manage />} />
+          <Route
+            path="/events/:eventId/manage"
+            element={<Manage userId={me.id} />}
+          />
           <Route path="/events/:eventId" element={<EventPage />} />
+          <Route path="/profile" element={<ProfilePage me={me} />} />
           <Route path="/history" element={<History />} />
           <Route path="/invitations" element={<Inbox />} />
           <Route path="*" element={<Navigate to="/groups" replace />} />

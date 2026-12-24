@@ -1,13 +1,12 @@
 import type { components } from "./api/generated/types";
-import { modes, Options, Defaults } from "./Defaults";
+import { Options, Defaults } from "./Defaults";
 import { EventList } from "./Events";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
-  ChevronRight,
-  Mail,
+  Sparkles,
   Plus,
-  Users,
+  UsersRound,
   Settings,
   KeyRound,
   UserPlus,
@@ -15,12 +14,7 @@ import {
 import { api, useData, useAction } from "./api";
 import { Back, Clipboard, Feedback, Modal } from "./ui";
 
-const kinds = {
-  family: "Семейство",
-  friends: "Приятели",
-  community: "Общност",
-};
-const roles = { owner: "Собственик", admin: "Администратор", member: "Член" };
+import { kinds, Role, GroupSummary, GroupCounts } from "./GroupSummary";
 type Group = components["schemas"]["Group"];
 export type Member = components["schemas"]["Member"];
 type Invite = components["schemas"]["Incoming"];
@@ -31,25 +25,13 @@ export const date = (s: string) =>
     dateStyle: "medium",
     timeStyle: "short",
   });
-export function Dashboard({ username }: { username: string }) {
-  const groups = useData<Group[]>("/groups", 30000);
-  const inbox = useData<Invite[]>("/invitations", 15000);
+export function Dashboard() {
+  const groups = useData<Group[]>("/groups", 10000);
   return (
     <>
-      <div className="row spread">
+      <div className="page-title">
         <h1>Моите групи</h1>
-        <div className="row">
-          <Link className="link" to="/history">
-            Моите късмети
-          </Link>
-          <Link className="link" to="/invitations">
-            <Mail />
-            Покани {inbox.data?.length ?? "…"}
-          </Link>
-        </div>
-      </div>
-      <div className="banner stack">
-        <div className="row">
+        <div className="page-actions">
           <Link className="btn" to="/groups/new">
             <Plus />
             Създай група
@@ -59,39 +41,21 @@ export function Dashboard({ username }: { username: string }) {
             Влез с код
           </Link>
         </div>
-        <div className="row">
-          <b>@{username}</b>
-          <Clipboard value={"@" + username} />
-          <p>Приятелите ти могат да те поканят с това име.</p>
-        </div>
       </div>
-      <Feedback busy={groups.isPending} error={groups.error || inbox.error} />
+      <Feedback busy={groups.isPending} error={groups.error} />
       {groups.data?.length === 0 && (
-        <div className="card text-center">Все още нямаш група.</div>
+        <section className="empty-groups">
+          <div className="empty-emblem">
+            <UsersRound />
+            <Sparkles />
+          </div>
+          <h2>Все още нямаш група.</h2>
+          <p>Създай своя група или въведи кода, който си получил.</p>
+        </section>
       )}
-      <div className="tiles">
+      <div className="group-grid">
         {groups.data?.map((g) => (
-          <Link className="card stack tile" key={g.id} to={"/groups/" + g.id}>
-            <div className="row spread">
-              <span className="badge">
-                <Users />
-                {kinds[g.kind]}
-              </span>
-              <ChevronRight />
-            </div>
-            <h2>{g.name}</h2>
-            <p>{roles[g.role]}</p>
-            {g.nearest_event && (
-              <div className="entry">
-                <b>{g.nearest_event.title}</b>
-                <p>
-                  {g.nearest_event.status === "open"
-                    ? "Тегленето е отворено"
-                    : date(g.nearest_event.starts_at)}
-                </p>
-              </div>
-            )}
-          </Link>
+          <GroupSummary key={g.id} group={g} />
         ))}
       </div>
     </>
@@ -150,7 +114,7 @@ export function Join() {
       <Back to="/groups">Моите групи</Back>
       <h1>Влез с код</h1>
       <form
-        className="card stack narrow"
+        className="card stack narrow group-form"
         onSubmit={(e) => {
           e.preventDefault();
           join.mutate(String(new FormData(e.currentTarget).get("code")).trim());
@@ -206,12 +170,16 @@ export function SettingsForm({ group: g }: { group?: Group }) {
         </>
       )}
       <form
-        className="card stack narrow"
+        className="card stack narrow group-form"
         onSubmit={(e) => {
           e.preventDefault();
           save.mutate(new FormData(e.currentTarget));
         }}
       >
+        <h2 className="section-title">
+          <UsersRound />
+          {g ? "Данни за групата" : "Основни данни"}
+        </h2>
         <label>
           Име на групата
           <input name="name" required maxLength={100} defaultValue={g?.name} />
@@ -222,12 +190,16 @@ export function SettingsForm({ group: g }: { group?: Group }) {
             <Options items={kinds} />
           </select>
         </label>
+        <h2 className="section-title entry">
+          <Sparkles />
+          Късмети
+        </h2>
         <Defaults
           count={g?.default_target_count ?? 12}
           mode={g?.default_source_mode ?? "mixed"}
           voice={g?.default_voice_id ?? "woman2"}
         />
-        <p>Настройките важат за новите празници.</p>
+        <p>Можеш да промениш тези настройки за всеки празник.</p>
         <Feedback
           error={save.error}
           success={g && save.isSuccess ? "Промените са запазени." : ""}
@@ -320,14 +292,17 @@ function Members({ base, owner }: { base: string; owner: boolean }) {
   );
   return (
     <section className="card stack">
-      <h2>Членове</h2>
+      <h2>Участници</h2>
       <Feedback
         busy={members.isPending}
         error={members.error || change.error}
       />
       {members.data?.map((m) => (
         <div className="entry" key={m.id}>
-          <b>@{m.username}</b> · {roles[m.role]}
+          <div className="row spread">
+            <b>@{m.username}</b>
+            <Role role={m.role} />
+          </div>
           <div className="row">
             {m.role !== "owner" && owner && (
               <button
@@ -340,7 +315,7 @@ function Members({ base, owner }: { base: string; owner: boolean }) {
                   })
                 }
               >
-                {m.role === "member" ? "Направи администратор" : "Направи член"}
+                {m.role === "member" ? "Направи админ" : "Направи гост"}
               </button>
             )}
             {m.role === "member" && (
@@ -428,7 +403,7 @@ function Codes({ base }: { base: string }) {
 
 export function GroupPage({ manage = false }: { manage?: boolean }) {
   const base = "/groups/" + useParams().groupId;
-  const { data: g, error } = useData<Group>(base);
+  const { data: g, error } = useData<Group>(base, 15000);
   if (!g || error)
     return (
       <>
@@ -454,9 +429,15 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
   return (
     <>
       <Back to="/groups">Моите групи</Back>
-      <div className="row spread">
-        <h1>{g.name}</h1>
-        <div className="row">
+      <div className="page-title">
+        <div>
+          <h1>{g.name}</h1>
+          <div className="row group-meta">
+            <Role role={g.role} />
+            <span>{kinds[g.kind]}</span>
+          </div>
+        </div>
+        <div className="page-actions">
           <Inviter base={base} />
           {host && (
             <Link className="btn secondary" to={base + "/manage"}>
@@ -466,11 +447,8 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
           )}
         </div>
       </div>
-      <p>
-        {kinds[g.kind]} · {roles[g.role]} · {g.default_target_count} късмета ·{" "}
-        {modes[g.default_source_mode]}
-      </p>
-      <EventList base={base} host={host} />{" "}
+      <EventList base={base} host={host} />
+      <GroupCounts base={base} />
     </>
   );
 }

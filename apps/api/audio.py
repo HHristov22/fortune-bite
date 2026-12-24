@@ -110,7 +110,7 @@ def invalidate(db, e):
     )
 
 
-def enqueue(db, e):
+def check_capacity(db, e, count, *, replacing):
     # Caller already holds the event lock. No network calls under this lock.
     group = db.scalar(text("select group_id from events where id=:e"), {"e": e})
     db.execute(
@@ -119,12 +119,41 @@ def enqueue(db, e):
     )
     pending = db.scalar(
         text("""select count(*) from audio_assets a join events e on e.id=a.event_id
-            where e.group_id=:g and e.id<>:e and a.status='pending'"""),
-        {"g": group, "e": e},
+            where e.group_id=:g and (not :replacing or e.id<>:e) and a.status='pending'"""),
+        {"g": group, "e": e, "replacing": replacing},
     )
-    rows = versions(db, e)
-    if pending + len(rows) > 1000:
+    if pending + count > 1000:
         fail(429, "queue_full", "Изчакай подготовката на другите празници.")
+
+
+def enqueue_new(db, e, fortune_id=None):
+    """Append audio jobs under the event lock without invalidating existing leases or recordings."""
+    rows = [r for r in versions(db, e, fortune_id) if r.asset_id is None]
+    if not rows:
+        return
+    if any(row.model_revision != MODEL_REVISION for row in rows):
+        fail(409, "model_version", "Моделът за този празник е недостъпен.")
+    check_capacity(db, e, len(rows), replacing=False)
+    db.execute(
+        text("""
+        with added as (
+            insert into audio_assets(event_id, fortune_id, fingerprint)
+            select :e, f.id, f.fp from unnest(cast(:ids as uuid[]),cast(:fps as text[])) as f(id,fp)
+            on conflict(event_id, fortune_id, fingerprint) do nothing returning id
+        )
+        insert into jobs(asset_id) select id from added
+    """),
+        {
+            "e": e,
+            "ids": [r.fortune_id for r in rows],
+            "fps": [fingerprint(r) for r in rows],
+        },
+    )
+
+
+def enqueue(db, e):
+    rows = versions(db, e)
+    check_capacity(db, e, len(rows), replacing=True)
     invalidate(db, e)
     for row in rows:
         if row.model_revision != MODEL_REVISION:
@@ -348,17 +377,19 @@ def preview(e: UUID, f: UUID, request: Request, db: DB, user: User):
 
 
 @router.get("/events/{e}/me/audio", response_class=Response)
-def mine(e: UUID, request: Request, db: DB, user: User):
+def mine(e: UUID, request: Request, db: DB, user: User, draw_id: UUID | None = None):
     f = db.scalar(
         text("""
         select d.fortune_id from draws d join events e on e.id=d.event_id
         join memberships m on m.group_id=e.group_id and m.user_id=d.user_id
         join groups g on g.id=e.group_id
         where d.event_id=:e and d.user_id=:u and m.status='active' and g.archived_at is null
+          and (cast(:draw_id as uuid) is null or d.id=:draw_id)
           and e.audio_mode='required' and e.status in ('open','closed','scheduled')
           and coalesce(e.purge_after,e.ends_at+interval '2160 hours','infinity')>clock_timestamp()
+        order by d.drawn_at desc, d.id desc limit 1
     """),
-        {"e": e, "u": user["id"]},
+        {"e": e, "u": user["id"], "draw_id": draw_id},
     )
     if not f:
         fail(404, "audio_missing", "Няма такъв запис.")

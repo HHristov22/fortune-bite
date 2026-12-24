@@ -210,3 +210,39 @@ def test_concurrent_draws():
             c.get(f"{base}/events/{events[0]}/me", headers=headers[1]).status_code
             == 404
         )
+
+
+def test_intentional_repeat_and_private_results():
+    with (
+        fixture() as (events, headers, _),
+        server() as base,
+        httpx.Client(trust_env=False) as c,
+    ):
+        url = f"{base}/events/{events[0]}"
+        keys = [{"request_id": str(uuid4())} for _ in range(2)]
+        one, two = [
+            c.post(url + "/draw", headers=headers[0], json=k).json() for k in keys
+        ]
+        assert one["draw_id"] != two["draw_id"]
+        assert one["display_text"] != two["display_text"]
+        assert c.post(url + "/draw", headers=headers[0], json=keys[0]).json() == one
+        mine = c.get(url + "/me", headers=headers[0]).json()
+        assert mine["results"] == [two, one] and mine["result"] == two
+        theirs = c.get(url + "/me", headers=headers[1]).json()
+        assert theirs["results"] == [] and theirs["result"] is None
+        for state in [mine, theirs]:
+            assert (state["total"], state["remaining"], state["can_draw"]) == (
+                100,
+                98,
+                True,
+            )
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "DELETE FROM fortunes f WHERE event_id=:e AND NOT EXISTS (SELECT FROM draws d WHERE d.event_id=f.event_id AND d.fortune_id=f.id)"
+                ),
+                {"e": events[0]},
+            )
+        assert not c.get(url + "/me", headers=headers[0]).json()["can_draw"]
+        assert c.post(url + "/draw", headers=headers[0], json={}).status_code == 409
+        assert c.post(url + "/draw", headers=headers[0], json=keys[1]).json() == two

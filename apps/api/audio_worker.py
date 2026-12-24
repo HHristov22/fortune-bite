@@ -207,7 +207,9 @@ def finish(db, job, key=None, ms=None, error=None):
         job,
     ):
         return False
-    current = next((r for r in versions(db, e) if r.asset_id == asset), None)
+    current = next(
+        (r for r in versions(db, e, job["fortune_id"]) if r.asset_id == asset), None
+    )
     if (
         not current
         or current.fingerprint != fingerprint(current)

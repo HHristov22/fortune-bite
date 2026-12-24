@@ -26,6 +26,7 @@ from groups import (
     one,
     rows,
 )
+from stock import STOCK_SQL
 
 router = APIRouter(tags=["events"])
 AudioMode = Literal["required", "text_only"]
@@ -39,6 +40,10 @@ class NewEvent(Input):
 
 class Action(Input):
     expected_version: Version
+
+
+class Fill(Action):
+    count: Target | None = None
 
 
 class Collect(Action):
@@ -105,6 +110,8 @@ class Event(BaseModel):
     audio_mode: AudioMode
     is_participant: bool
     count: int
+    total: int
+    remaining: int
 
 
 class Fortune(BaseModel):
@@ -120,6 +127,7 @@ class Fortune(BaseModel):
 class Contributions(Event):
     fortunes: list[Fortune]
     can_add: bool
+    can_manage: bool
 
 
 class Management(Event):
@@ -132,12 +140,12 @@ class Filled(Event):
     added: int
 
 
-EVENT = """SELECT e.id,e.title,e.group_id,e.version,e.target_count,e.source_mode,e.timezone,
+EVENT = f"""SELECT e.id,e.title,e.group_id,e.version,e.target_count,e.source_mode,e.timezone,
     e.starts_at,e.ends_at,e.voice_id,e.audio_mode,
     CASE WHEN e.status IN ('open','scheduled') AND e.ends_at<=clock_timestamp() THEN 'closed'
          WHEN e.status='scheduled' AND e.starts_at<=clock_timestamp() THEN 'open' ELSE e.status END AS status,
     EXISTS(SELECT FROM event_participants p WHERE p.event_id=e.id AND p.user_id=:u) AS is_participant,
-    (SELECT count(*) FROM fortunes WHERE event_id=e.id) AS count FROM events e """
+    s.total AS count,s.total,s.remaining FROM events e CROSS JOIN LATERAL ({STOCK_SQL}) s """
 FORTUNES = """SELECT id,display_text,spoken_text,author_username,author_id,content_version,
     CASE WHEN author_id IS NULL THEN 'builtin' ELSE 'manual' END AS source FROM fortunes WHERE event_id=:e """
 VISIBLE = """(e.status='collecting' OR (e.status IN ('scheduled','open','closed')
@@ -168,7 +176,7 @@ def locked(db, e, u, allowed, action=None):
     event = one(db, "SELECT * FROM events WHERE id=:e FOR UPDATE", e=e)
     if not event:
         missing()
-    role = membership(db, event.group_id, u, host=action is not None)
+    role = membership(db, event.group_id, u, host=True)
     if action and action.expected_version != event.version:
         stale(event.version)
     if event.status not in allowed:
@@ -241,7 +249,7 @@ def readable(db, e, u, host=False):
     )
     if not event:
         missing()
-    return event
+    return {**event, "can_manage": role != "member"}
 
 
 @router.get("/events/{e}/manage", response_model=Management)
@@ -252,7 +260,8 @@ def management(e: UUID, db: DB, user: User):
         "participant_ids": participants(db, e),
         "fortunes": rows(db, FORTUNES + "ORDER BY id", e=e),
         "drawn_count": db.scalar(
-            text("SELECT count(*) FROM draws WHERE event_id=:e"), {"e": e}
+            text("SELECT count(DISTINCT user_id) FROM draws WHERE event_id=:e"),
+            {"e": e},
         ),
     }
 
@@ -390,10 +399,18 @@ def contributions(e: UUID, db: DB, user: User):
     event = readable(db, e, u)
     return {
         **event,
-        "fortunes": rows(db, FORTUNES + " AND author_id=:u ORDER BY id", e=e, u=u),
-        "can_add": event.status == "collecting"
-        and event.source_mode != "builtin"
-        and event.count < event.target_count,
+        "fortunes": rows(db, FORTUNES + " AND author_id=:u ORDER BY id", e=e, u=u)
+        if event["can_manage"]
+        else [],
+        "can_add": event["can_manage"]
+        and (
+            (
+                event["status"] == "collecting"
+                and event["source_mode"] != "builtin"
+                and event["count"] < event["target_count"]
+            )
+            or (event["status"] in {"open", "scheduled"} and event["total"] < 200)
+        ),
     }
 
 
@@ -408,7 +425,7 @@ def validate_spoken(value):
 
 
 def fortune_fields(db, event, data, exclude=None):
-    if event.source_mode == "builtin":
+    if event.source_mode == "builtin" and event.status == "collecting":
         forbidden()
     spoken = data.spoken_text or data.display_text
     if event.audio_mode == "required" or data.spoken_text:
@@ -427,27 +444,52 @@ def fortune_fields(db, event, data, exclude=None):
     return {"e": event.id, "display": data.display_text, "spoken": spoken, "key": key}
 
 
-def remaining(db, event):
+def addition_size(db, event, *, manual=False, requested=None):
+    """Reserve places under the event lock. A published tray can grow, never shrink."""
     count = db.scalar(
         text("SELECT count(*) FROM fortunes WHERE event_id=:e"), {"e": event.id}
     )
-    if count >= event.target_count:
-        conflict("Всички места са заети. Текстът ти не беше добавен.", "capacity_full")
-    return event.target_count - count
+    if event.status == "collecting":
+        free = event.target_count - count
+        if free <= 0 or requested and requested > free:
+            conflict("Няма достатъчно свободни места.", "capacity_full")
+        return requested or free
+    if not event.ends_at or event.ends_at <= db.scalar(
+        text("SELECT clock_timestamp()")
+    ):
+        conflict("Тегленето е приключило.")
+    size = requested or 1
+    if count + size > 200:
+        conflict("Един празник може да има до 200 късмета.", "capacity_full")
+    db.execute(
+        text("""UPDATE events SET target_count=:target,
+            source_mode=CASE WHEN :manual AND source_mode='builtin' THEN 'mixed' ELSE source_mode END
+            WHERE id=:e"""),
+        {"target": count + size, "manual": manual, "e": event.id},
+    )
+    return size
+
+
+def finish_addition(db, event, u, action):
+    if event.status in {"open", "scheduled"} and event.audio_mode == "required":
+        from audio import enqueue_new
+
+        enqueue_new(db, event.id)
+    return changed(db, event, u, action)
 
 
 @router.post("/events/{e}/fortunes", status_code=201, response_model=Event)
 def add_fortune(e: UUID, data: Write, db: DB, user: User):
     u = user["id"]
-    event, _ = locked(db, e, u, {"collecting"})
-    remaining(db, event)
+    event, _ = locked(db, e, u, {"collecting", "open", "scheduled"})
+    addition_size(db, event, manual=True)
     values = fortune_fields(db, event, data)
     db.execute(
         text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
         VALUES(:e,:g,:u,:display,:spoken,:key)"""),
         {**values, "g": event.group_id, "u": u},
     )
-    return changed(db, event, u)
+    return finish_addition(db, event, u, "fortune.add")
 
 
 def check_author(db, e, f, u, version, moderator=False):
@@ -497,12 +539,12 @@ def remove_fortune(
 
 
 @router.post("/events/{e}/fill-builtin", response_model=Filled)
-def fill(e: UUID, data: Action, db: DB, user: User):
+def fill(e: UUID, data: Fill, db: DB, user: User):
     u = user["id"]
-    event, _ = locked(db, e, u, {"collecting"}, data)
+    event, _ = locked(db, e, u, {"collecting", "open", "scheduled"}, data)
     if event.source_mode == "manual":
         forbidden()
-    free = remaining(db, event)
+    free = addition_size(db, event, requested=data.count)
     added = db.execute(
         text("""INSERT INTO fortunes(event_id,group_id,builtin_id,display_text,spoken_text,normalized_key)
         SELECT :e,:g,b.id,b.display_text,b.spoken_text,b.normalized_key FROM builtin_fortunes b
@@ -514,7 +556,7 @@ def fill(e: UUID, data: Action, db: DB, user: User):
         conflict(
             f"Не достигат {free - len(added)} късмета в каталога.", "catalog_shortage"
         )
-    return {**changed(db, event, u, "fortune.fill"), "added": free}
+    return {**finish_addition(db, event, u, "fortune.fill"), "added": free}
 
 
 def validate_event(db, event):

@@ -91,8 +91,8 @@ export default function Draft({ event: e }: { event: Management }) {
       <div className="card stack">
         <h2>Участници · {selected.length}</h2>
         <p>
-          Всеки член може да пише при отворено събиране в смесен или авторски
-          режим. Само избраните участници ще теглят.
+          Само избраните участници могат да теглят. Всеки може да вземе повече
+          от един късмет, докато има налични.
         </p>
         <Feedback busy={members.isPending} error={members.error} />
         <button
@@ -103,7 +103,7 @@ export default function Draft({ event: e }: { event: Management }) {
           Избери всички
         </button>
         {members.data?.map((m) => (
-          <label className="row min-h-11" key={m.id}>
+          <label className="row participant" key={m.id}>
             <input
               type="checkbox"
               checked={selected.includes(m.id)}
