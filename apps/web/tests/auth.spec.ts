@@ -40,9 +40,7 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
   await button(p, "Изход").click();
   await link(p, "Вход").click();
   await p.getByLabel("Имейл или потребителско име").fill(username);
-  await p
-    .getByLabel("Парола", { exact: true })
-    .fill("test-only-" + email.slice(-12) + "-secret");
+  await p.getByLabel("Парола", { exact: true }).fill("abcdefgh");
   await button(p, "Влез").click();
   await expect(p.getByRole("heading", { name: "Моите групи" })).toBeVisible();
   await p.reload();

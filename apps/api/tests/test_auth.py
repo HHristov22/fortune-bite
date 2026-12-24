@@ -11,7 +11,7 @@ from main import app
 
 names = dict(first_name="Христо", middle_name="Кирилов", last_name="Христов")
 base = "/api/v1"
-password = "test-only-secret-phrase"
+password = "12345678"
 
 
 def client():
@@ -272,3 +272,15 @@ def test_existing_account_requires_verification_for_first_password():
     finally:
         with engine.begin() as conn:
             conn.execute(text("delete from users where email=:e"), params)
+
+
+def test_only_password_rule_is_minimum_length():
+    import pytest
+    from pydantic import ValidationError
+
+    from auth import Password
+
+    for value in ("12345678", "абвгдежз", "a" * 129, "🍀" * 8):
+        assert Password(password=value).password.get_secret_value() == value
+    with pytest.raises(ValidationError):
+        Password(password="1234567")

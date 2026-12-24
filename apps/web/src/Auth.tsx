@@ -47,8 +47,10 @@ const schema = z.object({
   email: z.string().trim().min(1, "Въведи имейл или потребителско име."),
   password: z
     .string()
-    .min(12, "Използвай поне 12 знака.")
-    .max(128, "До 128 знака."),
+    .refine(
+      (value) => Array.from(value).length >= 8,
+      "Използвай поне 8 знака.",
+    ),
 });
 type Challenge = components["schemas"]["Challenge"];
 export function Auth({ signup }: { signup: boolean }) {
@@ -180,8 +182,8 @@ export function Auth({ signup }: { signup: boolean }) {
               </label>
               <p id="password-hint">
                 {signup
-                  ? "Избери парола с 12 до 128 знака."
-                  : "Ако профилът ти още няма парола, въведи нова с поне 12 знака и я потвърди с код по имейл."}
+                  ? "Избери парола с поне 8 знака."
+                  : "Ако профилът ти още няма парола, въведи нова с поне 8 знака и я потвърди с код по имейл."}
               </p>
             </>
           )}
