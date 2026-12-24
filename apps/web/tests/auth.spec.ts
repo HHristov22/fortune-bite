@@ -31,6 +31,18 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
   await expect(p.getByRole("dialog", { name: "Създай акаунт" })).toBeVisible();
   await expect(p.getByRole("radio")).toHaveCount(20);
   await expect(p.locator("input[name=avatar_id]:checked")).toHaveCount(0);
+  const portraits = p.locator(".avatar-grid img");
+  await expect(portraits).toHaveCount(20);
+  const sources = await portraits.evaluateAll(async (images) =>
+    Promise.all(
+      images.map(async (image) => {
+        const portrait = image as HTMLImageElement;
+        await portrait.decode();
+        return portrait.currentSrc;
+      }),
+    ),
+  );
+  expect(new Set(sources).size).toBe(20);
   await snap(p, "register");
   await p.keyboard.press("Escape");
   await expect(link(p, "Създай акаунт")).toBeFocused();
@@ -43,16 +55,16 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
   await expect(p.locator("main").getByText(username)).toBeVisible();
   await button(p, "Смени героя").click();
   await expect(
-    p.getByRole("radio", { name: "Кевин", exact: true }),
+    p.getByRole("radio", { name: "Пингвин със слушалки", exact: true }),
   ).toBeChecked();
-  await p.getByRole("radio", { name: "Елза", exact: true }).check();
+  await p.getByRole("radio", { name: "Снежна принцеса", exact: true }).check();
   await snap(p, "avatars");
   await button(p, "Запази героя").click();
   await expect(p.getByRole("dialog")).toHaveCount(0);
   await p.reload();
   await button(p, "Смени героя").click();
   await expect(
-    p.getByRole("radio", { name: "Елза", exact: true }),
+    p.getByRole("radio", { name: "Снежна принцеса", exact: true }),
   ).toBeChecked();
   await p.keyboard.press("Escape");
   await logout(p);

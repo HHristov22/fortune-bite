@@ -53,10 +53,10 @@ export async function account(p: Page, email: string, names?: string[]) {
     .getByRole("radio", {
       name:
         names[0] === "Яна"
-          ? "Елза"
+          ? "Снежна принцеса"
           : names[0] === "Мария"
-            ? "Синди Лу"
-            : "Кевин",
+            ? "Коледен елф"
+            : "Пингвин със слушалки",
       exact: true,
     })
     .check();
