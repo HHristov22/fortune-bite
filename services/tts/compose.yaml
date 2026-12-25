@@ -3,7 +3,7 @@ services:
     build: .
     environment:
       TTS_API_KEY: ${TTS_API_KEY:?Run python3 setup_key.py first}
-      SMALL: ${SMALL:-1}
+      SMALL: ${SMALL:-0}
     ports:
       - "127.0.0.1:7860:7860"
     restart: unless-stopped

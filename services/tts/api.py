@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 BASE = Path(__file__).resolve().parent
 Voice = Literal["woman", "man", "woman2", "man2", "woman3", "man3"]
-VOICES = dict(zip(Voice.__args__, ["Жена 1", "Мъж 1", "Жена 2", "Мъж 2", "Жена 3", "Мъж 3"]))
+VOICES = dict(zip(Voice.__args__, ["Яна", "Камен", "Мила", "Борис", "Рая", "Алекс"]))
 key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
@@ -49,7 +49,7 @@ def load_engine():
         raise RuntimeError("Run python download.py before starting the API")
     if (directory / "REVISION").read_text().strip() != REVISION:
         raise RuntimeError("Unexpected model revision")
-    return TTS(model_dir=str(directory), small=os.getenv("SMALL", "1") == "1")
+    return TTS(model_dir=str(directory), small=os.getenv("SMALL", "0") == "1")
 
 
 def as_wav(audio):
@@ -111,7 +111,7 @@ def create_app(engine_factory=load_engine):
         finally:
             lock.release()
         return Response(data, media_type="audio/wav", headers={
-            "X-Model-Revision": REVISION + ("-small" if os.getenv("SMALL", "1") == "1" else "-full"),
+            "X-Model-Revision": REVISION + ("-small" if os.getenv("SMALL", "0") == "1" else "-full"),
             "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
             "Content-Disposition": 'inline; filename="fortune.wav"'})
 

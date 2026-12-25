@@ -4,7 +4,7 @@ services:
     build: .
     environment:
       TTS_API_KEY: ${TTS_API_KEY:?required}
-      SMALL: ${SMALL:-1}
+      SMALL: ${SMALL:-0}
     networks: [speech]
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
@@ -23,7 +23,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:?worker database role required}
       TTS_API_KEY: ${TTS_API_KEY:?required}
       TTS_BASE_URL: http://tts:7860
-      SMALL: ${SMALL:-1}
+      SMALL: ${SMALL:-0}
       STORAGE_BACKEND: s3
       S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:?private S3-compatible endpoint required}
       S3_BUCKET: ${S3_BUCKET:?required}

@@ -47,3 +47,7 @@ scripts/client.sh
 - [Напредък](PROGRESS.md) · [ограничения](docs/KNOWN-ISSUES.md) · [промени](CHANGELOG.md)
 
 За спиране прекрати процесите с Ctrl+C и изпълни `docker compose -f compose.yaml -f services/tts/worker.compose.yaml --profile voice down`. Данните в именувания том на PostgreSQL остават.
+
+## Гласове
+
+FortuneBite използва пълния bgmtts3 с `SMALL=0` в API, worker и TTS. В настройките на група избери Мила, Борис или Алекс и натисни „Чуй пример“. Подробности в [каталога на гласовете](docs/06-VOICE.md).

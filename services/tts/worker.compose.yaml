@@ -14,7 +14,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/init_env.py}
       TTS_BASE_URL: http://tts:7860
       TTS_API_KEY: ${TTS_API_KEY:?Run scripts/init_env.py}
-      SMALL: ${SMALL:-1}
+      SMALL: ${SMALL:-0}
       STORAGE_BACKEND: local
       AUDIO_DIR: ./private/audio
     depends_on:

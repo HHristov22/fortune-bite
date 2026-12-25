@@ -10,7 +10,7 @@
 | Защита | OTP_PEPPER, INVITE_PEPPER | Два независими случайни ключа от поне 32 байта за всяка среда |
 | Локална поща | MAIL_BACKEND, SMTP_HOST, SMTP_PORT, SMTP_FROM | mailpit, локален SMTP на 1025 |
 | Облачна поща | MAIL_BACKEND, MAIL_FROM, RESEND_API_KEY, PREVIEW_RECIPIENTS | resend, проверен подател, ограничен ключ за изпращане. За Preview добави само разрешени адреси с малки букви, разделени със запетая без интервали. |
-| Аудио | STORAGE_BACKEND, AUDIO_DIR, SMALL | local и частна директория от apps/api в разработка. В облака s3. Използвай еднакъв SMALL на всички компоненти. |
+| Аудио | STORAGE_BACKEND, AUDIO_DIR, SMALL | local и частна директория от apps/api в разработка. В облака s3. Използвай SMALL=0 за пълния модел в API, worker и TTS. |
 | Частни обекти | S3_ENDPOINT_URL, AWS_REGION, S3_BUCKET, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY | HTTPS, различни роли за четене и запис. При временни ключове добави AWS_SESSION_TOKEN. |
 | Частен CPU хост | TTS_BASE_URL, TTS_API_KEY | Само за worker и TTS. Compose задава адреса на вътрешната услуга. |
 

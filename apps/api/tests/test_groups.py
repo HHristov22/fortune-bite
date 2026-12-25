@@ -201,3 +201,23 @@ def test_member_identity_visible_only_in_active_group(family):
     ).is_success
     assert member.get(path + "/counts").status_code == 404
     assert len(owner.get(path + "/counts").json()) == 1
+
+
+def test_named_voice_selection():
+    import audio
+
+    with household(audio.router) as (clients, _):
+        host = clients["maria"]
+        voices = host.get("/voices").json()
+        assert {v["id"]: v["label"] for v in voices} == {
+            "woman2": "Мила",
+            "man2": "Борис",
+            "man3": "Алекс",
+        }
+        assert host.get("/voices/woman/sample").status_code == 404
+        assert (
+            host.post(
+                "/groups", json={"name": "Тест", "default_voice_id": "woman"}
+            ).status_code
+            == 422
+        )

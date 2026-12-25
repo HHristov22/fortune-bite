@@ -17,7 +17,7 @@ from core import DB, User, fail
 
 router = APIRouter()
 MODEL_REVISION = "0aaccbe5fecad26040336184acaf0697d750bde0" + (
-    "-small" if os.getenv("SMALL", "1") == "1" else "-full"
+    "-small" if os.getenv("SMALL", "0") == "1" else "-full"
 )
 PROFILE = "mp3-96k-mono-v1"
 STORAGE_ERRORS = (OSError, BotoCoreError, ClientError, RuntimeError, KeyError)
