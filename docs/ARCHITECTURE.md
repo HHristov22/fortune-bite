@@ -24,7 +24,9 @@ flowchart LR
 
 ## Таблици
 
-`users`, `otp_challenges`, `sessions`, `voices`, `groups`, `memberships`, `invites`, `personal_invites`, `events`, `event_participants`, `builtin_fortunes`, `fortunes`, `draws`, `audio_assets`, `jobs`, `audit_log`, `rate_limits`, `event_writers`, `personal_fortunes`, `maintenance_runs`, `worker_leases`, `retired_objects`. Служебната alembic_version следи версията на схемата.
+`users`, `otp_challenges`, `sessions`, `voices`, `groups`, `memberships`, `invites`, `personal_invites`, `events`, `builtin_fortunes`, `fortunes`, `draws`, `audio_assets`, `jobs`, `audit_log`, `rate_limits`, `event_writers`, `personal_fortunes`, `maintenance_runs`, `worker_leases`, `retired_objects`. Служебната alembic_version следи версията на схемата.
+
+В [схема 0012](DATA-REVIEW.md) всеки draw свързва повод и членство чрез една и съща група. При запис се проверява актуалното членство. Само избраните автори се пазят в event_writers.
 
 ## HTTP операции
 

@@ -5,7 +5,7 @@ import { AudioNotice } from "./Voice";
 import { Defaults } from "./Defaults";
 import type { Celebration, Management } from "./Events";
 import { instant, local } from "./time";
-import { Choices, useWriters } from "./Writers";
+import { useWriters } from "./Writers";
 
 export default function Draft({
   event: e,
@@ -14,16 +14,11 @@ export default function Draft({
   event: Management;
   userId: string;
 }) {
-  const { members, rules, field, valid } = useWriters(e, userId);
+  const { rules, field, valid } = useWriters(e, userId);
+  const privateText =
+    e.audio_mode === "text_only" &&
+    e.fortunes.some((f) => f.source === "manual");
   const [withAudio, setWithAudio] = useState(e.audio_mode === "required");
-  const [chosen, set] = useState<string[] | null>(
-    e.participant_ids.length ? e.participant_ids : null,
-  );
-  const all = members.data?.map((m) => m.id) ?? [];
-  const selected =
-    chosen === null
-      ? all.slice(0, 200)
-      : chosen.filter((id) => all.includes(id));
   const save = useAction(async (f: FormData) => {
     const zone = String(f.get("timezone"));
     const collect = f.has("collect");
@@ -32,7 +27,6 @@ export default function Draft({
       ...Object.fromEntries(f),
       starts_at: instant(String(f.get("starts_at")), zone),
       ends_at: instant(String(f.get("ends_at")), zone),
-      participant_ids: selected,
       writers: rules,
       expected_version: e.version,
     });
@@ -41,8 +35,7 @@ export default function Draft({
         expected_version: draft.version,
       });
   });
-  const blocked =
-    !members.data || !valid || save.isPending || selected.length > 200;
+  const blocked = !valid || save.isPending;
   return (
     <form
       className="columns"
@@ -81,10 +74,18 @@ export default function Draft({
             defaultValue={e.audio_mode}
             onChange={(ev) => setWithAudio(ev.target.value === "required")}
           >
-            <option value="required">Със запис</option>
+            <option value="required" disabled={privateText}>
+              Със запис
+            </option>
             <option value="text_only">Само текст</option>
           </select>
         </label>
+        {privateText && (
+          <p>
+            Ръчно добавените късмети са събрани без звук. За озвучаване създай
+            нов повод.
+          </p>
+        )}
         {withAudio && (
           <>
             <Defaults voice={e.voice_id} />
@@ -123,27 +124,12 @@ export default function Draft({
       </div>
       <div className="card stack">
         {field}
-        <h2>Кой тегли? · {selected.length}</h2>
-        <Feedback busy={members.isPending} error={members.error} />
-        <button
-          className="secondary"
-          type="button"
-          disabled={all.length > 200}
-          onClick={() => set(all)}
-        >
-          Избери всички
-        </button>
-        {all.length > 200 && <p>Избери до 200 участници.</p>}
-        <Choices members={members.data ?? []} selected={selected} set={set} />
+        <p>Всеки в групата може да тегли, докато има парчета.</p>
         <Feedback
           error={save.error}
           success={save.isSuccess ? "Черновата е запазена." : ""}
         />
-        <button
-          name="collect"
-          value="yes"
-          disabled={!selected.length || blocked}
-        >
+        <button name="collect" value="yes" disabled={blocked}>
           Отвори събирането
         </button>
         <button className="secondary" disabled={blocked}>

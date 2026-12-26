@@ -597,7 +597,7 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
         </div>
       </div>
       <EventList base={base} host={host} />
-      <GroupCounts base={base} host={host} />
+      <GroupCounts base={base} />
     </>
   );
 }

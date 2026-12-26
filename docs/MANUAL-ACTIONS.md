@@ -1,19 +1,15 @@
 # Действия на собственика
 
-Проектът [fortune-bite](https://vercel.com/hristo-hristovs-projects/fortune-bite) и Production базата вече съществуват. Не създавай друг проект. Не изпращай ключове, кодове или адреси за връзка в чат.
+Проектът [fortune-bite](https://vercel.com/hristo-hristovs-projects/fortune-bite) и Production базата съществуват. Не изпращай ключове, кодове или адреси за връзка в чат.
 
 ## GitHub
 
-1. При грешка 401 от GitHub поднови достъпа на HHristov22 във [Vercel Authentication](https://vercel.com/account/authentication). Запази работещ начин за вход.
-2. В [GitHub Applications](https://github.com/settings/installations) → Vercel → Configure разреши достъп до fortune-bite и запази останалите избрани хранилища.
-3. В [настройките на проекта](https://vercel.com/hristo-hristovs-projects/fortune-bite/settings/git) избери Connect Git Repository → GitHub → HHristov22/fortune-bite. Провери Production Branch main и корен ./.
-4. Преди първия push прегледай историята, включително файловете вече премахнати от работната версия. Публикуването в публичното хранилище изисква разрешение от собственика.
+[Настройките на проекта](https://vercel.com/hristo-hristovs-projects/fortune-bite/settings/git) сочат към [HHristov22/fortune-bite](https://github.com/HHristov22/fortune-bite) и клон main. Проверено през API. Публичното качване на локалните комити чака разрешение от собственика. Първото внедряване от Git предстои. Преди push прегледай цялата история, включително премахнатите файлове, и провери за нови чужди промени.
 
 ## Кодове по имейл
 
-Тестовият подател и защитеният ключ вече са зададени в Production. За първа проверка отвори [регистрацията](https://fortune-bite.vercel.app/register) със същия имейл като в Resend. При нова настройка следвай стъпките по-долу.
+В Production има RESEND_API_KEY и тестов подател. Не е необходим втори ключ. За проба отвори [регистрацията](https://fortune-bite.vercel.app/register) със същия имейл като в Resend. Въведи кода само в приложението. Виж [ограничението на тестовия домейн](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain).
 
-1. За проба създай безплатен [акаунт в Resend](https://resend.com/signup) или [влез](https://resend.com/login). Тестовият адрес onboarding@resend.dev може да изпраща само до имейла на този акаунт.
-2. В [API Keys](https://resend.com/api-keys) → Create API Key избери име FortuneBite и Sending access. Запази новия ключ директно във [Vercel](https://vercel.com/hristo-hristovs-projects/fortune-bite/settings/environment-variables) като RESEND_API_KEY за Production със Sensitive.
-3. За всички получатели добави свой домейн в [Domains](https://resend.com/domains). Задай показаните DNS записи при доставчика, изчакай Verified, ограничи ключа до този домейн и смени MAIL_FROM с подател от него.
-4. След смяна на настройки направи ново внедряване. Провери [статуса](https://fortune-bite.vercel.app/api/v1/status), след това [регистрацията](https://fortune-bite.vercel.app/register) с разрешения адрес. Само доставен и приет код доказва доставката.
+За други получатели отвори [Domains](https://resend.com/domains) и избери Add Domain. Въведи свой домейн или поддомейн за поща. Добави точно показаните SPF и DKIM записи при DNS доставчика и потвърди със съответната проверка в Resend. Изчакай Verified. [Указания за проверка на домейн](https://resend.com/docs/dashboard/domains/introduction).
+
+В [Environment Variables](https://vercel.com/hristo-hristovs-projects/fortune-bite/settings/environment-variables) за Production смени MAIL_FROM с адрес от потвърдения домейн. Провери обхвата на съществуващия ключ. Внедри нова версия с обновените променливи. Провери [статуса](https://fortune-bite.vercel.app/api/v1/status), след това пробна регистрация на втори разрешен адрес. Само доставен и приет код доказва доставката.

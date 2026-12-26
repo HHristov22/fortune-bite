@@ -9,8 +9,10 @@ from contextlib import contextmanager
 from uuid import uuid4
 
 import httpx
+import pytest
 import uvicorn
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from core import digest, engine, local, origin
 from main import app
@@ -79,20 +81,14 @@ def fixture():
             text("INSERT INTO memberships(group_id,user_id,role) VALUES(:g,:u,:role)"),
             [
                 dict(g=g, u=u, role="member" if i else "owner")
-                for i, u in enumerate(ids)
+                for i, u in enumerate(ids[:-1])
             ],
         )
         for e in events:
-            p = dict(g=g, u=ids[0], e=e, excluded=ids[-1])
+            p = dict(g=g, u=ids[0], e=e)
             c.execute(
                 text("""INSERT INTO events(id,group_id,created_by,title,target_count,source_mode,status,starts_at,ends_at,voice_id,model_revision,audio_mode)
             VALUES(:e,:g,:u,'Празник',100,'manual','scheduled',now()-interval '1 minute',now()+interval '1 hour','lora','test','text_only')"""),
-                p,
-            )
-            c.execute(
-                text(
-                    "INSERT INTO event_participants SELECT :e,user_id,group_id FROM memberships WHERE group_id=:g AND user_id<>:excluded"
-                ),
                 p,
             )
             c.execute(
@@ -152,7 +148,11 @@ def test_concurrent_draws():
     ):
         for e, n in zip(events, [1, 100], strict=True):
             url = f"{base}/events/{e}"
+            # A signed-in outsider is excluded without any per-event access list.
             assert c.get(url + "/me", headers=headers[-1]).status_code == 404
+            assert (
+                c.post(url + "/draw", headers=headers[-1], json={}).status_code == 404
+            )
             assert (
                 c.post(
                     url + "/draw", headers=headers[0], json={"user_id": str(ids[1])}
@@ -278,3 +278,52 @@ def test_private_history_after_removal_and_purge():
         saved = c.get(base + "/history", headers=headers[1]).json()
         assert len(saved) == 1 and saved[0]["display_text"] == another["display_text"]
         assert not saved[0]["audio_url"]
+
+
+def test_database_assignment_requires_live_membership():
+    with fixture() as (events, _, users), engine.connect() as conn:
+        event = events[0]
+        group = conn.scalar(
+            text("select group_id from events where id=:e"), dict(e=event)
+        )
+        query = text("""insert into draws (event_id,user_id,fortune_id)
+            select event_id,:u,id from fortunes where event_id=:e order by id limit 1
+            returning group_id""")
+
+        def rejected(user):
+            with pytest.raises(IntegrityError) as caught, conn.begin_nested():
+                conn.execute(query, dict(e=event, u=user))
+            assert caught.value.orig.sqlstate == "23514"
+
+        rejected(users[-1])
+        with pytest.raises(IntegrityError) as caught, conn.begin_nested():
+            conn.execute(
+                text("""insert into draws (event_id,user_id,fortune_id,group_id)
+            select event_id,:u,id,:wrong from fortunes where event_id=:e order by id limit 1"""),
+                dict(e=event, u=users[3], wrong=uuid4()),
+            )
+        assert caught.value.orig.sqlstate == "23514"
+        conn.execute(
+            text("update memberships set status='removed' where user_id=:u"),
+            dict(u=users[1]),
+        )
+        rejected(users[1])
+        conn.execute(
+            text("update users set disabled_at=now() where id=:u"), dict(u=users[2])
+        )
+        rejected(users[2])
+        conn.execute(
+            text("update groups set archived_at=now() where id=:g"), dict(g=group)
+        )
+        rejected(users[3])
+        conn.execute(
+            text("update groups set archived_at=null where id=:g"), dict(g=group)
+        )
+        assert conn.scalar(query, dict(e=event, u=users[3])) == group
+        assert (
+            conn.scalar(
+                text("select count(*) from personal_fortunes where event_id=:e"),
+                dict(e=event),
+            )
+            == 1
+        )

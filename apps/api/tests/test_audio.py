@@ -113,6 +113,7 @@ def queue(monkeypatch, tmp_path):
                 "history.sql",
                 "retention.sql",
                 "automation.sql",
+                "membership.sql",
             ):
                 conn.exec_driver_sql(
                     (
@@ -137,8 +138,6 @@ def queue(monkeypatch, tmp_path):
             conn.exec_driver_sql("""
                 insert into fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
                 select id,group_id,created_by,'Радост!','Радост!','радост!' from events;
-                insert into event_participants(event_id,user_id,group_id)
-                select id,created_by,group_id from events;
             """)
             assert not audio.enqueue(conn, event)
             users = dict(
@@ -543,3 +542,18 @@ def test_cron_is_private(monkeypatch):
             ).status_code
             == 200
         )
+
+
+def test_archived_work_is_paused_before_claim_and_finish(queue):
+    engine, _, _ = queue
+    with engine.begin() as conn:
+        conn.exec_driver_sql("update groups set archived_at=now()")
+        assert worker.claim(conn) is None
+        conn.exec_driver_sql("update groups set archived_at=null")
+        job = worker.claim(conn)
+        conn.exec_driver_sql("update groups set archived_at=now()")
+        assert not worker.finish(conn, job, "stale.mp3", 100)
+        assert not conn.scalar(text("select object_key from audio_assets"))
+        conn.exec_driver_sql("update groups set archived_at=null")
+        conn.exec_driver_sql("update jobs set lease_until=now()-interval '1 second'")
+        assert worker.claim(conn)["token"] != job["token"]

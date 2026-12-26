@@ -64,11 +64,10 @@ def action(host, path, step, **kwargs):
 
 
 def start(party, **options):
-    clients, users, _, path = party
+    clients, _, _, path = party
     host = clients["maria"]
     data = {
         "expected_version": 1,
-        "participant_ids": [users["maria"]],
         "audio_mode": "text_only",
         "ends_at": (datetime.now(UTC) + timedelta(days=2)).isoformat(),
         **options,
@@ -100,14 +99,21 @@ def test_mixed_and_visibility(party):
     )
     details = check(host.get(path + "/manage"))
     assert details["target_count"] == 0 and details["voice_id"] == "lora"
+    assert details["member_count"] == 5 and details["drawn_count"] == 0
+    assert "participant_ids" not in details and "is_participant" not in details
+    assert check(member.get(group + "/events")) == []
     assert member.get(path + "/contributions/me").status_code == 404
+    assert member.get(path + "/me").status_code == 404
+    assert member.post(path + "/draw", json={}).status_code == 404
+    assert member.get(group + "/counts?event_id=" + details["id"]).status_code == 404
+    # Outdated clients cannot restore a restrictive draw list.
     assert (
         host.patch(
-            path, json={"expected_version": 1, "participant_ids": [ids["maria"]] * 2}
+            path, json={"expected_version": 1, "participant_ids": [ids["maria"]]}
         ).status_code
-        == 409
+        == 422
     )
-    start(party, participant_ids=[ids[k] for k in ("maria", "hristo", "yana")])
+    start(party)
     assert host.post(path + "/collect", json={"expected_version": 1}).status_code == 409
     assert (
         member.post(
@@ -172,11 +178,12 @@ def test_mixed_and_visibility(party):
     assert check(action(host, path, "prepare"))["status"] == "ready"
     assert check(action(host, path, "publish", mode="now"))["status"] == "open"
     assert check(member.get("/groups"))[0]["nearest_event"]["status"] == "open"
-    assert check(clients["guest"].get("/groups"))[0]["nearest_event"] is None
+    assert check(guest.get("/groups"))[0]["nearest_event"]["status"] == "open"
     assert write(guest, path, "Без права").status_code == 403
     assert friend.patch(url, json=data).status_code == 409
     assert action(host, path, "collect", confirm=True).status_code == 409
-    assert clients["guest"].get(path + "/contributions/me").status_code == 404
+    guest_view = check(guest.get(path + "/contributions/me"))
+    assert not guest_view["can_add"] and guest_view["fortunes"] == []
     assert check(action(host, path, "close"))["status"] == "closed"
 
 
@@ -203,12 +210,13 @@ def test_last_slot(party):
     assert check(host.get(path + "/manage"))["count"] == 200
 
 
-def test_permissions_and_independent_participation(party):
+def test_writing_permissions_do_not_limit_draws(party):
     clients, ids, _, path = party
     host = start(party)
     user = clients["hristo"]
     other = clients["guest"]
-    assert user.get(path + "/contributions/me").status_code == 404
+    initial = check(user.get(path + "/contributions/me"))
+    assert initial["status"] == "collecting" and not initial["can_add"]
     assert (
         user.put(
             path + "/writers", json={"writer_mode": "all", "expected_version": 2}
@@ -217,11 +225,12 @@ def test_permissions_and_independent_participation(party):
     )
     assert writers(host, path, "selected", []).status_code == 422
     assert writers(host, path, "selected", [str(uuid4())]).status_code == 409
+    assert writers(host, path, "selected", [ids["hristo"]] * 2).status_code == 409
     check(writers(host, path, "all"))
     check(write(user, path, "Здраве"), 201)
     check(write(other, path, "Смелост"), 201)
     mine = check(user.get(path + "/contributions/me"))
-    assert mine["can_add"] and not mine["can_manage"] and not mine["is_participant"]
+    assert mine["can_add"] and not mine["can_manage"]
     assert [f["display_text"] for f in mine["fortunes"]] == ["Здраве"]
     f = mine["fortunes"][0]
     endpoint = path + "/fortunes/" + f["id"]
@@ -239,7 +248,10 @@ def test_permissions_and_independent_participation(party):
     check(action(host, path, "prepare"))
     check(write(user, path, "Късмет"), 201)
     check(action(host, path, "publish", mode="now"))
-    assert user.post(path + "/draw", json={}).status_code == 404
+    for actor in (user, other, host):
+        assert check(actor.get(path + "/me"))["can_draw"]
+        check(actor.post(path + "/draw", json={}), 201)
+    assert check(host.get(path + "/manage"))["drawn_count"] == 3
     check(
         user.post(
             path + "/fill-builtin",
@@ -314,9 +326,9 @@ def test_builtin_schedule_with_explicit_offset(party):
     ) == timedelta(hours=1)
 
 
-def test_removed_participant_and_reopen(party):
+def test_removed_author_does_not_block_publishing_or_reopening(party):
     clients, ids, group, path = party
-    host = start(party, writers={"writer_mode": "all"}, participant_ids=[ids["hristo"]])
+    host = start(party, writers={"writer_mode": "all"})
     role(party, "hristo")
     check(write(clients["hristo"], path, "Късмет!"), 201)
     role(party, "hristo", "demote")
@@ -324,29 +336,17 @@ def test_removed_participant_and_reopen(party):
     assert host.patch(
         group + "/members/" + ids["hristo"], json={"action": "remove"}
     ).is_success
-    assert action(host, path, "publish", mode="now").status_code == 409
+    assert check(host.get(path + "/manage"))["member_count"] == 4
     assert action(host, path, "collect").status_code == 409
     check(action(host, path, "collect", confirm=True, draft=True))
-    assert (
-        host.patch(
-            path,
-            json={
-                "expected_version": version(host, path),
-                "participant_ids": [str(uuid4())],
-            },
-        ).status_code
-        == 409
-    )
-    check(
-        host.patch(
-            path,
-            json={
-                "expected_version": version(host, path),
-                "participant_ids": [ids["maria"]],
-            },
-        )
-    )
     check(action(host, path, "collect"))
+    check(action(host, path, "prepare"))
+    check(action(host, path, "publish", mode="now"))
+    assert clients["hristo"].post(path + "/draw", json={}).status_code == 404
+    assert (
+        check(clients["guest"].post(path + "/draw", json={}), 201)["display_text"]
+        == "Късмет!"
+    )
     assert (
         check(host.get(path + "/manage"))["fortunes"][0]["author_id"] == ids["hristo"]
     )
@@ -354,17 +354,15 @@ def test_removed_participant_and_reopen(party):
 
 @pytest.mark.skipif(find_spec("audio") is None, reason="Requires the M5 queue")
 def test_required_audio_blocks_publication(party):
-    clients, ids, _, path = party
-    host = start(
-        party, audio_mode="required", participant_ids=[ids["maria"], ids["hristo"]]
-    )
+    clients, _, _, path = party
+    host = start(party, audio_mode="required")
     assert write(host, path, "［забранено］").status_code == 422
     check(write(host, path, "Здраве!"), 201)
     assert check(action(host, path, "prepare"), 202)["status"] == "preparing"
     participant = check(clients["hristo"].get(path + "/contributions/me"))
     assert participant["status"] == "preparing" and not participant["can_add"]
     assert participant["fortunes"] == []
-    assert clients["yana"].get(path + "/contributions/me").status_code == 404
+    assert check(clients["yana"].get(path + "/contributions/me")) == participant
     assert action(host, path, "publish", mode="now").status_code == 409
     check(action(host, path, "collect", confirm=True))
     with core.engine.connect() as conn:
@@ -381,7 +379,7 @@ def test_builtin_result_and_expiry(party):
     check(action(host, path, "fill-builtin"))
     check(action(host, path, "prepare"))
     check(action(host, path, "publish", mode="now"))
-    assert clients["guest"].post(path + "/draw", json={}).status_code == 404
+    assert check(clients["guest"].get(path + "/me"))["can_draw"]
     result = check(host.post(path + "/draw", json={}), 201)
     assert result["source"] == "builtin" and result["author_username"] is None
     assert check(host.get(path + "/me"))["result"] == result
@@ -400,11 +398,8 @@ def test_builtin_result_and_expiry(party):
 
 
 def test_replenishment_and_group_privacy(party):
-    clients, ids, group, path = party
-    host = start(
-        party,
-        participant_ids=[ids["maria"], ids["hristo"]],
-    )
+    clients, _, group, path = party
+    host = start(party)
     member = clients["hristo"]
     check(action(host, path, "fill-builtin", count=2))
     check(action(host, path, "prepare"))
@@ -419,10 +414,8 @@ def test_replenishment_and_group_privacy(party):
         assert check(member.get(group + "/events"))[0]["remaining"] == pending
     assert check(host.get(path + "/manage"))["drawn_count"] == 1
     assert not check(host.get(path + "/me"))["results"]
-    assert not any(
-        row["draw_count"] for row in check(clients["guest"].get(group + "/counts"))
-    )
     counts = check(member.get(group + "/counts"))
+    assert check(clients["guest"].get(group + "/counts")) == counts
     assert len(counts) == 5
     assert all(
         set(item) == {"username", "first_name", "last_name", "avatar_id", "draw_count"}
@@ -509,3 +502,108 @@ def test_stock_only_counts_drawn_and_playable_portions(party):
     fallback = check(action(host, path, "text-only"))
     assert fallback["total"] == fallback["remaining"] == 3
     assert fallback["pending"] == fallback["failed"] == 0
+
+
+def test_late_join_removal_and_return_preserve_allocations():
+    with household(events.router, draws.router) as (clients, users):
+        host, member = clients["maria"], clients["guest"]
+        group = check(host.post("/groups", json={"name": "Съседи"}), 201)
+        base = "/groups/" + group["id"]
+        event = check(host.post(base + "/events", json={"title": "Коледа"}), 201)
+        path = "/events/" + event["id"]
+        member_id = str(users["guest"]["id"])
+        check(
+            host.patch(
+                path,
+                json={
+                    "expected_version": event["version"],
+                    "audio_mode": "text_only",
+                    "ends_at": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
+                },
+            )
+        )
+        check(action(host, path, "collect"))
+        check(action(host, path, "fill-builtin", count=2))
+        check(action(host, path, "prepare"))
+        check(action(host, path, "publish", mode="now"))
+        assert member.get(path + "/me").status_code == 404
+        assert member.post(path + "/draw", json={}).status_code == 404
+        assert check(host.get(path + "/manage"))["member_count"] == 1
+
+        check(member.post("/groups/join", json={"code": group["code"]}))
+        assert check(member.get(base))["nearest_event"]["id"] == event["id"]
+        assert check(member.get(base + "/events"))[0]["id"] == event["id"]
+        assert write(member, path, "Здраве").status_code == 403
+        key = {"request_id": str(uuid4())}
+        first = check(member.post(path + "/draw", json=key), 201)
+        check(writers(host, path, "selected", [member_id]))
+        assert check(member.get(path + "/contributions/me"))["can_add"]
+        detail = check(host.get(path + "/manage"))
+        assert (detail["member_count"], detail["drawn_count"], detail["remaining"]) == (
+            2,
+            1,
+            1,
+        )
+
+        assert (
+            host.patch(
+                base + "/members/" + member_id, json={"action": "remove"}
+            ).status_code
+            == 204
+        )
+        assert member.post(path + "/draw", json=key).status_code == 404
+        assert member.get(path + "/me").status_code == 404
+        assert member.get(path + "/contributions/me").status_code == 404
+        detail = check(host.get(path + "/manage"))
+        assert (detail["member_count"], detail["drawn_count"], detail["remaining"]) == (
+            1,
+            0,
+            1,
+        )
+        history = check(member.get("/history"))
+        assert len(history) == 1 and history[0]["display_text"] == first["display_text"]
+        assert not history[0]["accessible"]
+        assert check(host.get("/history")) == []
+
+        code = check(host.post(base + "/codes", json={}), 201)["code"]
+        check(member.post("/groups/join", json={"code": code}))
+        assert check(member.get("/history"))[0]["accessible"]
+        assert not check(member.get(path + "/contributions/me"))["can_add"]
+        assert write(member, path, "Старата роля не се връща").status_code == 403
+        assert check(member.post(path + "/draw", json=key)) == first
+        second = check(
+            member.post(path + "/draw", json={"request_id": str(uuid4())}), 201
+        )
+        assert second["display_text"] != first["display_text"]
+        detail = check(host.get(path + "/manage"))
+        assert (detail["member_count"], detail["drawn_count"], detail["remaining"]) == (
+            2,
+            1,
+            0,
+        )
+        assert len(check(member.get("/history"))) == 2
+
+
+def test_text_only_submissions_do_not_become_speech(party):
+    _, _, _, path = party
+    host = start(party)
+    url = path + "/fortunes"
+    assert (
+        host.post(
+            url, json=dict(display_text="Здраве", spoken_text="Прочит")
+        ).status_code
+        == 422
+    )
+    assert (
+        host.post(
+            url, json=dict(display_text="Здраве", expected_audio_mode="required")
+        ).status_code
+        == 409
+    )
+    check(write(host, path, "Здраве!"), 201)
+    check(action(host, path, "collect", confirm=True, draft=True))
+    response = host.patch(
+        path, json=dict(expected_version=version(host, path), audio_mode="required")
+    )
+    assert response.status_code == 409
+    assert check(host.get(path + "/manage"))["audio_mode"] == "text_only"

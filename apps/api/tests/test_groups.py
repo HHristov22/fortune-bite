@@ -271,7 +271,7 @@ def test_transfer_archive_and_restore(family):
     assert guest.post("/groups/join", json={"code": group["code"]}).status_code == 409
 
 
-def test_private_event_counts_and_reentry(family):
+def test_active_group_counts_and_reentry(family):
     clients, users = family
     owner, member, guest = (clients[i] for i in ("maria", "hristo", "guest"))
     group = owner.post("/groups", json={"name": "Кръг"}).json()
@@ -285,12 +285,6 @@ def test_private_event_counts_and_reentry(family):
         params["e"] = conn.scalar(
             text("""INSERT INTO events(group_id,created_by,title,target_count,source_mode,voice_id,model_revision,status,starts_at,ends_at,audio_mode)
             VALUES(:g,:host,'Повод',1,'manual','lora','unprepared','open',now(),now()+interval '1 day','text_only') RETURNING id"""),
-            params,
-        )
-        conn.execute(
-            text(
-                "INSERT INTO event_participants (event_id,user_id,group_id) VALUES (:e,:participant,:g)"
-            ),
             params,
         )
         params["f"] = conn.scalar(
@@ -312,17 +306,19 @@ def test_private_event_counts_and_reentry(family):
         )
     counts = path + "/counts"
     scoped = counts + "?event_id=" + str(params["e"])
-    assert guest.get(scoped).status_code == 404
-    assert sum(r["draw_count"] for r in guest.get(counts).json()) == 0
-    for client in (owner, member):
-        assert [r["draw_count"] for r in client.get(scoped).json()] == [1]
+    assert clients["outsider"].get(scoped).status_code == 404
+    for client in (owner, member, guest):
+        assert sorted(r["draw_count"] for r in client.get(scoped).json()) == [0, 0, 1]
         assert sum(r["draw_count"] for r in client.get(counts).json()) == 1
     assert owner.patch(
         path + "/members/" + str(params["participant"]), json={"action": "remove"}
     ).is_success
+    assert member.get(scoped).status_code == 404
+    assert [r["draw_count"] for r in guest.get(scoped).json()] == [0, 0]
     assert member.post("/groups/join", json={"code": group["code"]}).status_code == 409
     code = owner.post(path + "/codes", json={}).json()["code"]
     assert member.post("/groups/join", json={"code": code}).is_success
+    assert sorted(r["draw_count"] for r in member.get(scoped).json()) == [0, 0, 1]
     with core.engine.connect() as conn:
         assert not conn.scalar(
             text("SELECT count(*) FROM event_writers WHERE event_id=:e"), params

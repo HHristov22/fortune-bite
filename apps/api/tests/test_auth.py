@@ -455,12 +455,6 @@ def test_delete_account_ownership_and_author_privacy():
 
             conn.execute(
                 text(
-                    "INSERT INTO event_participants(event_id,group_id,user_id) VALUES (:e,:g,:u)"
-                ),
-                u,
-            )
-            conn.execute(
-                text(
                     "INSERT INTO draws(event_id,user_id,fortune_id) SELECT :e,:u,id FROM fortunes WHERE event_id=:e"
                 ),
                 u,
@@ -477,6 +471,27 @@ def test_delete_account_ownership_and_author_privacy():
         assert remove(c).status_code == 409
         with engine.begin() as conn:
             conn.execute(text("UPDATE groups SET archived_at=now() WHERE id=:g"), u)
+            u["other"] = conn.scalar(
+                text("""insert into users(first_name,middle_name,last_name,email,username,avatar_id)
+                values('А','Б','В','other-'||gen_random_uuid()||'@example.test','otr0912',2) returning id""")
+            )
+            conn.execute(
+                text("insert into memberships(group_id,user_id) values(:g,:other)"), u
+            )
+        assert remove(c).status_code == 409
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "update memberships set status='removed' where group_id=:g and user_id=:other"
+                ),
+                u,
+            )
+            conn.execute(
+                text(
+                    "insert into event_writers(group_id,user_id,event_id) values(:g,:u,:e)"
+                ),
+                u,
+            )
         assert remove(c).status_code == 204
         assert copy.get(base + "/me").status_code == 401
         with engine.begin() as conn:
@@ -497,6 +512,9 @@ def test_delete_account_ownership_and_author_privacy():
             assert not conn.scalar(
                 text("SELECT 1 FROM personal_fortunes WHERE recipient_id=:u"), u
             )
+            assert not conn.scalar(
+                text("SELECT 1 FROM event_writers WHERE user_id=:u"), u
+            )
             assert not conn.scalar(text("SELECT 1 FROM sessions WHERE user_id=:u"), u)
             assert not conn.scalar(
                 text("SELECT 1 FROM otp_challenges WHERE email=:email"), u
@@ -507,6 +525,8 @@ def test_delete_account_ownership_and_author_privacy():
                 conn.execute(text("DELETE FROM events WHERE group_id=:g"), u)
                 conn.execute(text("DELETE FROM memberships WHERE group_id=:g"), u)
                 conn.execute(text("DELETE FROM groups WHERE id=:g"), u)
+            if "other" in u:
+                conn.execute(text("delete from users where id=:other"), u)
             conn.execute(text("DELETE FROM users WHERE id=:u"), u)
 
 

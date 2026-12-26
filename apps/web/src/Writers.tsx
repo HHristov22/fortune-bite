@@ -8,11 +8,16 @@ import { Feedback, Modal } from "./ui";
 type Rules = Pick<Management, "writer_mode" | "writer_ids">;
 
 export function useWriters(e: Management, userId: string) {
-  const members = useData<Member[]>("/groups/" + e.group_id + "/members");
   const [mode, setMode] = useState<Rules["writer_mode"] | "current">(
     e.writer_mode === "self" && e.writing_host_id !== userId
       ? "current"
       : e.writer_mode,
+  );
+  const needsMembers = mode === "selected" || mode === "current";
+  const members = useData<Member[]>(
+    "/groups/" + e.group_id + "/members",
+    undefined,
+    needsMembers,
   );
   const [chosen, setChosen] = useState(e.writer_ids);
   const ids =
@@ -21,7 +26,9 @@ export function useWriters(e: Management, userId: string) {
     mode === "current"
       ? undefined
       : { writer_mode: mode, writer_ids: mode === "selected" ? ids : [] };
-  const valid = mode !== "selected" || ids.length > 0;
+  const valid =
+    mode !== "selected" ||
+    (ids.length > 0 && ids.length <= 200 && !members.error);
   const host = members.data?.find((m) => m.id === e.writing_host_id);
   const field = (
     <fieldset className="stack">
@@ -43,32 +50,35 @@ export function useWriters(e: Management, userId: string) {
           <option value="selected">Избрани хора</option>
         </select>
       </label>
-      {mode === "selected" && (
+      {needsMembers && (
+        <Feedback busy={members.isPending} error={members.error} />
+      )}
+      {mode === "selected" && members.data && (
         <>
           <p>
-            Само отбелязаните хора могат да добавят. Избери и себе си, ако искаш
-            да участваш.
+            Отбележи кой може да добавя късмети. Избери и себе си, ако искаш да
+            пишеш.
           </p>
           <Choices
             members={members.data ?? []}
             selected={ids}
             set={setChosen}
           />
-          {!valid && <p role="status">Избери поне един човек.</p>}
+          {!ids.length && <p role="status">Избери поне един човек.</p>}
+          {ids.length > 200 && (
+            <p role="alert">
+              Избери до 200 автори или разреши на всички в групата да добавят
+              късмети.
+            </p>
+          )}
         </>
-      )}
-      {mode === "all" && (
-        <p>
-          Всички активни членове могат да добавят, включително хората извън
-          списъка за теглене.
-        </p>
       )}
     </fieldset>
   );
-  return { members, rules, field, valid };
+  return { rules, field, valid };
 }
 
-export function Choices({
+function Choices({
   members,
   selected,
   set,
@@ -108,7 +118,7 @@ export function ChangeWriters({
   userId: string;
   close: () => void;
 }) {
-  const { members, rules, field, valid } = useWriters(e, userId);
+  const { rules, field, valid } = useWriters(e, userId);
   const save = useAction(
     () =>
       api<Celebration>("/events/" + e.id + "/writers", "PUT", {
@@ -130,10 +140,7 @@ export function ChangeWriters({
     <Modal title="Права за добавяне" onClose={close}>
       <div className="stack">
         {field}
-        <Feedback
-          busy={members.isPending}
-          error={members.error || save.error}
-        />
+        <Feedback error={save.error} />
         <button
           disabled={!rules || !valid || save.isPending}
           onClick={() => save.mutate(undefined)}

@@ -236,7 +236,7 @@ MY_GROUPS = f"""SELECT g.id,g.name,g.kind,g.default_target_count,g.default_sourc
     (SELECT json_build_object('id',e.id,'title',e.title,'starts_at',e.starts_at,
         'total',s.total,'remaining',s.remaining,'pending',s.pending,'failed',s.failed,
         'status',CASE WHEN e.starts_at<=now() THEN 'open' ELSE 'scheduled' END)
-     FROM events e JOIN event_participants ep ON ep.event_id=e.id AND ep.user_id=m.user_id
+     FROM events e
      CROSS JOIN LATERAL ({STOCK_SQL}) s
      WHERE e.group_id=g.id AND e.status IN ('open','scheduled') AND e.ends_at>now()
        AND e.starts_at IS NOT NULL
@@ -316,14 +316,13 @@ def get_group(g: UUID, db: DB, user: User):
 
 
 COUNTABLE = """e.group_id=:g AND e.status IN ('open','scheduled','closed')
-    AND coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp()
-    AND (:host OR EXISTS (SELECT FROM event_participants ep WHERE ep.event_id=e.id AND ep.user_id=:u))"""
+    AND coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp()"""
 
 
 @router.get("/groups/{g}/counts", response_model=list[DrawCount])
 def draw_counts(g: UUID, db: DB, user: User, event_id: UUID | None = None):
-    role = membership(db, g, user["id"])
-    params = dict(g=g, u=user["id"], host=role != "member", event=event_id)
+    membership(db, g, user["id"])
+    params = dict(g=g, event=event_id)
     if event_id and not one(
         db, f"SELECT e.id FROM events e WHERE e.id=:event AND {COUNTABLE}", **params
     ):
@@ -339,8 +338,6 @@ def draw_counts(g: UUID, db: DB, user: User, event_id: UUID | None = None):
             GROUP BY d.user_id
         ) t ON t.user_id=m.user_id
         WHERE m.group_id=:g AND m.status='active' AND u.disabled_at IS NULL
-          AND (CAST(:event AS uuid) IS NULL OR EXISTS (SELECT FROM event_participants ep
-               WHERE ep.event_id=:event AND ep.user_id=m.user_id))
         ORDER BY u.username""",
         **params,
     )

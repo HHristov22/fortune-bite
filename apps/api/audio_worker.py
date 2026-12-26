@@ -171,13 +171,19 @@ def samples(*, scheduled=False):
         log("sample", voice=voice, ms=ms, seconds=round(time.monotonic() - start, 3))
 
 
+WORKABLE = """g.archived_at IS NULL AND e.audio_mode='required'
+ AND e.status IN ('preparing','ready','scheduled','open','closed')
+ AND coalesce(e.purge_after,e.ends_at+interval '2160 hours','infinity')>clock_timestamp()"""
+
+
 def claim(db):
     job = (
         db.execute(
-            text("""
+            text(f"""
         select j.id,j.asset_id,a.event_id,a.fortune_id,j.attempts,j.max_attempts,a.fingerprint
         from jobs j join audio_assets a on a.id=j.asset_id
-        where a.status='pending' and ((j.status='queued' and j.run_after<=now())
+        join events e on e.id=a.event_id join groups g on g.id=e.group_id
+        where {WORKABLE} and a.status='pending' and ((j.status='queued' and j.run_after<=now())
             or (j.status='running' and j.lease_until<=now()))
         order by j.run_after,j.id limit 1 for update of j skip locked
     """)
@@ -209,13 +215,11 @@ def claim(db):
 def finish(db, job, key=None, ms=None, error=None):
     e = job["event_id"]
     event = db.execute(
-        text("select status,audio_mode from events where id=:event_id for update"), job
+        text(f"""select e.id,e.status from events e join groups g on g.id=e.group_id
+        where e.id=:event_id and {WORKABLE} for update of e for share of g"""),
+        job,
     ).first()
-    if (
-        not event
-        or event.audio_mode != "required"
-        or event.status not in ("preparing", "ready", "open", "scheduled", "closed")
-    ):
+    if not event:
         return False
     asset = db.scalar(
         text(

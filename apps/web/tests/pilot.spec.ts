@@ -91,7 +91,8 @@ test("three independent members", async ({ browser }) => {
     await button(p, "Добави късмети").click();
     await button(p, "Напиши късмет").click();
     await p.getByLabel("Текст на късмета").fill(text);
-    if (p === h)
+    if (!audio) await expect(p.getByLabel("Текст за прочит")).toHaveCount(0);
+    if (audio && p === h)
       await p
         .getByLabel("Текст за прочит")
         .fill("Ще имаш дванадесет повода за празник!");

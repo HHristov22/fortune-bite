@@ -101,11 +101,7 @@ export function EventList({ base, host }: { base: string; host: boolean }) {
                 Управление
               </Link>
             )}
-            {(e.status === "collecting" ||
-              (e.can_write &&
-                ["ready", "open", "scheduled"].includes(e.status)) ||
-              (e.is_participant &&
-                ["open", "scheduled", "closed"].includes(e.status))) && (
+            {e.status !== "draft" && (
               <Link className="btn" to={"/events/" + e.id}>
                 Отвори
                 <ArrowRight />
@@ -218,6 +214,7 @@ function AddFortunes({ event: e }: { event: Celebration }) {
           )}
           {step === "write" && (
             <Editor
+              key={e.audio_mode}
               base={base}
               withAudio={e.audio_mode === "required"}
               onDone={close}
@@ -276,7 +273,8 @@ function Editor({
         item ? "PATCH" : "POST",
         {
           display_text: display,
-          spoken_text: spoken.trim() || undefined,
+          expected_audio_mode: withAudio ? "required" : "text_only",
+          spoken_text: withAudio ? spoken.trim() || undefined : undefined,
           content_version: item?.content_version,
         },
       ),
@@ -306,14 +304,16 @@ function Editor({
           }}
         />
       </label>
-      <label>
-        Текст за прочит (по избор)
-        <textarea
-          maxLength={400}
-          value={spoken}
-          onChange={(e) => say(e.target.value)}
-        />
-      </label>
+      {withAudio && (
+        <label>
+          Текст за прочит (по избор)
+          <textarea
+            maxLength={400}
+            value={spoken}
+            onChange={(e) => say(e.target.value)}
+          />
+        </label>
+      )}
       {withAudio && <AudioNotice />}
       <p>Получателят ще види потребителското ти име.</p>
       <Feedback
@@ -402,6 +402,7 @@ function Writings({
       {edit && (
         <Modal title="Редактирай късмета" onClose={() => set(undefined)}>
           <Editor
+            key={e.audio_mode}
             withAudio={e.audio_mode === "required"}
             base={base}
             item={edit}
@@ -419,7 +420,7 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
   );
   const published = e.status === "open" || e.status === "scheduled";
   const [permissions, showPermissions] = useState(false);
-  const shortfall = e.participant_ids.length - e.count;
+  const suggested = Math.min(e.member_count, 200) - e.count;
   const writers =
     e.writer_mode === "self"
       ? e.writing_host_id === userId
@@ -443,10 +444,10 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
       )}
       {published || e.status === "closed" ? (
         <p>
-          Опитаха {e.drawn_count} от {e.participant_ids.length}
+          Опитаха {e.drawn_count} от {e.member_count} в групата
         </p>
       ) : (
-        <p>Участници · {e.participant_ids.length}</p>
+        <p>В групата · {e.member_count}</p>
       )}
       {e.status !== "closed" && (
         <>
@@ -471,19 +472,23 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
       <fieldset disabled={action.isPending} className="stack">
         {e.status === "collecting" && (
           <>
-            {shortfall > 0 && e.can_write && (
+            {suggested > 0 && e.can_write && (
               <>
-                <p>За по едно парче на човек липсват още {shortfall}.</p>
+                <p>
+                  {e.member_count > 200
+                    ? "Една баница побира до 200 късмета."
+                    : "Можеш да добавиш по едно парче за всеки в групата."}
+                </p>
                 <button
                   className="secondary"
                   onClick={() =>
                     action.mutate({
                       path: "fill-builtin",
-                      body: { count: shortfall },
+                      body: { count: suggested },
                     })
                   }
                 >
-                  Добави {shortfall} от каталога
+                  Добави {suggested} от каталога
                 </button>
               </>
             )}
@@ -562,12 +567,11 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
             Промени настройките
           </button>
         )}
-        {["scheduled", "open", "closed"].includes(e.status) &&
-          e.is_participant && (
-            <Link className="btn" to={base}>
-              Моят късмет
-            </Link>
-          )}
+        {["scheduled", "open", "closed"].includes(e.status) && (
+          <Link className="btn" to={base}>
+            Моят късмет
+          </Link>
+        )}
         {["scheduled", "open"].includes(e.status) && (
           <button
             className="secondary"
@@ -632,7 +636,6 @@ export function EventPage() {
   return (
     <>
       <Heading event={e} />
-      {!e.is_participant && <p>За този повод още нямаш място на масата.</p>}
       {e.can_manage && (
         <Link className="btn secondary self-start" to={base + "/manage"}>
           <Settings2 />
@@ -643,8 +646,8 @@ export function EventPage() {
         <section className="card stack">
           <Counter event={e} />
           <p>
-            Късметите се подготвят. Когато дойде време за баницата, избраните
-            участници ще могат да си вземат парче.
+            Когато домакинът поднесе баницата, всеки в групата може да си вземе
+            парче.
           </p>
         </section>
       )}
@@ -657,10 +660,9 @@ export function EventPage() {
       )}
       {!e.can_manage && e.can_add && <AddFortunes event={e} />}
       {!e.can_manage && e.fortunes.length > 0 && <Writings event={e} />}
-      {e.is_participant &&
-        ["scheduled", "open", "closed"].includes(e.status) && (
-          <Draw key={base} base={base} />
-        )}
+      {["scheduled", "open", "closed"].includes(e.status) && (
+        <Draw key={base} base={base} />
+      )}
     </>
   );
 }

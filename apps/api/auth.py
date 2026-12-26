@@ -486,15 +486,19 @@ def delete_account(data: Password, user: User, db: DB, response: Response):
     if db.scalar(
         text("""
         SELECT 1 FROM memberships m JOIN groups g ON g.id=m.group_id
-        WHERE m.user_id=:u AND m.role='owner' AND g.archived_at IS NULL LIMIT 1
+        WHERE m.user_id=:u AND m.role='owner' AND (g.archived_at IS NULL OR EXISTS(
+           SELECT FROM memberships other WHERE other.group_id=g.id
+             AND other.user_id<>:u AND other.status='active'
+        )) LIMIT 1
     """),
         params,
     ):
         fail(
             409,
             "group_owner",
-            "Първо прехвърли или архивирай групите, които притежаваш.",
+            "Прехвърли групите с други членове. Ако са архивирани, първо ги възстанови. Архивирай групите, в които си сам.",
         )
+    db.execute(text("DELETE FROM event_writers WHERE user_id=:u"), params)
     db.execute(text("DELETE FROM sessions WHERE user_id=:u"), params)
     db.execute(
         text("DELETE FROM personal_invites WHERE user_id=:u OR invited_by=:u"), params

@@ -70,7 +70,6 @@ class SetWriters(Action, Writers):
 
 class Edit(Action):
     title: Name | None = None
-    participant_ids: list[UUID] | None = Field(default=None, max_length=200)
     writers: Writers | None = None
     voice_id: Voice | None = None
     timezone: str | None = Field(default=None, max_length=80)
@@ -97,6 +96,7 @@ class Edit(Action):
 
 
 class Write(Input):
+    expected_audio_mode: AudioMode | None = None
     display_text: Text
     spoken_text: Text | None = None
 
@@ -120,7 +120,6 @@ class Event(BaseModel):
     timezone: str
     voice_id: Voice
     audio_mode: AudioMode
-    is_participant: bool
     count: int
     total: int
     remaining: int
@@ -149,7 +148,7 @@ class Management(Event):
     writer_mode: WriterMode
     writing_host_id: UUID
     writer_ids: list[UUID]
-    participant_ids: list[UUID]
+    member_count: int
     fortunes: list[Fortune]
     drawn_count: int
 
@@ -169,17 +168,10 @@ EVENT = f"""SELECT e.id,e.title,e.group_id,e.version,s.added AS target_count,e.s
     e.starts_at,e.ends_at,e.voice_id,e.audio_mode,
     CASE WHEN e.status IN ('open','scheduled') AND e.ends_at<=clock_timestamp() THEN 'closed'
          WHEN e.status='scheduled' AND e.starts_at<=clock_timestamp() THEN 'open' ELSE e.status END AS status,
-    EXISTS(SELECT FROM event_participants p WHERE p.event_id=e.id AND p.user_id=:u) AS is_participant,
     s.added AS count,s.total,s.remaining,s.pending,s.failed FROM events e CROSS JOIN LATERAL ({STOCK_SQL}) s """
 FORTUNES = """SELECT id,display_text,coalesce(spoken_text,display_text) AS spoken_text,author_username,author_id,content_version,
     CASE WHEN author_id IS NULL THEN 'builtin' ELSE 'manual' END AS source FROM fortunes WHERE event_id=:e """
-VISIBLE = f"""(
-    (e.status IN ('collecting','preparing','ready','scheduled','open','closed')
-      AND (e.status IN ('collecting','preparing','ready') OR coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp())
-      AND EXISTS(SELECT FROM event_participants p WHERE p.event_id=e.id AND p.user_id=:u))
-    OR (e.status IN ('collecting','preparing','ready','scheduled','open') AND {WRITE_ACCESS}
-      AND (e.ends_at IS NULL OR e.ends_at>clock_timestamp()))
-)"""
+VISIBLE = "e.status <> 'draft'"
 
 
 def summary(db, e, u):
@@ -289,9 +281,20 @@ def readable(db, e, u, host=False):
 @router.get("/events/{e}/manage", response_model=Management)
 def management(e: UUID, db: DB, user: User):
     event = readable(db, e, user["id"], host=True)
+    counts = one(
+        db,
+        """
+        SELECT count(*) AS member_count,
+          count(*) FILTER(WHERE EXISTS(SELECT FROM draws d WHERE d.event_id=:e AND d.user_id=m.user_id)) AS drawn_count
+        FROM memberships m JOIN users u ON u.id=m.user_id
+        WHERE m.group_id=:g AND m.status='active' AND u.disabled_at IS NULL
+    """,
+        e=e,
+        g=event["group_id"],
+    )
     return {
         **event,
-        "participant_ids": participants(db, e),
+        **counts,
         "writer_ids": list(
             db.scalars(
                 text(
@@ -301,22 +304,7 @@ def management(e: UUID, db: DB, user: User):
             )
         ),
         "fortunes": rows(db, FORTUNES + "ORDER BY id", e=e),
-        "drawn_count": db.scalar(
-            text("SELECT count(DISTINCT user_id) FROM draws WHERE event_id=:e"),
-            {"e": e},
-        ),
     }
-
-
-def participants(db, e):
-    return list(
-        db.scalars(
-            text(
-                "SELECT user_id FROM event_participants WHERE event_id=:e ORDER BY user_id"
-            ),
-            {"e": e},
-        )
-    )
 
 
 def validate_people(db, g, ids):
@@ -415,24 +403,19 @@ def edit(e: UUID, data: Edit, db: DB, user: User):
     if start and end and start >= end:
         fail(422, "invalid_dates", "Краят трябва да бъде след началото.")
     if values["audio_mode"] == "required":
+        if event.audio_mode == "text_only" and db.scalar(
+            text(
+                "select 1 from fortunes where event_id=:e and author_id is not null limit 1"
+            ),
+            dict(e=e),
+        ):
+            conflict(
+                "Тези късмети са събрани без звук. За озвучаване създай нов повод.",
+                "private_text",
+            )
         check_voice(db, values["voice_id"])
-    ids = (
-        data.participant_ids
-        if data.participant_ids is not None
-        else participants(db, e)
-    )
-    validate_people(db, event.group_id, ids)
     if data.writers:
         set_writers(db, event, u, data.writers)
-    if data.participant_ids is not None:
-        db.execute(text("DELETE FROM event_participants WHERE event_id=:e"), {"e": e})
-        if ids:
-            db.execute(
-                text(
-                    "INSERT INTO event_participants(event_id,group_id,user_id) VALUES (:e,:g,:u)"
-                ),
-                [{"e": e, "g": event.group_id, "u": uid} for uid in ids],
-            )
     db.execute(
         text("""UPDATE events SET title=:title,
         timezone=:timezone,voice_id=:voice_id,starts_at=:starts_at,ends_at=:ends_at,audio_mode=:audio_mode WHERE id=:e"""),
@@ -484,6 +467,13 @@ def validate_spoken(value):
 
 
 def fortune_fields(db, event, data, exclude=None):
+    if data.expected_audio_mode and data.expected_audio_mode != event.audio_mode:
+        conflict(
+            "Настройката за звук е променена. Провери я и опитай отново.",
+            "changed_audio_mode",
+        )
+    if event.audio_mode == "text_only" and data.spoken_text:
+        fail(422, "text_only", "Този повод е без звук. Изпрати само текста на късмета.")
     spoken = data.spoken_text or data.display_text
     if event.audio_mode == "required" or data.spoken_text:
         validate_spoken(spoken)
@@ -627,10 +617,6 @@ def fill(e: UUID, data: Fill, db: DB, user: User):
 
 
 def validate_event(db, event):
-    ids = participants(db, event.id)
-    if not ids:
-        conflict("Избери поне един участник.", "no_participants")
-    validate_people(db, event.group_id, ids)
     if not db.scalar(
         text("SELECT 1 FROM fortunes WHERE event_id=:e LIMIT 1"), {"e": event.id}
     ):

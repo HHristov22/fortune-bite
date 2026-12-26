@@ -101,12 +101,10 @@ export function GroupSummary({ group: g }: { group: Group }) {
   );
 }
 type Count = components["schemas"]["DrawCount"];
-export function GroupCounts({ base, host }: { base: string; host: boolean }) {
+export function GroupCounts({ base }: { base: string }) {
   const events = useData<components["schemas"]["Event"][]>(base + "/events");
-  const visible = events.data?.filter(
-    (e) =>
-      (host || e.is_participant) &&
-      ["open", "scheduled", "closed"].includes(e.status),
+  const visible = events.data?.filter((e) =>
+    ["open", "scheduled", "closed"].includes(e.status),
   );
   const [choice, select] = useState("");
   const event = visible?.some((e) => e.id === choice) ? choice : "";
@@ -124,7 +122,7 @@ export function GroupCounts({ base, host }: { base: string; host: boolean }) {
         <label>
           Покажи за
           <select value={event} onChange={(e) => select(e.target.value)}>
-            <option value="">Всички достъпни поводи</option>
+            <option value="">Всички поводи</option>
             {visible.map((e) => (
               <option key={e.id} value={e.id}>
                 {e.title}

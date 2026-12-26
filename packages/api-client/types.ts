@@ -1109,8 +1109,6 @@ export interface components {
              * @enum {string}
              */
             audio_mode: "required" | "text_only";
-            /** Is Participant */
-            is_participant: boolean;
             /** Count */
             count: number;
             /** Total */
@@ -1158,8 +1156,6 @@ export interface components {
             expected_version: number;
             /** Title */
             title?: string | null;
-            /** Participant Ids */
-            participant_ids?: string[] | null;
             writers?: components["schemas"]["Writers"] | null;
             /** Voice Id */
             voice_id?: string | null;
@@ -1226,8 +1222,6 @@ export interface components {
              * @enum {string}
              */
             audio_mode: "required" | "text_only";
-            /** Is Participant */
-            is_participant: boolean;
             /** Count */
             count: number;
             /** Total */
@@ -1289,8 +1283,6 @@ export interface components {
              * @enum {string}
              */
             audio_mode: "required" | "text_only";
-            /** Is Participant */
-            is_participant: boolean;
             /** Count */
             count: number;
             /** Total */
@@ -1534,8 +1526,6 @@ export interface components {
              * @enum {string}
              */
             audio_mode: "required" | "text_only";
-            /** Is Participant */
-            is_participant: boolean;
             /** Count */
             count: number;
             /** Total */
@@ -1560,8 +1550,8 @@ export interface components {
             writing_host_id: string;
             /** Writer Ids */
             writer_ids: string[];
-            /** Participant Ids */
-            participant_ids: string[];
+            /** Member Count */
+            member_count: number;
             /** Fortunes */
             fortunes: components["schemas"]["Fortune"][];
             /** Drawn Count */
@@ -1822,6 +1812,8 @@ export interface components {
         Retry: Record<string, never>;
         /** Revise */
         Revise: {
+            /** Expected Audio Mode */
+            expected_audio_mode?: ("required" | "text_only") | null;
             /** Display Text */
             display_text: string;
             /** Spoken Text */
@@ -1915,6 +1907,8 @@ export interface components {
         };
         /** Write */
         Write: {
+            /** Expected Audio Mode */
+            expected_audio_mode?: ("required" | "text_only") | null;
             /** Display Text */
             display_text: string;
             /** Spoken Text */

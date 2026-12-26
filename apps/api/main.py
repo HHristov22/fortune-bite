@@ -133,7 +133,7 @@ def health():
 def ready():
     with engine.connect() as conn:
         if (
-            conn.scalar(text("SELECT version_num FROM alembic_version")) != "0011"
+            conn.scalar(text("SELECT version_num FROM alembic_version")) != "0012"
             or not configured()
         ):
             fail(503, "not_ready", "Услугата не е готова.")
@@ -145,7 +145,7 @@ def status():
     with engine.connect() as conn:
         return {
             "database": conn.scalar(text("select version_num from alembic_version"))
-            == "0011",
+            == "0012",
             "mail": "unavailable"
             if not configured()
             else (

@@ -130,9 +130,9 @@ def personal(db, e, user, *, allocate=False):
     )
     if not event or not db.scalar(
         text("""
-    SELECT true FROM event_participants ep JOIN memberships m USING(group_id,user_id)
+    SELECT true FROM events e JOIN memberships m ON m.group_id=e.group_id
     JOIN users u ON u.id=m.user_id JOIN groups g ON g.id=m.group_id
-    WHERE ep.event_id=:e AND ep.user_id=:u AND m.status='active' AND u.disabled_at IS NULL
+    WHERE e.id=:e AND e.status<>'draft' AND m.user_id=:u AND m.status='active' AND u.disabled_at IS NULL
       AND g.archived_at IS NULL FOR SHARE OF m,u,g"""),
         p,
     ):
@@ -162,7 +162,11 @@ def personal(db, e, user, *, allocate=False):
                 )
     if deadline and deadline <= now and status == "closed":
         db.commit()
-        fail(404, "expired", "Срокът на историята изтече.")
+        fail(
+            404,
+            "expired",
+            "Срокът на повода изтече. Късметите ти остават в личната история.",
+        )
     results = (
         []
         if allocate
