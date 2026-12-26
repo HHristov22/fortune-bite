@@ -18,4 +18,4 @@
 
 Vercel задава VERCEL и VERCEL_ENV. Не ги подменяй при публикуване. Локалните тестове с модел се включват чрез REAL_GLASLAB=1, TEST_S3_DOCKER=1 и E2E_VOICE=1 само по описания в [тестовете](TESTING.md) начин.
 
-В Production е зададен тестов подател на Resend. Виж [проверката на доставката](MANUAL-ACTIONS.md).
+В Production е включен Gmail през SMTP с TLS. Защитените стойности са зададени само във Vercel. Виж [проверката на доставката](MANUAL-ACTIONS.md).

@@ -8,11 +8,15 @@
 
 ## Кодове по имейл
 
-В Production има RESEND_API_KEY и тестов подател. Не е необходим втори ключ. За проба отвори [регистрацията](https://fortune-bite.vercel.app/register) със същия имейл като в Resend. Въведи кода само в приложението. Виж [ограничението на тестовия домейн](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain).
+В Production е активен Gmail. За проверка отвори [регистрацията](https://fortune-bite.vercel.app/register) с друг свой адрес и въведи получения код само в приложението. При липса на писмо провери и папката за спам. Не споделяй пароли или кодове.
+
+## Връщане към Resend по избор
+
+Старият тестов подател е ограничен до адреса на собственика на акаунта в Resend. Виж [ограничението на тестовия домейн](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain).
 
 За други получатели отвори [Domains](https://resend.com/domains) и избери Add Domain. Въведи свой домейн или поддомейн за поща. Добави точно показаните SPF и DKIM записи при DNS доставчика и потвърди със съответната проверка в Resend. Изчакай Verified. [Указания за проверка на домейн](https://resend.com/docs/dashboard/domains/introduction).
 
-В [Environment Variables](https://vercel.com/hristo-hristovs-projects/fortune-bite/settings/environment-variables) за Production смени MAIL_FROM с адрес от потвърдения домейн. Провери обхвата на съществуващия ключ. Внедри нова версия с обновените променливи. Провери [статуса](https://fortune-bite.vercel.app/api/v1/status), след това пробна регистрация на втори разрешен адрес. Само доставен и приет код доказва доставката.
+В [Environment Variables](https://vercel.com/hristo-hristovs-projects/fortune-bite/settings/environment-variables) за Production смени MAIL_FROM с адрес от потвърдения домейн. Провери обхвата на съществуващия ключ и избери MAIL_BACKEND=resend. Внедри нова версия с обновените променливи. Провери [статуса](https://fortune-bite.vercel.app/api/v1/status), след това пробна регистрация на втори разрешен адрес. Само доставен и приет код доказва доставката.
 
 ## Gmail при липса на собствен домейн
 
