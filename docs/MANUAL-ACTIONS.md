@@ -4,7 +4,7 @@
 
 ## GitHub
 
-[Настройките на проекта](https://vercel.com/hristo-hristovs-projects/fortune-bite/settings/git) сочат към [HHristov22/fortune-bite](https://github.com/HHristov22/fortune-bite) и клон main. Проверено през API. Публичното качване на локалните комити чака разрешение от собственика. Първото внедряване от Git предстои. Преди push прегледай цялата история, включително премахнатите файлове, и провери за нови чужди промени.
+[Настройките на проекта](https://vercel.com/hristo-hristovs-projects/fortune-bite/settings/git) сочат към [HHristov22/fortune-bite](https://github.com/HHristov22/fortune-bite) и клон main. Проверено през API. Първото внедряване от Git завърши успешно с [3a37d76](https://github.com/HHristov22/fortune-bite/commit/3a37d760bb02a79753553db4c0888a8029a2ebc1). Собственикът разреши последващи push операции по проекта без force push. Промените в main стартират автоматично внедряване в Production. Преди push прегледай цялата история, включително премахнатите файлове, и провери за нови чужди промени.
 
 ## Кодове по имейл
 

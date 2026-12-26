@@ -22,7 +22,7 @@ APP_ORIGIN=http://localhost:5391 npx --yes vercel@69.8.0 dev --local --listen 12
 
 ## Preview
 
-1. След разрешение за push използвай непроизводствен клон. Използвай проекта fortune-bite с корен ./ и [Vercel Services](https://vercel.com/docs/services). Остави услугите web и api в един проект. Не стартирай първоначален Production deploy без отделно одобрение. Провери Deployment Protection.
+1. За Preview използвай непроизводствен клон. Използвай проекта fortune-bite с корен ./ и [Vercel Services](https://vercel.com/docs/services). Остави услугите web и api в един проект. За Production използвай main само за одобрени промени. В Deployments провери Git източника, клона и SHA, после сравни с git rev-parse HEAD. Ръчно качване от папка без .git не показва връзка към commit. Провери Deployment Protection.
 2. Използвай [Neon](https://neon.com/docs/guides/vercel-managed-integration) в европейски регион и по възможност Functions във fra1. Избери отделна празна база за Preview. Забрани наследяване на реални лични данни. Свържи с Preview без допълнителен префикс. Използвай отделни ключове, поща, частен bucket и worker за всяка среда.
 3. В Settings → Environment Variables попълни [променливите](ENVIRONMENT.md). За APP_ORIGIN използвай точния HTTPS адрес на защитената Preview версия или постоянен адрес за клона. След промяна на настройките създай ново внедряване. Не разчитай на стари build артефакти. Провери наличност на двете имена на Neon променливите, без да ги печаташ.
 4. В изолиран доверен процес за миграции зареди от мениджър на тайни APP_ENV=preview и адресите на същия Neon проект и клон. Потвърди идентификатора на клона в Neon Console и че имаш архив. Не използвай директния адрес за HTTP трафик. От apps/api изпълни
