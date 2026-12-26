@@ -47,7 +47,7 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
   await p.keyboard.press("Escape");
   await expect(link(p, "Създай акаунт")).toBeFocused();
   const username = await account(p, email, ["Христо", "Кирилов", "Христов"]);
-  expect(username).toMatch(/^@hkh\d{4}$/);
+  expect(username).toMatch(/^@hrh\d{4}$/);
   await snap(p, "groups");
   await menu(p);
   await snap(p, "menu");

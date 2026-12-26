@@ -84,9 +84,12 @@ def reserve_username(
     Всички други грешки, включително за повтарящ се email, се предават нагоре.
     Профилът се потвърждава с commit от извикващия код.
     """
-    initials = "".join(
-        _initial(normalize_name(n)[0]) for n in (first_name, middle_name, last_name)
-    )
+    first = normalize_name(first_name)
+    normalize_name(middle_name)  # Required, but never part of a public handle.
+    last = normalize_name(last_name)
+    letters = [c for c in first if c not in _SEPARATORS]
+    second = letters[1] if len(letters) > 1 else letters[0]
+    prefix = _initial(letters[0]) + _initial(second) + _initial(last[0])
     # Избери различни суфикси без пълен списък от 10 000 елемента.
     swaps: dict[int, int] = {}
     for attempt in range(_MAX_ATTEMPTS):
@@ -96,7 +99,7 @@ def reserve_username(
             raise ValueError("Невалиден случаен индекс.")
         suffix = swaps.get(slot, slot)
         swaps[slot] = swaps.get(remaining - 1, remaining - 1)
-        candidate = f"{initials}{suffix:04d}"
+        candidate = f"{prefix}{suffix:04d}"
         inserted = try_insert(candidate)
         if inserted is True:
             return candidate

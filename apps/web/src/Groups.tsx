@@ -257,7 +257,7 @@ function Inviter({ base }: { base: string }) {
                 name="username"
                 required
                 pattern="@?[a-zA-Z]{3}[0-9]{4}"
-                placeholder="@hkh2212"
+                placeholder="@hrh2212"
                 autoComplete="off"
               />
             </label>

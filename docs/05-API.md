@@ -31,7 +31,7 @@
 | `GET /groups/{g}/codes` и `DELETE /groups/{g}/codes/{id}` | Домакин чете метаданни или отменя. Не разкривай оригиналния код. |
 | `GET /groups/{g}/members` | Домакин вижда id, име, фамилия, аватар, @име и роли за избор на участници. |
 | `PATCH /groups/{g}/members/{u}` | Действия `promote/demote` само за owner, `remove` на обикновен член за домакин. Собственикът не се премахва. |
-| `POST /groups/{g}/invitations` | Активен член подава `{"username":"@hkh2212"}`. При изпращане 201. Валидирай точния адресат и ограничи опитите. |
+| `POST /groups/{g}/invitations` | Активен член подава `{"username":"@hrh2212"}`. При изпращане 201. Валидирай точния адресат и ограничи опитите. |
 | `GET /invitations` | Само моите валидни входящи покани с име на групата и @име на поканилия |
 | `POST /invitations/{i}/accept` и `POST /invitations/{i}/decline` | Само адресатът. Приемането връща групата, отказът дава 204. |
 | `DELETE /groups/{g}/invitations/{i}` | Подател или домакин оттегля неприета покана. |
@@ -96,7 +96,7 @@
   "event_id": "13654c68-c5ef-4e27-9657-7dbb2b844f7c",
   "display_text": "Ще имаш 12 повода за празник!",
   "source": "manual",
-  "author_username": "hkh2212",
+  "author_username": "hrh2212",
   "drawn_at": "2026-12-31T22:07:18Z",
   "audio_url": "/api/v1/events/13654c68-c5ef-4e27-9657-7dbb2b844f7c/me/audio?draw_id=52cc34b7-e6cc-400e-bf6b-bba4d7a185ff"
 }

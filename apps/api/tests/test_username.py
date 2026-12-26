@@ -12,14 +12,14 @@ class UsernameTests(unittest.TestCase):
     def test_example(self):
         insert = Mock(return_value=True)
         result = reserve_username(*NAMES, insert, draw=lambda size: 2212)
-        self.assertEqual(result, "hkh2212")
-        insert.assert_called_once_with("hkh2212")
+        self.assertEqual(result, "hrh2212")
+        insert.assert_called_once_with("hrh2212")
 
     def test_zero_padding_and_compound_initials(self):
         result = reserve_username(
             "Жана", "Щерева", "Юлиева", lambda _: True, draw=lambda size: 7
         )
-        self.assertEqual(result, "zsy0007")
+        self.assertEqual(result, "zay0007")
 
     def test_nfc_compound_and_latin(self):
         self.assertEqual(normalize_name("  E\u0301va   Мария  "), "Éva Мария")
@@ -30,7 +30,23 @@ class UsernameTests(unittest.TestCase):
             lambda _: True,
             draw=lambda size: 0,
         )
-        self.assertEqual(result, "eyo0000")
+        self.assertEqual(result, "evo0000")
+
+    def test_public_prefix(self):
+        for first, last, expected in [
+            ("Щелян", "Шопов", "ses"),
+            ("А-Б", "Иванов", "abi"),
+            ("A", "Smith", "aas"),
+            ("Яна", "Петрова", "ynp"),
+        ]:
+            for middle in ("Иванов", "Петров"):
+                with self.subTest(first=first, middle=middle):
+                    self.assertEqual(
+                        reserve_username(
+                            first, middle, last, lambda _: True, draw=lambda _: 5
+                        ),
+                        expected + "0005",
+                    )
 
     def test_names_required(self):
         for index in range(3):
@@ -59,9 +75,9 @@ class UsernameTests(unittest.TestCase):
         insert = Mock(side_effect=[False, True])
         indices = iter([2212, 3462])
         result = reserve_username(*NAMES, insert, draw=lambda size: next(indices))
-        self.assertEqual(result, "hkh3462")
+        self.assertEqual(result, "hrh3462")
         self.assertEqual(
-            [call.args[0] for call in insert.call_args_list], ["hkh2212", "hkh3462"]
+            [call.args[0] for call in insert.call_args_list], ["hrh2212", "hrh3462"]
         )
 
     def test_unrelated_error_propagates(self):

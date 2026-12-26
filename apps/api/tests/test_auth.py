@@ -76,7 +76,7 @@ def test_mailpit_and_race():
     assert sorted(statuses) == [201, 422]
     c = clients[statuses.index(201)]
     handle = c.get(base + "/me").json()["username"]
-    assert re.fullmatch("hkh[0-9]{4}", handle)
+    assert re.fullmatch("hrh[0-9]{4}", handle)
     old = client()
     old.cookies.update(c.cookies)
     logout = base + "/auth/logout"
