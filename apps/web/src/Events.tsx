@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { api, useAction, useData } from "./api";
 import { Back, Feedback, Modal } from "./ui";
-import { modes } from "./Defaults";
+import { ChangeWriters } from "./Writers";
 
 const Draft = lazy(() => import("./Draft"));
 
@@ -74,7 +74,11 @@ export function EventList({ base, host }: { base: string; host: boolean }) {
           <div className="event-details">
             <span className={"status-tag " + e.status}>
               {e.status === "open" && !e.remaining
-                ? "Останаха само трохи!"
+                ? e.pending
+                  ? "Подготвяме още парчета"
+                  : e.failed
+                    ? "Изчакваме записи"
+                    : "Останаха само трохи!"
                 : labels[e.status]}
             </span>
             <h3>{e.title}</h3>
@@ -84,6 +88,7 @@ export function EventList({ base, host }: { base: string; host: boolean }) {
                 {e.total}
               </b>
             )}
+            <StockNotice event={e} />
             <Schedule event={e} />
           </div>
           <div className="row">
@@ -97,6 +102,8 @@ export function EventList({ base, host }: { base: string; host: boolean }) {
               </Link>
             )}
             {(e.status === "collecting" ||
+              (e.can_write &&
+                ["ready", "open", "scheduled"].includes(e.status)) ||
               (e.is_participant &&
                 ["open", "scheduled", "closed"].includes(e.status))) && (
               <Link className="btn" to={"/events/" + e.id}>
@@ -138,22 +145,113 @@ export function NewEvent() {
     </>
   );
 }
+function StockNotice({ event: e }: { event: Celebration }) {
+  if (e.status !== "open" && e.status !== "scheduled") return null;
+  return (
+    <>
+      {e.pending > 0 && <p role="status">Подготвят се още {e.pending}.</p>}
+      {e.failed > 0 && <p role="status">Без готов запис · {e.failed}</p>}
+    </>
+  );
+}
+
 function Counter({ event: e }: { event: Celebration }) {
   return (
-    <div className="stack">
-      <div className="row spread">
-        <b aria-live="polite">
-          {e.count} от {e.target_count}
-        </b>
-        <span>{modes[e.source_mode]}</span>
-      </div>
-      <progress
-        aria-label="Попълнени късмети"
-        className="w-full"
-        value={e.count}
-        max={e.target_count}
-      />
+    <div className="stack" aria-live="polite">
+      <b>Добавени късмети · {e.count}</b>
+      {e.count >= 200 && <p>Достигнат е лимитът от 200 късмета.</p>}
     </div>
+  );
+}
+
+function AddFortunes({ event: e }: { event: Celebration }) {
+  const [step, show] = useState<"choice" | "write" | "builtin">();
+  const close = () => show(undefined);
+  const base = "/events/" + e.id;
+  const fill = useAction(
+    (count: number) =>
+      api(base + "/fill-builtin", "POST", {
+        expected_version: e.version,
+        count,
+      }),
+    close,
+  );
+  if (
+    !e.can_write ||
+    e.count >= 200 ||
+    !["collecting", "ready", "open", "scheduled"].includes(e.status)
+  )
+    return null;
+  return (
+    <>
+      <button onClick={() => show("choice")}>
+        <Plus />
+        Добави късмети
+      </button>
+      {step && (
+        <Modal
+          title={
+            step === "write"
+              ? "Нов късмет"
+              : step === "builtin"
+                ? "От каталога"
+                : "Добави късмети"
+          }
+          onClose={close}
+        >
+          {step === "choice" && (
+            <div className="stack">
+              <button onClick={() => show("write")}>
+                <PencilLine />
+                Напиши късмет
+              </button>
+              <button
+                className="secondary"
+                onClick={() => {
+                  fill.reset();
+                  show("builtin");
+                }}
+              >
+                От каталога
+              </button>
+            </div>
+          )}
+          {step === "write" && (
+            <Editor
+              base={base}
+              withAudio={e.audio_mode === "required"}
+              onDone={close}
+            />
+          )}
+          {step === "builtin" && (
+            <form
+              className="stack"
+              onSubmit={(ev) => {
+                ev.preventDefault();
+                fill.mutate(
+                  Number(new FormData(ev.currentTarget).get("count")),
+                );
+              }}
+            >
+              <p>Ще изберем случайни късмети, които липсват в тази баница.</p>
+              <label>
+                Брой от каталога
+                <input
+                  required
+                  name="count"
+                  type="number"
+                  min={1}
+                  max={200 - e.count}
+                  defaultValue={1}
+                />
+              </label>
+              <Feedback error={fill.error} />
+              <button disabled={fill.isPending}>Добави от каталога</button>
+            </form>
+          )}
+        </Modal>
+      )}
+    </>
   );
 }
 function Editor({
@@ -228,11 +326,17 @@ function Editor({
     </form>
   );
 }
-function Writings({ event: e, userId }: { event: Management; userId: string }) {
+function Writings({
+  event: e,
+  userId,
+}: {
+  event: Management | Mine;
+  userId?: string;
+}) {
   const base = "/events/" + e.id;
   const recordings = usePreparation(
     base,
-    e.audio_mode === "required" && e.status !== "collecting",
+    !!userId && e.audio_mode === "required" && e.status !== "collecting",
     ["preparing", "scheduled", "open"].includes(e.status),
   );
   const [edit, set] = useState<Fortune>();
@@ -247,7 +351,7 @@ function Writings({ event: e, userId }: { event: Management; userId: string }) {
   );
   return (
     <section className="card stack">
-      <h2>Всички късмети</h2>
+      <h2>{userId ? "Всички късмети" : "Моите текстове"}</h2>
       <Feedback error={remove.error || recordings.error} />
       {recordings.data && (
         <p role="status">
@@ -263,16 +367,21 @@ function Writings({ event: e, userId }: { event: Management; userId: string }) {
             <p>За прочит · {f.spoken_text}</p>
           )}
           <b>
-            От {f.author_username ? "@" + f.author_username : "FortuneBite"}
+            От{" "}
+            {f.source === "builtin"
+              ? "FortuneBite"
+              : f.author_username
+                ? "@" + f.author_username
+                : "участник"}
           </b>
           {recordings.data?.items
             .filter((item) => item.fortune_id === f.id)
             .map((item) => (
               <Recording key={item.fortune_id} item={item} base={base} />
             ))}
-          {e.status === "collecting" && (
+          {e.status === "collecting" && (userId || e.can_write) && (
             <div className="row">
-              {f.author_id === userId && (
+              {e.can_write && (!userId || f.author_id === userId) && (
                 <button className="quiet" onClick={() => set(f)}>
                   Редактирай
                 </button>
@@ -303,109 +412,104 @@ function Writings({ event: e, userId }: { event: Management; userId: string }) {
     </section>
   );
 }
-function Controls({ event: e }: { event: Management }) {
+function Controls({ event: e, userId }: { event: Management; userId: string }) {
   const base = "/events/" + e.id;
   const action = useAction(({ path, body }: { path: string; body?: object }) =>
     api(base + "/" + path, "POST", { expected_version: e.version, ...body }),
   );
-  const left = e.target_count - e.count;
   const published = e.status === "open" || e.status === "scheduled";
-  const [adding, setAdding] = useState(false);
-  const canWrite = published
-    ? e.total < 200
-    : e.status === "collecting" && left > 0 && e.source_mode !== "builtin";
+  const [permissions, showPermissions] = useState(false);
+  const shortfall = e.participant_ids.length - e.count;
+  const writers =
+    e.writer_mode === "self"
+      ? e.writing_host_id === userId
+        ? "Само аз"
+        : "Избраният домакин"
+      : e.writer_mode === "all"
+        ? "Всички в групата"
+        : "Избрани хора · " + e.writer_ids.length;
   return (
     <section className="card stack">
       {published ? (
-        <div className="row spread">
+        <>
           <h2>
             {e.remaining === 1 ? "Остава" : "Остават"} {e.remaining} от{" "}
             {e.total}
           </h2>
-        </div>
+          <StockNotice event={e} />
+        </>
       ) : (
         <Counter event={e} />
       )}
-      <p>
-        Опитаха {e.drawn_count} от {e.participant_ids.length}
-      </p>
-      {canWrite && (
-        <button onClick={() => setAdding(true)}>
-          <PencilLine />
-          Напиши късмет
-        </button>
+      {published || e.status === "closed" ? (
+        <p>
+          Опитаха {e.drawn_count} от {e.participant_ids.length}
+        </p>
+      ) : (
+        <p>Участници · {e.participant_ids.length}</p>
       )}
-      {adding && canWrite && (
-        <Modal title="Нов късмет" onClose={() => setAdding(false)}>
-          <Editor
-            withAudio={e.audio_mode === "required"}
-            base={base}
-            onDone={() => setAdding(false)}
-          />
-        </Modal>
-      )}
-      {published && e.total === 200 && (
-        <p>Достигнат е лимитът от 200 късмета.</p>
-      )}
-      {published && canWrite && e.source_mode !== "manual" && (
-        <form
-          className="stack"
-          onSubmit={(ev) => {
-            ev.preventDefault();
-            action.mutate({
-              path: "fill-builtin",
-              body: {
-                count: Number(new FormData(ev.currentTarget).get("count")),
-              },
-            });
-          }}
-        >
-          <label>
-            Брой от каталога
-            <input
-              name="count"
-              required
-              type="number"
-              min={1}
-              max={200 - e.total}
-              defaultValue={1}
-            />
-          </label>
-          <button className="secondary" disabled={action.isPending}>
-            Добави от каталога
+      {e.status !== "closed" && (
+        <>
+          <button className="secondary" onClick={() => showPermissions(true)}>
+            <Settings2 />
+            Кой добавя? · {writers}
           </button>
-        </form>
+          {permissions && (
+            <ChangeWriters
+              event={e}
+              userId={userId}
+              close={() => showPermissions(false)}
+            />
+          )}
+          <AddFortunes event={e} />
+        </>
       )}
-      {published && canWrite && e.audio_mode === "required" && (
+      {published && e.can_write && e.audio_mode === "required" && (
         <p>Новите късмети ще са достъпни, когато записите им са готови.</p>
       )}
       <Feedback error={action.error} busy={action.isPending} />
       <fieldset disabled={action.isPending} className="stack">
         {e.status === "collecting" && (
           <>
-            {left > 0 && (
+            {shortfall > 0 && e.can_write && (
               <>
-                <p>Свободни места · {left}</p>
-                {e.source_mode !== "manual" && (
-                  <button
-                    className="secondary"
-                    onClick={() => action.mutate({ path: "fill-builtin" })}
-                  >
-                    {e.source_mode === "mixed"
-                      ? "Допълни от каталога"
-                      : "Попълни от каталога"}
-                  </button>
-                )}
+                <p>За по едно парче на човек липсват още {shortfall}.</p>
+                <button
+                  className="secondary"
+                  onClick={() =>
+                    action.mutate({
+                      path: "fill-builtin",
+                      body: { count: shortfall },
+                    })
+                  }
+                >
+                  Добави {shortfall} от каталога
+                </button>
               </>
             )}
             {e.audio_mode === "required" && <AudioNotice />}
             <button
-              disabled={left > 0}
+              disabled={!e.count}
               onClick={() => action.mutate({ path: "prepare" })}
             >
               Заключи и подготви
             </button>
           </>
+        )}
+        {e.status === "preparing" && (
+          <button
+            className="secondary"
+            onClick={() => {
+              if (
+                confirm(
+                  "Да спра ли озвучаването? След това можеш да публикуваш без звук.",
+                )
+              )
+                action.mutate({ path: "text-only" });
+            }}
+          >
+            Продължи само с текст
+          </button>
         )}
         {e.status === "ready" && (
           <>
@@ -487,7 +591,11 @@ function Heading({ event: e }: { event: Celebration }) {
         <h1>{e.title}</h1>
         <span className="badge">
           {e.status === "open" && !e.remaining
-            ? "Тавата е празна"
+            ? e.pending
+              ? "Подготвяме още парчета"
+              : e.failed
+                ? "Изчакваме записи"
+                : "Тавата е празна"
             : labels[e.status]}
         </span>
       </div>
@@ -506,11 +614,11 @@ export function Manage({ userId }: { userId: string }) {
       <Heading event={e} />
       {e.status === "draft" ? (
         <Suspense fallback={<Feedback busy />}>
-          <Draft key={e.version} event={e} />
+          <Draft key={e.version} event={e} userId={userId} />
         </Suspense>
       ) : (
         <div className="columns">
-          <Controls event={e} />
+          <Controls event={e} userId={userId} />
           <Writings key={e.status} event={e} userId={userId} />
         </div>
       )}
@@ -540,6 +648,8 @@ export function EventPage() {
           </p>
         </section>
       )}
+      {!e.can_manage && e.can_add && <AddFortunes event={e} />}
+      {!e.can_manage && e.fortunes.length > 0 && <Writings event={e} />}
       {e.is_participant &&
         ["scheduled", "open", "closed"].includes(e.status) && (
           <Draw key={base} base={base} />

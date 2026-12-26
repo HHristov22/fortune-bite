@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Person } from "./Avatar";
 import {
   ArrowRight,
@@ -70,7 +71,11 @@ export function GroupSummary({ group: g }: { group: Group }) {
               {event.status === "open"
                 ? event.remaining
                   ? "Баницата е на масата!"
-                  : "Останаха само трохи!"
+                  : event.pending
+                    ? "Подготвяме още парчета."
+                    : event.failed
+                      ? "Записите очакват повторен опит."
+                      : "Останаха само трохи!"
                 : new Date(event.starts_at).toLocaleString("bg-BG", {
                     dateStyle: "medium",
                     timeStyle: "short",
@@ -80,6 +85,10 @@ export function GroupSummary({ group: g }: { group: Group }) {
               {event.remaining === 1 ? "Остава" : "Остават"} {event.remaining}{" "}
               от {event.total}
             </b>
+            {event.pending > 0 && <p>Подготвят се {event.pending}</p>}
+            {event.failed > 0 && g.role !== "member" && (
+              <p>Неуспешни записи · {event.failed}</p>
+            )}
           </div>
         </div>
       ) : (
@@ -92,14 +101,38 @@ export function GroupSummary({ group: g }: { group: Group }) {
   );
 }
 type Count = components["schemas"]["DrawCount"];
-export function GroupCounts({ base }: { base: string }) {
-  const counts = useData<Count[]>(base + "/counts", 5000);
+export function GroupCounts({ base, host }: { base: string; host: boolean }) {
+  const events = useData<components["schemas"]["Event"][]>(base + "/events");
+  const visible = events.data?.filter(
+    (e) =>
+      (host || e.is_participant) &&
+      ["open", "scheduled", "closed"].includes(e.status),
+  );
+  const [choice, select] = useState("");
+  const event = visible?.some((e) => e.id === choice) ? choice : "";
+  const counts = useData<Count[]>(
+    base + "/counts" + (event ? "?event_id=" + event : ""),
+    5000,
+  );
   return (
     <section className="card stack counts">
       <h2>
         <UsersRound />
         Кой колко парчета взе?
       </h2>
+      {!!visible?.length && (
+        <label>
+          Покажи за
+          <select value={event} onChange={(e) => select(e.target.value)}>
+            <option value="">Всички достъпни поводи</option>
+            {visible.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.title}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <Feedback error={counts.error} busy={counts.isPending} />
       {counts.data && (
         <table>

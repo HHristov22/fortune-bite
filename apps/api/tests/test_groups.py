@@ -224,3 +224,103 @@ def test_named_voice_selection():
             ).status_code
             == 422
         )
+
+
+def test_transfer_archive_and_restore(family):
+    clients, users = family
+    owner, admin, member, guest = (
+        clients[i] for i in ("maria", "hristo", "yana", "guest")
+    )
+    group = owner.post("/groups", json={"name": "Група"}).json()
+    path = "/groups/" + group["id"]
+    for c in (admin, member):
+        assert c.post("/groups/join", json={"code": group["code"]}).is_success
+    assert owner.post(
+        path + "/invitations", json={"username": users["guest"]["username"]}
+    ).is_success
+    assert len(guest.get("/invitations").json()) == 1
+
+    def change(c, who, action="transfer"):
+        return c.patch(
+            path + "/members/" + str(users[who]["id"]), json={"action": action}
+        )
+
+    assert change(owner, "hristo", "promote").is_success
+    assert change(admin, "yana").status_code == 403
+    assert change(owner, "maria").status_code == 403
+    assert change(owner, "guest").status_code == 404
+    assert admin.post(path + "/archive").status_code == 403
+    statuses = race(lambda: change(owner, "hristo"), lambda: change(owner, "yana"))
+    assert statuses == [204, 403]
+    assert owner.get(path).json()["role"] == "admin"
+    successor = admin if admin.get(path).json()["role"] == "owner" else member
+    assert owner.post(path + "/archive").status_code == 403
+    assert successor.post(path + "/archive").status_code == 204
+    assert owner.get(path).status_code == 404
+    assert not guest.get("/invitations").json()
+    assert not successor.get("/groups").json()
+    assert not owner.get("/groups/archived").json()
+    assert successor.get("/groups/archived").json()[0]["id"] == group["id"]
+    assert owner.post(path + "/restore").status_code == 404
+    assert successor.post(path + "/restore").is_success
+    assert owner.get(path).is_success
+    assert not guest.get("/invitations").json()
+    assert guest.post("/groups/join", json={"code": group["code"]}).status_code == 409
+
+
+def test_private_event_counts_and_reentry(family):
+    clients, users = family
+    owner, member, guest = (clients[i] for i in ("maria", "hristo", "guest"))
+    group = owner.post("/groups", json={"name": "Кръг"}).json()
+    path = "/groups/" + group["id"]
+    for c in (member, guest):
+        assert c.post("/groups/join", json={"code": group["code"]}).is_success
+    params = dict(
+        g=group["id"], host=users["maria"]["id"], participant=users["hristo"]["id"]
+    )
+    with core.engine.begin() as conn:
+        params["e"] = conn.scalar(
+            text("""INSERT INTO events(group_id,created_by,title,target_count,source_mode,voice_id,model_revision,status,starts_at,ends_at,audio_mode)
+            VALUES(:g,:host,'Повод',1,'manual','lora','unprepared','open',now(),now()+interval '1 day','text_only') RETURNING id"""),
+            params,
+        )
+        conn.execute(
+            text(
+                "INSERT INTO event_participants (event_id,user_id,group_id) VALUES (:e,:participant,:g)"
+            ),
+            params,
+        )
+        params["f"] = conn.scalar(
+            text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
+          VALUES(:e,:g,:host,'Успех','Успех','успех') RETURNING id"""),
+            params,
+        )
+        conn.execute(
+            text(
+                "INSERT INTO draws(event_id,user_id,fortune_id) VALUES(:e,:participant,:f)"
+            ),
+            params,
+        )
+        conn.execute(
+            text(
+                "INSERT INTO event_writers(event_id,user_id,group_id) VALUES(:e,:participant,:g)"
+            ),
+            params,
+        )
+    counts = path + "/counts"
+    scoped = counts + "?event_id=" + str(params["e"])
+    assert guest.get(scoped).status_code == 404
+    assert sum(r["draw_count"] for r in guest.get(counts).json()) == 0
+    for client in (owner, member):
+        assert [r["draw_count"] for r in client.get(scoped).json()] == [1]
+        assert sum(r["draw_count"] for r in client.get(counts).json()) == 1
+    assert owner.patch(
+        path + "/members/" + str(params["participant"]), json={"action": "remove"}
+    ).is_success
+    assert member.post("/groups/join", json={"code": group["code"]}).status_code == 409
+    code = owner.post(path + "/codes", json={}).json()["code"]
+    assert member.post("/groups/join", json={"code": code}).is_success
+    with core.engine.connect() as conn:
+        assert not conn.scalar(
+            text("SELECT count(*) FROM event_writers WHERE event_id=:e"), params
+        )

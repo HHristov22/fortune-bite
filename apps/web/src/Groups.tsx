@@ -2,7 +2,8 @@ import { Person } from "./Avatar";
 import type { components } from "./api/generated/types";
 import { Options, Defaults } from "./Defaults";
 import { EventList } from "./Events";
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Sparkles,
@@ -11,11 +12,16 @@ import {
   Settings,
   KeyRound,
   UserPlus,
+  Share2,
+  Archive,
+  Crown,
+  RotateCcw,
 } from "lucide-react";
 import { api, useData, useAction } from "./api";
 import { Back, Clipboard, Feedback, Modal } from "./ui";
 
 import { kinds, Role, GroupSummary, GroupCounts } from "./GroupSummary";
+type ArchivedGroup = components["schemas"]["ArchivedGroup"];
 type Group = components["schemas"]["Group"];
 export type Member = components["schemas"]["Member"];
 type Invite = components["schemas"]["Incoming"];
@@ -28,6 +34,10 @@ export const date = (s: string) =>
   });
 export function Dashboard() {
   const groups = useData<Group[]>("/groups", 10000);
+  const archives = useData<ArchivedGroup[]>("/groups/archived");
+  const restore = useAction((id: string) =>
+    api("/groups/" + id + "/restore", "POST"),
+  );
   return (
     <>
       <div className="page-title">
@@ -59,6 +69,29 @@ export function Dashboard() {
           <GroupSummary key={g.id} group={g} />
         ))}
       </div>
+      <Feedback error={archives.error || restore.error} />
+      {!!archives.data?.length && (
+        <details className="card">
+          <summary className="cursor-pointer font-bold">
+            Архивирани групи ({archives.data.length})
+          </summary>
+          {archives.data.map((group) => (
+            <div className="entry row spread" key={group.id}>
+              <span>
+                {group.name} · {date(group.archived_at)}
+              </span>
+              <button
+                className="secondary"
+                disabled={restore.isPending}
+                onClick={() => restore.mutate(group.id)}
+              >
+                <RotateCcw />
+                Възстанови
+              </button>
+            </div>
+          ))}
+        </details>
+      )}
     </>
   );
 }
@@ -104,8 +137,19 @@ export function Inbox() {
     </>
   );
 }
-export function Join() {
+export function Join({
+  invitation,
+  clearInvitation,
+}: {
+  invitation: string;
+  clearInvitation: (v: string) => void;
+}) {
   const nav = useNavigate();
+  const [code] = useState(invitation);
+  useEffect(() => {
+    clearInvitation("");
+    if (location.hash) nav("/groups/join", { replace: true });
+  }, [clearInvitation, nav]);
   const join = useAction(
     (code: string) => api<Joined>("/groups/join", "POST", { code }),
     (r) => nav("/groups/" + r.group_id),
@@ -123,7 +167,13 @@ export function Join() {
       >
         <label>
           Код на групата
-          <input name="code" required autoComplete="off" maxLength={128} />
+          <input
+            name="code"
+            required
+            defaultValue={code}
+            autoComplete="off"
+            maxLength={128}
+          />
         </label>
         <Feedback error={join.error} />
         <button disabled={join.isPending}>Влез в групата</button>
@@ -132,6 +182,21 @@ export function Join() {
   );
 }
 function Issued({ code, close }: { code: string; close: () => void }) {
+  const url = location.origin + "/groups/join#" + code;
+  const [error, setError] = useState<Error>();
+  async function share() {
+    setError(undefined);
+    try {
+      await navigator.share({
+        title: "FortuneBite",
+        text: "Присъедини се към моята група във FortuneBite.",
+        url,
+      });
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === "AbortError"))
+        setError(new Error("Не успяхме да споделим поканата. Копирай кода."));
+    }
+  }
   return (
     <Modal title="Код на групата" onClose={close}>
       <div className="stack">
@@ -142,6 +207,24 @@ function Issued({ code, close }: { code: string; close: () => void }) {
           <strong className="text-xl">{code}</strong>
           <Clipboard value={code} />
         </div>
+        <QRCodeSVG
+          className="self-center"
+          value={url}
+          size={160}
+          marginSize={4}
+          fgColor="#123b32"
+          level="M"
+          role="img"
+          aria-label="QR код за присъединяване"
+        />
+        <p>Сканирай, влез в профила си и потвърди кода.</p>
+        {"share" in navigator && (
+          <button className="secondary" onClick={share}>
+            <Share2 />
+            Сподели покана
+          </button>
+        )}
+        <Feedback error={error} />
         <button onClick={close}>Готово</button>
       </div>
     </Modal>
@@ -156,9 +239,7 @@ export function SettingsForm({ group: g }: { group?: Group }) {
       {
         name: form.get("name"),
         kind: form.get("kind"),
-        default_target_count: Number(form.get("target_count")),
-        default_source_mode: form.get("source_mode"),
-        default_voice_id: form.get("voice_id"),
+        default_voice_id: form.get("voice_id") ?? undefined,
       },
     ),
   );
@@ -191,16 +272,8 @@ export function SettingsForm({ group: g }: { group?: Group }) {
             <Options items={kinds} />
           </select>
         </label>
-        <h2 className="section-title entry">
-          <Sparkles />
-          Късмети
-        </h2>
-        <Defaults
-          count={g?.default_target_count ?? 12}
-          mode={g?.default_source_mode ?? "mixed"}
-          voice={g?.default_voice_id ?? "lora"}
-        />
-        <p>Можеш да промениш тези настройки за всеки повод.</p>
+        <Defaults voice={g?.default_voice_id ?? "lora"} />
+        <p>Можеш да избереш различен глас за всеки повод.</p>
         <Feedback
           error={save.error}
           success={g && save.isSuccess ? "Промените са запазени." : ""}
@@ -321,6 +394,25 @@ function Members({ base, owner }: { base: string; owner: boolean }) {
                   : "Върни ролята на късметлия"}
               </button>
             )}
+            {owner && m.role !== "owner" && (
+              <button
+                className="quiet"
+                disabled={change.isPending}
+                onClick={() => {
+                  if (
+                    confirm(
+                      "Да предам ли групата на @" +
+                        m.username +
+                        "? Ти ще останеш домакин, но само новият собственик ще може да ти върне групата.",
+                    )
+                  )
+                    change.mutate({ id: m.id, action: "transfer" });
+                }}
+              >
+                <Crown />
+                Прехвърли собствеността
+              </button>
+            )}
             {m.role === "member" && (
               <button
                 className="quiet"
@@ -390,7 +482,10 @@ function Codes({ base }: { base: string }) {
         ?.filter((c) => !c.revoked_at && Date.parse(c.expires_at) > Date.now())
         .map((c) => (
           <div className="entry" key={c.id}>
-            До {date(c.expires_at)} · {c.uses} от {c.max_uses ?? "∞"}
+            До {date(c.expires_at)} ·{" "}
+            {c.max_uses === null
+              ? "Използван " + c.uses + " пъти"
+              : "Остават " + (c.max_uses - c.uses) + " от " + c.max_uses}
             <button
               className="quiet"
               disabled={revoke.isPending}
@@ -401,6 +496,48 @@ function Codes({ base }: { base: string }) {
           </div>
         ))}
     </section>
+  );
+}
+
+function ArchiveGroup({ group }: { group: Group }) {
+  const nav = useNavigate();
+  const [open, setOpen] = useState(false);
+  const archive = useAction(
+    () => api("/groups/" + group.id + "/archive", "POST"),
+    () => nav("/groups", { replace: true }),
+  );
+  return (
+    <>
+      <button className="secondary" onClick={() => setOpen(true)}>
+        <Archive />
+        Архивирай групата
+      </button>
+      {open && (
+        <Modal title="Архивиране на групата" onClose={() => setOpen(false)}>
+          <div className="stack">
+            <p>
+              „{group.name}“ ще се скрие за всички. Поканите и кодовете ще бъдат
+              отменени. Сроковете на поводите продължават да текат.
+            </p>
+            <p>Можеш да върнеш групата от „Моите групи“.</p>
+            <Feedback error={archive.error} />
+            <button
+              disabled={archive.isPending}
+              onClick={() => archive.mutate(undefined)}
+            >
+              Архивирай
+            </button>
+            <button
+              className="quiet"
+              disabled={archive.isPending}
+              onClick={() => setOpen(false)}
+            >
+              Откажи
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -421,7 +558,10 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
         <Back to={base}>{g.name}</Back>
         <h1>Настройки на групата</h1>
         <div className="columns">
-          <SettingsForm group={g} />
+          <div className="stack">
+            <SettingsForm group={g} />
+            {g.role === "owner" && <ArchiveGroup group={g} />}
+          </div>
           <div className="stack">
             <Members base={base} owner={g.role === "owner"} />
             <Codes base={base} />
@@ -451,7 +591,7 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
         </div>
       </div>
       <EventList base={base} host={host} />
-      <GroupCounts base={base} />
+      <GroupCounts base={base} host={host} />
     </>
   );
 }

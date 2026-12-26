@@ -56,11 +56,22 @@ class Publish(Action):
     mode: Literal["now", "scheduled"]
 
 
+WriterMode = Literal["self", "all", "selected"]
+
+
+class Writers(Input):
+    writer_mode: WriterMode
+    writer_ids: list[UUID] = Field(default_factory=list, max_length=200)
+
+
+class SetWriters(Action, Writers):
+    pass
+
+
 class Edit(Action):
     title: Name | None = None
     participant_ids: list[UUID] | None = Field(default=None, max_length=200)
-    target_count: Target | None = None
-    source_mode: Mode | None = None
+    writers: Writers | None = None
     voice_id: Voice | None = None
     timezone: str | None = Field(default=None, max_length=80)
     starts_at: AwareDatetime | None = None
@@ -113,6 +124,9 @@ class Event(BaseModel):
     count: int
     total: int
     remaining: int
+    pending: int
+    failed: int
+    can_write: bool
 
 
 class Fortune(BaseModel):
@@ -132,6 +146,9 @@ class Contributions(Event):
 
 
 class Management(Event):
+    writer_mode: WriterMode
+    writing_host_id: UUID
+    writer_ids: list[UUID]
     participant_ids: list[UUID]
     fortunes: list[Fortune]
     drawn_count: int
@@ -141,17 +158,28 @@ class Filled(Event):
     added: int
 
 
-EVENT = f"""SELECT e.id,e.title,e.group_id,e.version,e.target_count,e.source_mode,e.timezone,
+WRITE_ACCESS = """(e.writer_mode='all' OR
+   (e.writer_mode='self' AND coalesce(e.writing_host_id,e.created_by)=:u AND EXISTS (
+       SELECT FROM memberships m WHERE m.group_id=e.group_id AND m.user_id=:u
+         AND m.role IN ('owner','admin') AND m.status='active'))
+   OR (e.writer_mode='selected' AND EXISTS (
+       SELECT FROM event_writers w WHERE w.event_id=e.id AND w.user_id=:u)))"""
+EVENT = f"""SELECT e.id,e.title,e.group_id,e.version,s.added AS target_count,e.source_mode,e.timezone,
+    {WRITE_ACCESS} AS can_write,e.writer_mode,coalesce(e.writing_host_id,e.created_by) AS writing_host_id,
     e.starts_at,e.ends_at,e.voice_id,e.audio_mode,
     CASE WHEN e.status IN ('open','scheduled') AND e.ends_at<=clock_timestamp() THEN 'closed'
          WHEN e.status='scheduled' AND e.starts_at<=clock_timestamp() THEN 'open' ELSE e.status END AS status,
     EXISTS(SELECT FROM event_participants p WHERE p.event_id=e.id AND p.user_id=:u) AS is_participant,
-    s.total AS count,s.total,s.remaining FROM events e CROSS JOIN LATERAL ({STOCK_SQL}) s """
-FORTUNES = """SELECT id,display_text,spoken_text,author_username,author_id,content_version,
+    s.added AS count,s.total,s.remaining,s.pending,s.failed FROM events e CROSS JOIN LATERAL ({STOCK_SQL}) s """
+FORTUNES = """SELECT id,display_text,coalesce(spoken_text,display_text) AS spoken_text,author_username,author_id,content_version,
     CASE WHEN author_id IS NULL THEN 'builtin' ELSE 'manual' END AS source FROM fortunes WHERE event_id=:e """
-VISIBLE = """(e.status='collecting' OR (e.status IN ('scheduled','open','closed')
-    AND coalesce(e.purge_after,e.ends_at + interval '2160 hours')>clock_timestamp()
-    AND EXISTS(SELECT FROM event_participants p WHERE p.event_id=e.id AND p.user_id=:u)))"""
+VISIBLE = f"""(
+    (e.status IN ('collecting','ready','scheduled','open','closed')
+      AND (e.status IN ('collecting','ready') OR coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp())
+      AND EXISTS(SELECT FROM event_participants p WHERE p.event_id=e.id AND p.user_id=:u))
+    OR (e.status IN ('collecting','ready','scheduled','open') AND {WRITE_ACCESS}
+      AND (e.ends_at IS NULL OR e.ends_at>clock_timestamp()))
+)"""
 
 
 def summary(db, e, u):
@@ -173,11 +201,16 @@ def conflict(message, code="invalid_state"):
     fail(409, code, message)
 
 
-def locked(db, e, u, allowed, action=None):
+def locked(db, e, u, allowed, action=None, *, contribution=False, moderate=False):
     event = one(db, "SELECT * FROM events WHERE id=:e FOR UPDATE", e=e)
     if not event:
         missing()
-    role = membership(db, event.group_id, u, host=True)
+    role = membership(db, event.group_id, u, host=not contribution)
+    if contribution and not (moderate and role != "member"):
+        if not db.scalar(
+            text(f"SELECT {WRITE_ACCESS} FROM events e WHERE e.id=:e"), {"e": e, "u": u}
+        ):
+            forbidden()
     if action and action.expected_version != event.version:
         stale(event.version)
     if event.status not in allowed:
@@ -222,7 +255,7 @@ def create_event(g: UUID, data: NewEvent, db: DB, user: User):
     event = one(
         db,
         """INSERT INTO events(group_id,created_by,title,target_count,source_mode,voice_id,model_revision)
-        SELECT id,:u,:title,default_target_count,default_source_mode,default_voice_id,'unprepared'
+        SELECT id,:u,:title,1,'mixed',default_voice_id,'unprepared'
         FROM groups WHERE id=:g RETURNING id""",
         u=u,
         g=g,
@@ -259,6 +292,14 @@ def management(e: UUID, db: DB, user: User):
     return {
         **event,
         "participant_ids": participants(db, e),
+        "writer_ids": list(
+            db.scalars(
+                text(
+                    "SELECT user_id FROM event_writers WHERE event_id=:e ORDER BY user_id"
+                ),
+                {"e": e},
+            )
+        ),
         "fortunes": rows(db, FORTUNES + "ORDER BY id", e=e),
         "drawn_count": db.scalar(
             text("SELECT count(DISTINCT user_id) FROM draws WHERE event_id=:e"),
@@ -278,10 +319,10 @@ def participants(db, e):
     )
 
 
-def validate_people(db, g, ids, target):
-    if len(set(ids)) != len(ids) or len(ids) > target:
+def validate_people(db, g, ids):
+    if len(set(ids)) != len(ids):
         conflict(
-            "Броят на участниците надвишава местата или има повторение.",
+            "Има повторени участници.",
             "invalid_participants",
         )
     active = rows(
@@ -296,23 +337,44 @@ def validate_people(db, g, ids, target):
         conflict("Избери само активни членове.", "inactive_participant")
 
 
-def validate_sources(db, e, mode, target, complete=False):
-    counts = one(
-        db,
-        "SELECT count(*) AS total,count(author_id) AS manual FROM fortunes WHERE event_id=:e",
-        e=e,
-    )
-    if (
-        counts.total > target
-        or (mode == "manual" and counts.total != counts.manual)
-        or (mode == "builtin" and counts.manual)
-    ):
-        conflict(
-            "Премахни несъвместимите текстове, преди да смениш настройките.",
-            "source_mismatch",
+def set_writers(db, event, u, data):
+    if (data.writer_mode == "selected") != bool(data.writer_ids):
+        fail(
+            422,
+            "invalid_writers",
+            "За избрани хора посочи поне един член. За другите режими не изпращай списък.",
         )
-    if complete and counts.total != target:
-        conflict(f"Не достигат {target - counts.total} късмета.", "incomplete")
+    validate_people(db, event.group_id, data.writer_ids)
+    db.execute(text("DELETE FROM event_writers WHERE event_id=:e"), {"e": event.id})
+    if data.writer_ids:
+        db.execute(
+            text(
+                "INSERT INTO event_writers(event_id,group_id,user_id) VALUES (:e,:g,:u)"
+            ),
+            [{"e": event.id, "g": event.group_id, "u": uid} for uid in data.writer_ids],
+        )
+    db.execute(
+        text("UPDATE events SET writer_mode=:mode,writing_host_id=:u WHERE id=:e"),
+        {"e": event.id, "mode": data.writer_mode, "u": u},
+    )
+
+
+@router.put("/events/{e}/writers", response_model=Event)
+def change_writers(e: UUID, data: SetWriters, db: DB, user: User):
+    u = user["id"]
+    event, _ = locked(
+        db,
+        e,
+        u,
+        {"draft", "collecting", "ready", "preparing", "open", "scheduled"},
+        data,
+    )
+    if event.status in ("open", "scheduled") and event.ends_at <= db.scalar(
+        text("SELECT clock_timestamp()")
+    ):
+        conflict("Тегленето е приключило.")
+    set_writers(db, event, u, data)
+    return changed(db, event, u, "event.writers")
 
 
 @router.patch("/events/{e}", response_model=Event)
@@ -321,8 +383,6 @@ def edit(e: UUID, data: Edit, db: DB, user: User):
     event, _ = locked(db, e, u, {"draft"}, data)
     fields = (
         "title",
-        "source_mode",
-        "target_count",
         "timezone",
         "voice_id",
         "starts_at",
@@ -354,14 +414,16 @@ def edit(e: UUID, data: Edit, db: DB, user: User):
                 )
     if start and end and start >= end:
         fail(422, "invalid_dates", "Краят трябва да бъде след началото.")
-    check_voice(db, values["voice_id"])
+    if values["audio_mode"] == "required":
+        check_voice(db, values["voice_id"])
     ids = (
         data.participant_ids
         if data.participant_ids is not None
         else participants(db, e)
     )
-    validate_people(db, event.group_id, ids, values["target_count"])
-    validate_sources(db, e, values["source_mode"], values["target_count"])
+    validate_people(db, event.group_id, ids)
+    if data.writers:
+        set_writers(db, event, u, data.writers)
     if data.participant_ids is not None:
         db.execute(text("DELETE FROM event_participants WHERE event_id=:e"), {"e": e})
         if ids:
@@ -372,7 +434,7 @@ def edit(e: UUID, data: Edit, db: DB, user: User):
                 [{"e": e, "g": event.group_id, "u": uid} for uid in ids],
             )
     db.execute(
-        text("""UPDATE events SET title=:title,target_count=:target_count,source_mode=:source_mode,
+        text("""UPDATE events SET title=:title,
         timezone=:timezone,voice_id=:voice_id,starts_at=:starts_at,ends_at=:ends_at,audio_mode=:audio_mode WHERE id=:e"""),
         {**values, "e": e},
     )
@@ -400,18 +462,10 @@ def contributions(e: UUID, db: DB, user: User):
     event = readable(db, e, u)
     return {
         **event,
-        "fortunes": rows(db, FORTUNES + " AND author_id=:u ORDER BY id", e=e, u=u)
-        if event["can_manage"]
-        else [],
-        "can_add": event["can_manage"]
-        and (
-            (
-                event["status"] == "collecting"
-                and event["source_mode"] != "builtin"
-                and event["count"] < event["target_count"]
-            )
-            or (event["status"] in {"open", "scheduled"} and event["total"] < 200)
-        ),
+        "fortunes": rows(db, FORTUNES + " AND author_id=:u ORDER BY id", e=e, u=u),
+        "can_add": event["can_write"]
+        and event["status"] in ("collecting", "ready", "open", "scheduled")
+        and event["count"] < 200,
     }
 
 
@@ -430,8 +484,6 @@ def validate_spoken(value):
 
 
 def fortune_fields(db, event, data, exclude=None):
-    if event.source_mode == "builtin" and event.status == "collecting":
-        forbidden()
     spoken = data.spoken_text or data.display_text
     if event.audio_mode == "required" or data.spoken_text:
         validate_spoken(spoken)
@@ -449,45 +501,53 @@ def fortune_fields(db, event, data, exclude=None):
     return {"e": event.id, "display": data.display_text, "spoken": spoken, "key": key}
 
 
-def addition_size(db, event, *, manual=False, requested=None):
-    """Reserve places under the event lock. A published tray can grow, never shrink."""
+def reserve(db, event, size):
+    """The event lock serializes additions and publication."""
+    if event.status != "collecting" and (
+        not event.ends_at
+        or event.ends_at <= db.scalar(text("SELECT clock_timestamp()"))
+    ):
+        conflict("Тегленето е приключило.")
     count = db.scalar(
         text("SELECT count(*) FROM fortunes WHERE event_id=:e"), {"e": event.id}
     )
-    if event.status == "collecting":
-        free = event.target_count - count
-        if free <= 0 or requested and requested > free:
-            conflict("Няма достатъчно свободни места.", "capacity_full")
-        return requested or free
-    if not event.ends_at or event.ends_at <= db.scalar(
-        text("SELECT clock_timestamp()")
-    ):
-        conflict("Тегленето е приключило.")
-    size = requested or 1
     if count + size > 200:
         conflict("Можеш да добавиш до 200 късмета за един повод.", "capacity_full")
+
+
+def sync_size(db, event):
+    # Legacy NOT NULL columns remain compatible with existing audio jobs.
     db.execute(
-        text("""UPDATE events SET target_count=:target,
-            source_mode=CASE WHEN :manual AND source_mode='builtin' THEN 'mixed' ELSE source_mode END
-            WHERE id=:e"""),
-        {"target": count + size, "manual": manual, "e": event.id},
+        text("""UPDATE events SET target_count=greatest(1,n),
+      source_mode=CASE WHEN n=0 THEN 'mixed' WHEN manual=0 THEN 'builtin' WHEN manual=n THEN 'manual' ELSE 'mixed' END
+      FROM (SELECT count(*) n,count(author_id) manual FROM fortunes WHERE event_id=:e) parts
+      WHERE events.id=:e"""),
+        {"e": event.id},
     )
-    return size
 
 
 def finish_addition(db, event, u, action):
-    if event.status in {"open", "scheduled"} and event.audio_mode == "required":
+    sync_size(db, event)
+    status = None
+    if (
+        event.status in {"open", "scheduled", "ready"}
+        and event.audio_mode == "required"
+    ):
         from audio import enqueue_new
 
         enqueue_new(db, event.id)
-    return changed(db, event, u, action)
+        if event.status == "ready":
+            status = "preparing"
+    return changed(db, event, u, action, status)
 
 
 @router.post("/events/{e}/fortunes", status_code=201, response_model=Event)
 def add_fortune(e: UUID, data: Write, db: DB, user: User):
     u = user["id"]
-    event, _ = locked(db, e, u, {"collecting", "open", "scheduled"})
-    addition_size(db, event, manual=True)
+    event, _ = locked(
+        db, e, u, {"collecting", "ready", "open", "scheduled"}, contribution=True
+    )
+    reserve(db, event, 1)
     values = fortune_fields(db, event, data)
     db.execute(
         text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
@@ -515,7 +575,7 @@ def check_author(db, e, f, u, version, moderator=False):
 @router.patch("/events/{e}/fortunes/{f}", response_model=Event)
 def update_fortune(e: UUID, f: UUID, data: Revise, db: DB, user: User):
     u = user["id"]
-    event, _ = locked(db, e, u, {"collecting"})
+    event, _ = locked(db, e, u, {"collecting"}, contribution=True)
     check_author(db, e, f, u, data.content_version)
     values = fortune_fields(db, event, data, f)
     db.execute(
@@ -535,21 +595,23 @@ def remove_fortune(
     if_match: Annotated[str, Header(pattern=r'^(?:[0-9]{1,19}|"[0-9]{1,19}")$')],
 ):
     u = user["id"]
-    event, role = locked(db, e, u, {"collecting"})
+    event, role = locked(db, e, u, {"collecting"}, contribution=True, moderate=True)
     check_author(db, e, f, u, int(if_match.strip('"')), role != "member")
     db.execute(
         text("DELETE FROM fortunes WHERE event_id=:e AND id=:f"), {"e": e, "f": f}
     )
+    sync_size(db, event)
     return changed(db, event, u, "fortune.remove")
 
 
 @router.post("/events/{e}/fill-builtin", response_model=Filled)
 def fill(e: UUID, data: Fill, db: DB, user: User):
     u = user["id"]
-    event, _ = locked(db, e, u, {"collecting", "open", "scheduled"}, data)
-    if event.source_mode == "manual":
-        forbidden()
-    free = addition_size(db, event, requested=data.count)
+    event, _ = locked(
+        db, e, u, {"collecting", "ready", "open", "scheduled"}, data, contribution=True
+    )
+    free = data.count or 1
+    reserve(db, event, free)
     added = db.execute(
         text("""INSERT INTO fortunes(event_id,group_id,builtin_id,display_text,spoken_text,normalized_key)
         SELECT :e,:g,b.id,b.display_text,b.spoken_text,b.normalized_key FROM builtin_fortunes b
@@ -568,8 +630,11 @@ def validate_event(db, event):
     ids = participants(db, event.id)
     if not ids:
         conflict("Избери поне един участник.", "no_participants")
-    validate_people(db, event.group_id, ids, event.target_count)
-    validate_sources(db, event.id, event.source_mode, event.target_count, complete=True)
+    validate_people(db, event.group_id, ids)
+    if not db.scalar(
+        text("SELECT 1 FROM fortunes WHERE event_id=:e LIMIT 1"), {"e": event.id}
+    ):
+        conflict("Добави поне един късмет.", "incomplete")
     if not event.ends_at or event.ends_at <= db.scalar(
         text("SELECT clock_timestamp()")
     ):
@@ -577,7 +642,10 @@ def validate_event(db, event):
     if event.audio_mode == "required":
         check_voice(db, event.voice_id)
         for spoken in db.scalars(
-            text("SELECT spoken_text FROM fortunes WHERE event_id=:e"), {"e": event.id}
+            text(
+                "SELECT coalesce(spoken_text,display_text) FROM fortunes WHERE event_id=:e"
+            ),
+            {"e": event.id},
         ):
             validate_spoken(spoken)
 
@@ -589,6 +657,7 @@ def prepare(e: UUID, data: Action, db: DB, user: User, response: Response):
     u = user["id"]
     event, _ = locked(db, e, u, {"collecting"}, data)
     validate_event(db, event)
+    sync_size(db, event)
     status = "ready"
     if event.audio_mode == "required":
         try:
@@ -605,6 +674,22 @@ def prepare(e: UUID, data: Action, db: DB, user: User, response: Response):
             status = "preparing"
             response.status_code = 202
     return changed(db, event, u, "event.prepare", status)
+
+
+@router.post("/events/{e}/text-only", response_model=Event)
+def text_only(e: UUID, data: Action, db: DB, user: User):
+    from audio import invalidate
+
+    u = user["id"]
+    event, _ = locked(db, e, u, {"preparing", "ready"}, data)
+    invalidate(db, e)
+    db.execute(
+        text(
+            "UPDATE events SET audio_mode='text_only',model_revision='unprepared' WHERE id=:e"
+        ),
+        {"e": e},
+    )
+    return changed(db, event, u, "event.text_only", "ready")
 
 
 @router.post("/events/{e}/publish", response_model=Event)

@@ -1,26 +1,39 @@
-import { Person } from "./Avatar";
 import { useState } from "react";
-import { api, useAction, useData } from "./api";
+import { api, useAction } from "./api";
 import { Feedback } from "./ui";
 import { AudioNotice } from "./Voice";
 import { Defaults } from "./Defaults";
-import type { Member } from "./Groups";
 import type { Celebration, Management } from "./Events";
 import { instant, local } from "./time";
-export default function Draft({ event: e }: { event: Management }) {
-  const members = useData<Member[]>("/groups/" + e.group_id + "/members");
+import { Choices, useWriters } from "./Writers";
+
+export default function Draft({
+  event: e,
+  userId,
+}: {
+  event: Management;
+  userId: string;
+}) {
+  const { members, rules, field, valid } = useWriters(e, userId);
   const [withAudio, setWithAudio] = useState(e.audio_mode === "required");
-  const [selected, set] = useState(e.participant_ids);
+  const [chosen, set] = useState<string[] | null>(
+    e.participant_ids.length ? e.participant_ids : null,
+  );
+  const all = members.data?.map((m) => m.id) ?? [];
+  const selected =
+    chosen === null
+      ? all.slice(0, 200)
+      : chosen.filter((id) => all.includes(id));
   const save = useAction(async (f: FormData) => {
     const zone = String(f.get("timezone"));
     const collect = f.has("collect");
     f.delete("collect");
     const draft = await api<Celebration>("/events/" + e.id, "PATCH", {
       ...Object.fromEntries(f),
-      target_count: Number(f.get("target_count")),
       starts_at: instant(String(f.get("starts_at")), zone),
       ends_at: instant(String(f.get("ends_at")), zone),
       participant_ids: selected,
+      writers: rules,
       expected_version: e.version,
     });
     if (collect)
@@ -28,6 +41,8 @@ export default function Draft({ event: e }: { event: Management }) {
         expected_version: draft.version,
       });
   });
+  const blocked =
+    !members.data || !valid || save.isPending || selected.length > 200;
   return (
     <form
       className="columns"
@@ -47,11 +62,18 @@ export default function Draft({ event: e }: { event: Management }) {
           Заглавие
           <input name="title" defaultValue={e.title} required maxLength={100} />
         </label>
-        <Defaults
-          count={e.target_count}
-          mode={e.source_mode}
-          voice={e.voice_id}
-        />
+        <label>
+          Докога сервираме?
+          <input
+            name="ends_at"
+            type="datetime-local"
+            required
+            defaultValue={local(
+              e.ends_at ?? new Date(Date.now() + 7 * 86400000).toISOString(),
+              e.timezone,
+            )}
+          />
+        </label>
         <label>
           Звук
           <select
@@ -63,82 +85,69 @@ export default function Draft({ event: e }: { event: Management }) {
             <option value="text_only">Само текст</option>
           </select>
         </label>
-        {withAudio && <AudioNotice />}
-        <label>
-          Часова зона
-          <input
-            name="timezone"
-            list="zones"
-            defaultValue={e.timezone}
-            required
-          />
-        </label>
-        <datalist id="zones">
-          {Intl.supportedValuesOf("timeZone").map((z) => (
-            <option key={z}>{z}</option>
-          ))}
-        </datalist>
-        <label>
-          Начало при насрочване
-          <input
-            name="starts_at"
-            type="datetime-local"
-            defaultValue={local(e.starts_at, e.timezone)}
-          />
-        </label>
-        <label>
-          Докога сервираме?
-          <input
-            name="ends_at"
-            type="datetime-local"
-            required
-            defaultValue={local(e.ends_at, e.timezone)}
-          />
-        </label>
+        {withAudio && (
+          <>
+            <Defaults voice={e.voice_id} />
+            <AudioNotice />
+          </>
+        )}
+        <details open={!!e.starts_at}>
+          <summary className="cursor-pointer font-bold">
+            Насрочване и часова зона
+          </summary>
+          <div className="stack mt-3">
+            <label>
+              Начало при насрочване
+              <input
+                name="starts_at"
+                type="datetime-local"
+                defaultValue={local(e.starts_at, e.timezone)}
+              />
+            </label>
+            <label>
+              Часова зона
+              <input
+                name="timezone"
+                list="zones"
+                defaultValue={e.timezone}
+                required
+              />
+            </label>
+            <datalist id="zones">
+              {Intl.supportedValuesOf("timeZone").map((z) => (
+                <option key={z}>{z}</option>
+              ))}
+            </datalist>
+          </div>
+        </details>
       </div>
       <div className="card stack">
-        <h2>Участници · {selected.length}</h2>
-        <p>
-          Покани хората на масата. Всеки от тях може да вземе повече от един
-          късмет, докато има налични.
-        </p>
+        {field}
+        <h2>Кой тегли? · {selected.length}</h2>
         <Feedback busy={members.isPending} error={members.error} />
         <button
           className="secondary"
           type="button"
-          onClick={() => set(members.data?.map((m) => m.id) ?? [])}
+          disabled={all.length > 200}
+          onClick={() => set(all)}
         >
           Избери всички
         </button>
-        {members.data?.map((m) => (
-          <label className="row participant" key={m.id}>
-            <input
-              type="checkbox"
-              checked={selected.includes(m.id)}
-              onChange={(ev) =>
-                set(
-                  ev.target.checked
-                    ? [...selected, m.id]
-                    : selected.filter((id) => id !== m.id),
-                )
-              }
-            />
-            <Person person={m} />
-          </label>
-        ))}
+        {all.length > 200 && <p>Избери до 200 участници.</p>}
+        <Choices members={members.data ?? []} selected={selected} set={set} />
         <Feedback
           error={save.error}
           success={save.isSuccess ? "Черновата е запазена." : ""}
         />
-        <button className="secondary" disabled={save.isPending}>
-          Запази чернова
-        </button>
         <button
           name="collect"
           value="yes"
-          disabled={!selected.length || save.isPending}
+          disabled={!selected.length || blocked}
         >
           Отвори събирането
+        </button>
+        <button className="secondary" disabled={blocked}>
+          Запази чернова
         </button>
       </div>
     </form>

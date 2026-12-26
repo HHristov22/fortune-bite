@@ -16,7 +16,7 @@ from core import DB, User, fail, limit
 from stock import STOCK_SQL
 
 router = APIRouter(tags=["groups"])
-Voice = Literal["yavor", "niki", "ivo", "lora", "vera", "siyana"]
+Voice = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
 Mode = Literal["manual", "builtin", "mixed"]
 Kind = Literal["family", "friends", "community"]
 Role = Literal["owner", "admin", "member"]
@@ -57,6 +57,8 @@ class NearestEvent(BaseModel):
     status: Literal["open", "scheduled"]
     total: int
     remaining: int
+    pending: int
+    failed: int
 
 
 class GroupIdentity(BaseModel):
@@ -75,6 +77,12 @@ class Group(Settings):
     id: UUID
     role: Role
     invitation_count: int
+
+
+class ArchivedGroup(BaseModel):
+    id: UUID
+    name: str
+    archived_at: datetime
 
 
 class NewGroup(Group):
@@ -114,7 +122,7 @@ class Member(GroupIdentity):
 
 
 class RoleChange(Input):
-    action: Literal["promote", "demote", "remove"]
+    action: Literal["promote", "demote", "remove", "transfer"]
 
 
 class Recipient(Input):
@@ -149,6 +157,13 @@ def missing():
 
 def forbidden():
     fail(403, "forbidden", "Нямаш права за това действие.")
+
+
+def require_enabled_user(db, u):
+    if not one(
+        db, "SELECT id FROM users WHERE id=:u AND disabled_at IS NULL FOR SHARE", u=u
+    ):
+        missing()
 
 
 def lock_group(db, g):
@@ -219,7 +234,7 @@ INBOX = """SELECT p.id,p.group_id,g.name AS group_name,s.username AS invited_by,
 MY_GROUPS = f"""SELECT g.id,g.name,g.kind,g.default_target_count,g.default_source_mode,
     g.default_voice_id,m.role,(SELECT count(*) FROM ({INBOX}) inbox) AS invitation_count,
     (SELECT json_build_object('id',e.id,'title',e.title,'starts_at',e.starts_at,
-        'total',s.total,'remaining',s.remaining,
+        'total',s.total,'remaining',s.remaining,'pending',s.pending,'failed',s.failed,
         'status',CASE WHEN e.starts_at<=now() THEN 'open' ELSE 'scheduled' END)
      FROM events e JOIN event_participants ep ON ep.event_id=e.id AND ep.user_id=m.user_id
      CROSS JOIN LATERAL ({STOCK_SQL}) s
@@ -236,6 +251,62 @@ def list_groups(db: DB, user: User):
     return rows(db, MY_GROUPS + " ORDER BY g.created_at DESC", u=user["id"])
 
 
+@router.get("/groups/archived", response_model=list[ArchivedGroup])
+def archived_groups(db: DB, user: User):
+    return rows(
+        db,
+        """SELECT g.id,g.name,g.archived_at FROM groups g JOIN memberships m ON m.group_id=g.id
+        WHERE m.user_id=:u AND m.role='owner' AND m.status='active'
+        AND g.archived_at IS NOT NULL ORDER BY g.archived_at DESC""",
+        u=user["id"],
+    )
+
+
+@router.post("/groups/{g}/archive", status_code=204)
+def archive(g: UUID, db: DB, user: User):
+    u = user["id"]
+    if membership(db, g, u, lock=True) != "owner":
+        forbidden()
+    db.execute(
+        text("UPDATE groups SET archived_at=clock_timestamp() WHERE id=:g"), {"g": g}
+    )
+    db.execute(
+        text(
+            "UPDATE invites SET revoked_at=clock_timestamp() WHERE group_id=:g AND revoked_at IS NULL"
+        ),
+        {"g": g},
+    )
+    db.execute(
+        text(
+            "UPDATE personal_invites SET status='revoked' WHERE group_id=:g AND status='pending'"
+        ),
+        {"g": g},
+    )
+    audit(db, g, u, "group.archive")
+
+
+@router.post("/groups/{g}/restore", status_code=204)
+def restore(g: UUID, db: DB, user: User):
+    u = user["id"]
+    if not one(
+        db,
+        """SELECT id FROM groups WHERE id=:g AND archived_at IS NOT NULL FOR NO KEY UPDATE""",
+        g=g,
+    ):
+        missing()
+    if not one(
+        db,
+        """SELECT m.user_id FROM memberships m JOIN users u ON u.id=m.user_id
+         WHERE m.group_id=:g AND m.user_id=:u AND m.status='active' AND m.role='owner'
+         AND u.disabled_at IS NULL FOR SHARE OF m,u""",
+        g=g,
+        u=u,
+    ):
+        missing()
+    db.execute(text("UPDATE groups SET archived_at=NULL WHERE id=:g"), {"g": g})
+    audit(db, g, u, "group.restore")
+
+
 @router.get("/groups/{g}", response_model=Group)
 def get_group(g: UUID, db: DB, user: User):
     group = one(db, MY_GROUPS + " AND g.id=:g", g=g, u=user["id"])
@@ -244,22 +315,34 @@ def get_group(g: UUID, db: DB, user: User):
     return group
 
 
+COUNTABLE = """e.group_id=:g AND e.status IN ('open','scheduled','closed')
+    AND coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp()
+    AND (:host OR EXISTS (SELECT FROM event_participants ep WHERE ep.event_id=e.id AND ep.user_id=:u))"""
+
+
 @router.get("/groups/{g}/counts", response_model=list[DrawCount])
-def draw_counts(g: UUID, db: DB, user: User):
-    membership(db, g, user["id"])
+def draw_counts(g: UUID, db: DB, user: User, event_id: UUID | None = None):
+    role = membership(db, g, user["id"])
+    params = dict(g=g, u=user["id"], host=role != "member", event=event_id)
+    if event_id and not one(
+        db, f"SELECT e.id FROM events e WHERE e.id=:event AND {COUNTABLE}", **params
+    ):
+        missing()
     return rows(
         db,
-        """SELECT u.username,u.first_name,u.last_name,u.avatar_id,coalesce(t.draw_count,0) AS draw_count
+        f"""SELECT u.username,u.first_name,u.last_name,u.avatar_id,coalesce(t.draw_count,0) AS draw_count
         FROM memberships m JOIN users u ON u.id=m.user_id
         LEFT JOIN (
             SELECT d.user_id,count(*) AS draw_count FROM draws d
             JOIN events e ON e.id=d.event_id
-            WHERE e.group_id=:g AND coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp()
+            WHERE {COUNTABLE} AND (CAST(:event AS uuid) IS NULL OR e.id=:event)
             GROUP BY d.user_id
         ) t ON t.user_id=m.user_id
         WHERE m.group_id=:g AND m.status='active' AND u.disabled_at IS NULL
+          AND (CAST(:event AS uuid) IS NULL OR EXISTS (SELECT FROM event_participants ep
+               WHERE ep.event_id=:event AND ep.user_id=m.user_id))
         ORDER BY u.username""",
-        g=g,
+        **params,
     )
 
 
@@ -272,6 +355,7 @@ def check_voice(db, voice):
 def create_group(data: Settings, db: DB, user: User):
     u = user["id"]
     limit(db, f"group:{u}", 30, 3600)
+    require_enabled_user(db, u)
     check_voice(db, data.default_voice_id)
     g = one(
         db,
@@ -335,6 +419,7 @@ def revoke_code(g: UUID, i: UUID, db: DB, user: User):
 
 
 def activate(db, g, u):
+    require_enabled_user(db, u)
     return one(
         db,
         """INSERT INTO memberships(group_id,user_id) VALUES(:g,:u)
@@ -362,8 +447,11 @@ def join(data: Join, db: DB, user: User) -> Joined:
     code = one(
         db,
         """SELECT id,max_uses,uses FROM invites WHERE group_id=:g AND code_digest=:key
-        AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE""",
+        AND revoked_at IS NULL AND expires_at>clock_timestamp()
+        AND NOT EXISTS (SELECT FROM memberships m WHERE m.group_id=:g AND m.user_id=:u
+            AND m.status='removed' AND m.updated_at>=invites.created_at) FOR UPDATE""",
         g=g,
+        u=u,
         key=key,
     )
     if not code:
@@ -396,6 +484,18 @@ def members(g: UUID, db: DB, user: User):
 def change_role(g: UUID, u: UUID, data: RoleChange, db: DB, user: User):
     actor = membership(db, g, user["id"], host=True, lock=True)
     target = membership(db, g, u)
+    if data.action == "transfer":
+        if actor != "owner" or target == "owner":
+            forbidden()
+        # The group lock serializes changes. Demote first to honor the single-owner index.
+        for uid, role in ((user["id"], "admin"), (u, "owner")):
+            db.execute(
+                text("""UPDATE memberships SET role=:role,updated_at=clock_timestamp()
+                WHERE group_id=:g AND user_id=:u"""),
+                dict(g=g, u=uid, role=role),
+            )
+        audit(db, g, user["id"], "owner.transfer")
+        return
     expected = "admin" if data.action == "demote" else "member"
     if target != expected or (data.action != "remove" and actor != "owner"):
         forbidden()
@@ -410,6 +510,15 @@ def change_role(g: UUID, u: UUID, data: RoleChange, db: DB, user: User):
         },
     )
     if data.action == "remove":
+        db.execute(
+            text("DELETE FROM event_writers WHERE group_id=:g AND user_id=:u"),
+            {"g": g, "u": u},
+        )
+        db.execute(
+            text("""UPDATE invites SET revoked_at=clock_timestamp()
+            WHERE group_id=:g AND created_by=:u AND revoked_at IS NULL"""),
+            {"g": g, "u": u},
+        )
         db.execute(
             text("""UPDATE personal_invites SET status='revoked' WHERE group_id=:g
             AND (invited_by=:u OR user_id=:u) AND status='pending'"""),

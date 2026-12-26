@@ -14,10 +14,10 @@ test("three independent members", async ({ browser }) => {
   const username = await account(y, "y" + id, ["Яна", "Петрова", "Николова"]);
   await link(m, "Създай група").click();
   await m.getByLabel("Име на групата").fill("Христови");
-  await m.getByLabel("Брой късмети").fill("4");
+  await expect(m.getByLabel("Брой късмети")).toHaveCount(0);
   const voice = m.getByLabel("Глас от GlasLab");
   await expect(voice).toHaveValue("lora");
-  await expect(voice.getByRole("option")).toHaveCount(6);
+
   for (const name of ["Иво", "Лора", "Ники", "Сияна", "Вера", "Явор"]) {
     await expect(voice.getByRole("option", { name, exact: true })).toHaveCount(
       1,
@@ -30,6 +30,9 @@ test("three independent members", async ({ browser }) => {
     await button(m, "Пауза").click();
   }
   await button(m, "Създай").click();
+  await expect(
+    m.getByRole("img", { name: "QR код за присъединяване" }),
+  ).toBeVisible();
   const code = await m.locator("dialog strong").innerText({ timeout: 5000 });
   await button(m, "Готово").click();
   await link(h, "Влез с код").click();
@@ -67,16 +70,16 @@ test("three independent members", async ({ browser }) => {
   await m
     .getByLabel("Докога сервираме?")
     .fill(new Date(Date.now() + 86400000).toISOString().slice(0, 16));
-  await button(m, "Избери всички").click();
+  await m.getByLabel("Кой добавя късмети?").selectOption("all");
   for (const width of [360, 390, 768, 1024, 1440]) {
     await m.setViewportSize({ width, height: 860 });
     await snap(m, "draft" + width);
   }
   await button(m, "Отвори събирането").click();
-  await expect(button(m, "Допълни от каталога")).toBeVisible();
+  await expect(button(m, "Добави късмети")).toBeVisible();
   await y.reload();
   await link(y, "Отвори").click();
-  await expect(y.getByText(/Късметите се подготвят/)).toBeVisible();
+  await expect(button(y, "Добави късмети")).toBeVisible();
   await expect(y.getByRole("textbox")).toHaveCount(0);
   await expect(link(y, "Управление")).toHaveCount(0);
   await h.reload();
@@ -85,6 +88,7 @@ test("three independent members", async ({ browser }) => {
     [h, "Ще имаш 12 повода за празник!"],
     [m, "Купи си по-голям куфар, ще ти трябва!"],
   ] as const) {
+    await button(p, "Добави късмети").click();
     await button(p, "Напиши късмет").click();
     await p.getByLabel("Текст на късмета").fill(text);
     if (p === h)
@@ -96,9 +100,12 @@ test("three independent members", async ({ browser }) => {
     await snap(p, "entry");
   }
   await m.reload();
-  await expect(m.getByText("2 от 4")).toBeVisible();
-  await button(m, "Допълни от каталога").click();
-  await expect(m.getByText("4 от 4")).toBeVisible();
+  await expect(m.getByText("Добавени късмети · 2")).toBeVisible();
+  await button(m, "Добави късмети").click();
+  await button(m, "От каталога").click();
+  await m.getByLabel("Брой от каталога").fill("2");
+  await button(m, "Добави от каталога").click();
+  await expect(m.getByText("Добавени късмети · 4")).toBeVisible();
   await snap(m, "manage");
   await button(m, "Заключи и подготви").click();
   if (audio) {
@@ -203,12 +210,16 @@ test("three independent members", async ({ browser }) => {
   );
   await snap(h, "group-counts");
   await m.goto(manage);
+  await button(m, "Добави късмети").click();
   await button(m, "Напиши късмет").click();
   await m.getByLabel("Текст на късмета").fill("Смехът ще бъде твоят спътник!");
   await button(m, "Добави късмет").click();
   await expect(m.getByText("Остава 1 от 5")).toBeVisible({
     timeout: audio ? 60000 : 5000,
   });
+  await button(m, "Добави късмети").click();
+  await button(m, "От каталога").click();
+  await m.getByLabel("Брой от каталога").fill("1");
   await button(m, "Добави от каталога").click();
   await expect(m.getByText("Остават 2 от 6")).toBeVisible({
     timeout: audio ? 60000 : 5000,
@@ -227,8 +238,9 @@ test("three independent members", async ({ browser }) => {
     .locator("dialog strong")
     .innerText({ timeout: 5000 });
   await button(y, "Готово").click();
-  await h.goto("/groups/join");
-  await h.getByLabel("Код на групата").fill(otherCode);
+  await h.goto("/groups/join#" + otherCode);
+  await expect(h.getByLabel("Код на групата")).toHaveValue(otherCode);
+  await expect(h).toHaveURL(/groups\/join$/);
   await button(h, "Влез в групата").click();
   await expect(h.getByText("Късметлия", { exact: true })).toBeVisible();
   await expect(link(h, "Настройки")).toHaveCount(0);
