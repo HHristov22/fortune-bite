@@ -123,7 +123,7 @@ test("recover password, sign out everywhere and close account", async ({
         })
       ).json();
       const reset = messages.messages.find((m: { Subject: string }) =>
-        m.Subject.includes("Нова парола"),
+        m.Subject.includes("смяна на паролата"),
       );
       code = reset?.Snippet.match(/\b\d{6}\b/)?.[0] ?? "";
       return code;

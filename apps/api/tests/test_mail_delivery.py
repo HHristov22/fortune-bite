@@ -1,5 +1,8 @@
 import smtplib
 import ssl
+from base64 import b64decode
+from email import policy
+from email.parser import BytesParser
 from unittest.mock import patch
 
 import pytest
@@ -8,6 +11,9 @@ import auth
 import core
 import main
 from mail_delivery import cloud_mail_ready, deliver
+from mail_template import ASSETS, Recipient, code_letter
+
+PERSON = Recipient("Христо", 11)
 
 
 @pytest.fixture
@@ -33,7 +39,7 @@ def gmail(monkeypatch):
 @pytest.mark.parametrize("purpose", ["register", "login", "reset"])
 def test_gmail_codes(gmail, purpose):
     assert core.configured()
-    auth.send_code("member@example.test", "031415", purpose)
+    auth.send_code("member@example.test", "031415", purpose, PERSON)
     assert gmail.call_args.args == ("smtp.gmail.com", 465)
     context = gmail.call_args.kwargs["context"]
     assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
@@ -42,8 +48,24 @@ def test_gmail_codes(gmail, purpose):
     message = smtp.send_message.call_args.args[0]
     assert message["From"] == "FortuneBite <pilot.sender@gmail.com>"
     assert message["To"] == "member@example.test"
-    assert "031415" in message.get_content()
-    assert ("Нова парола" in message["Subject"]) == (purpose == "reset")
+    wire = BytesParser(policy=policy.default).parsebytes(message.as_bytes())
+    for subtype in ["plain", "html"]:
+        body = wire.get_body(preferencelist=(subtype,)).get_content()
+        assert "031415" in body and "Христо" in body and "10 минути" in body
+        assert "споделяй" not in body and "123456" not in body
+    assert "031415" not in wire["Subject"]
+    assert ("смяна на паролата" in wire["Subject"]) == (purpose == "reset")
+    images = [part for part in wire.walk() if part.get_content_maintype() == "image"]
+    assert len(images) == 3
+    assert all(
+        part.get_content_disposition() == "inline"
+        and f"cid:{part['Content-ID'][1:-1]}" in body
+        for part in images
+    )
+    assert (ASSETS / "avatar-11.png").read_bytes() in [
+        part.get_content() for part in images
+    ]
+    assert "https://" not in body and "<script" not in body
     assert "aaaabbbb" not in message.as_string()
 
 
@@ -58,7 +80,7 @@ def test_missing_credentials_do_not_disable_existing_sessions(gmail, monkeypatch
     assert not core.configured()
     assert core.configured(require_mail=False)
     with pytest.raises(RuntimeError):
-        auth.send_code("member@example.test", "123456", "register")
+        auth.send_code("member@example.test", "123456", "register", PERSON)
     gmail.assert_not_called()
 
 
@@ -69,7 +91,7 @@ def test_never_retry_on_resend(gmail):
         patch("mail_delivery.httpx.post") as resend,
         pytest.raises(smtplib.SMTPAuthenticationError),
     ):
-        auth.send_code("member@example.test", "123456", "login")
+        auth.send_code("member@example.test", "123456", "login", PERSON)
     smtp.send_message.assert_not_called()
     resend.assert_not_called()
 
@@ -83,17 +105,27 @@ def test_cloud_preview_allowlist(gmail, monkeypatch, backend):
     monkeypatch.setenv("PREVIEW_RECIPIENTS", "member@example.test")
     assert cloud_mail_ready()
     with patch("mail_delivery.httpx.post") as resend:
-        auth.send_code("other@example.test", "123456", "register")
+        auth.send_code("other@example.test", "123456", "register", PERSON)
         gmail.assert_not_called()
         resend.assert_not_called()
-        auth.send_code("member@example.test", "123456", "register")
+        auth.send_code("member@example.test", "123456", "register", PERSON)
         assert gmail.called == (backend == "gmail")
         assert resend.called == (backend == "resend")
+        if resend.called:
+            payload = resend.call_args.kwargs["json"]
+            assert "Христо, пазим ти парче!" in payload["html"]
+            assert "123456" in payload["text"]
+            assert len(payload["attachments"]) == 3
+            for image in payload["attachments"]:
+                assert "cid:" + image["content_id"] in payload["html"]
+                assert b64decode(image["content"]).startswith(b"\x89PNG")
 
 
 def test_local_environment_never_uses_cloud(gmail):
     with pytest.raises(RuntimeError):
-        deliver("member@example.test", "subject", "body", local=True)
+        deliver(
+            "member@example.test", code_letter("123456", "register", PERSON), local=True
+        )
     gmail.assert_not_called()
 
 
@@ -134,3 +166,18 @@ def test_gmail_rejection_revokes_registration_without_leaking_address(monkeypatc
             ),
             {"email": address},
         )
+
+
+def test_all_avatar_ids_match_picker():
+    originals = sorted((ASSETS.parents[1] / "web/src/avatars").glob("*.png"))
+    assert len(originals) == 20
+    for i, avatar in enumerate(originals, start=1):
+        letter = code_letter("011111", "register", Recipient("Иван", i))
+        assert avatar.read_bytes() in letter.images.values()
+
+
+def test_name_escaped_in_email():
+    name = "O'Neil <b> &"
+    letter = code_letter("012345", "register", Recipient(name, 1))
+    assert name in letter.text and name not in letter.html
+    assert "O&#x27;Neil &lt;b&gt; &amp;" in letter.html

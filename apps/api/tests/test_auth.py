@@ -1,5 +1,6 @@
 import re
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from uuid import uuid4
 
 import httpx
@@ -7,6 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from core import engine, local, origin
+from mail_template import ASSETS
 from main import app
 
 names = dict(
@@ -21,6 +23,23 @@ def client():
     return TestClient(app, headers={"Origin": origin})
 
 
+def check_letter(message, avatar_id):
+    letter = httpx.get(
+        f"http://127.0.0.1:8025/api/v1/message/{message['ID']}", trust_env=False
+    ).json()
+    assert not letter["Attachments"] and len(letter["Inline"]) == 3
+    for part in letter["Inline"]:
+        assert "cid:" + part["ContentID"] in letter["HTML"]
+    expected = sha256((ASSETS / f"avatar-{avatar_id:02}.png").read_bytes()).hexdigest()
+    assert expected in [
+        part["Checksums"]["SHA256"].lower() for part in letter["Inline"]
+    ]
+    for version in ("HTML", "Text"):
+        assert "Христо" in letter[version]
+        assert "Кирилов" not in letter[version] and "Христов" not in letter[version]
+        assert "споделяй" not in letter[version]
+
+
 def challenge(c, email, action="register"):
     data = {"email": email}
     if action == "register":
@@ -33,6 +52,8 @@ def challenge(c, email, action="register"):
         "http://127.0.0.1:8025/api/v1/messages", trust_env=False
     ).json()["messages"]
     message = next(m for m in messages if m["To"][0]["Address"] == email)
+    if action == "register":
+        check_letter(message, names["avatar_id"])
     code = re.search(r"\b[0-9]{6}\b", message["Snippet"])[0]
     assert code not in response.text
     return {
@@ -356,6 +377,7 @@ def test_reset_password_scope_and_session_revocation():
     fields = {"email": email}
     visitor = client()
     try:
+        assert c.patch(base + "/me/avatar", json={"avatar_id": 11}).status_code == 200
         reset = base + "/auth/reset"
         missing = visitor.post(
             reset + "/start", json={"email": f"{uuid4()}@example.test"}
@@ -376,8 +398,9 @@ def test_reset_password_scope_and_session_revocation():
         message = next(
             m
             for m in messages
-            if m["To"][0]["Address"] == email and "Нова парола" in m["Subject"]
+            if m["To"][0]["Address"] == email and "смяна на паролата" in m["Subject"]
         )
+        check_letter(message, 11)
         code = re.search(r"\b[0-9]{6}\b", message["Snippet"])[0]
         body = {
             "challenge_id": req.json()["challenge_id"],
@@ -392,7 +415,7 @@ def test_reset_password_scope_and_session_revocation():
             == 422
         )
         assert visitor.post(reset + "/verify", json=body).status_code == 200
-        assert visitor.get(base + "/me").json() == profile
+        assert visitor.get(base + "/me").json() == {**profile, "avatar_id": 11}
         assert c.get(base + "/me").status_code == 401
         assert client().post(reset + "/verify", json=body).status_code == 422
         login = base + "/auth/login/start"

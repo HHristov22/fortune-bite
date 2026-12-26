@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from core import DB, User, configured, digest, engine, env, fail, limit, local, prefix
 from mail_delivery import deliver
+from mail_template import Recipient, code_letter
 from models import Account, LoginSession
 from username import UsernameUnavailable, normalize_name, reserve_username
 
@@ -101,13 +102,8 @@ class Profile(Identity):
     email: str
 
 
-def send_code(email, code, purpose):
-    subject = "FortuneBite • Код за потвърждение"
-    body = f"Кодът ти е {code}. Валиден е 10 минути. Не го споделяй."
-    if purpose == "reset":
-        subject = "FortuneBite • Нова парола"
-        body = f"Кодът за нова парола е {code}. Важи 10 минути. Ако не си поискал промяна, пренебрегни този имейл и не споделяй кода."
-    deliver(email, subject, body, local=local)
+def send_code(email, code, purpose, recipient: Recipient):
+    deliver(email, code_letter(code, purpose, recipient), local=local)
 
 
 def signature(cid, purpose, code):
@@ -122,11 +118,11 @@ def ip(request):
     return request.client.host if request.client else "unknown"
 
 
-def deliver_reset(email, code, cid):
+def deliver_reset(email, code, cid, recipient: Recipient):
     # Avoid exposing mail transport latency, delivery failures or recipients
     # to the anonymous caller. Only this one-time code is revoked on failure.
     try:
-        send_code(email, code, "reset")
+        send_code(email, code, "reset", recipient)
     except (OSError, smtplib.SMTPException, httpx.HTTPError, RuntimeError, KeyError):
         logging.getLogger("uvicorn.error").warning("password_reset_delivery_failed")
         with engine.begin() as conn:
@@ -136,7 +132,15 @@ def deliver_reset(email, code, cid):
             )
 
 
-def start(db, request, email, purpose, background: BackgroundTasks | None = None):
+def start(
+    db,
+    request,
+    email,
+    purpose,
+    *,
+    recipient: Recipient | None = None,
+    background: BackgroundTasks | None = None,
+):
     if not configured():
         fail(
             503,
@@ -154,12 +158,18 @@ def start(db, request, email, purpose, background: BackgroundTasks | None = None
     db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:email,0))"), params)
     params["reset_user_id"] = None
     if purpose == "reset":
-        params["reset_user_id"] = db.scalar(
-            text("SELECT id FROM users WHERE email=:email AND disabled_at IS NULL"),
+        account = db.execute(
+            text(
+                "SELECT id,first_name,avatar_id FROM users WHERE email=:email AND disabled_at IS NULL"
+            ),
             params,
-        )
-        if not params["reset_user_id"]:
+        ).first()
+        if not account:
             return Challenge(challenge_id=cid)
+        params["reset_user_id"] = account.id
+        recipient = Recipient(account.first_name, account.avatar_id)
+    if recipient is None:
+        raise RuntimeError("Missing mail recipient")
     db.execute(
         text("""UPDATE otp_challenges SET revoked_at=now() WHERE email=:email AND purpose=:purpose
         AND consumed_at IS NULL AND revoked_at IS NULL"""),
@@ -172,10 +182,10 @@ def start(db, request, email, purpose, background: BackgroundTasks | None = None
     )
     db.commit()
     if background is not None:
-        background.add_task(deliver_reset, email, code, cid)
+        background.add_task(deliver_reset, email, code, cid, recipient)
         return Challenge(challenge_id=cid)
     try:
-        send_code(email, code, purpose)
+        send_code(email, code, purpose, recipient)
     except (OSError, smtplib.SMTPException, httpx.HTTPError, RuntimeError, KeyError):
         db.execute(
             text("UPDATE otp_challenges SET revoked_at=now() WHERE id=:cid"), params
@@ -189,7 +199,7 @@ def start(db, request, email, purpose, background: BackgroundTasks | None = None
 def reset_start(
     data: Address, request: Request, db: DB, background: BackgroundTasks
 ) -> Challenge:
-    return start(db, request, data.email, "reset", background)
+    return start(db, request, data.email, "reset", background=background)
 
 
 @router.post("/auth/reset/verify")
@@ -201,7 +211,13 @@ def reset_verify(
 
 @router.post("/auth/register/start", status_code=202)
 def register_start(data: Register, request: Request, db: DB) -> Challenge:
-    return start(db, request, data.email, "register")
+    return start(
+        db,
+        request,
+        data.email,
+        "register",
+        recipient=Recipient(data.first_name, data.avatar_id),
+    )
 
 
 def correct_password(account, password):
@@ -236,9 +252,10 @@ def login_start(
     )
     if not account.password_hash or not active:
         email = account.email
+        recipient = Recipient(account.first_name, account.avatar_id)
         db.commit()
         response.status_code = 202
-        return start(db, request, email, "login")
+        return start(db, request, email, "login", recipient=recipient)
     return issue_session(db, request, response, account)
 
 

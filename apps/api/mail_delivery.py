@@ -3,10 +3,15 @@
 import os
 import smtplib
 import ssl
+from base64 import b64encode
 from email.message import EmailMessage
+from typing import TYPE_CHECKING
 
 import httpx
 from email_validator import EmailNotValidError, validate_email
+
+if TYPE_CHECKING:
+    from mail_template import Letter
 
 
 def gmail_credentials():
@@ -31,7 +36,7 @@ def cloud_mail_ready():
     )
 
 
-def deliver(email, subject, body, *, local):
+def deliver(email: str, letter: "Letter", *, local: bool):
     env = os.environ
     backend = env.get("MAIL_BACKEND")
     if (
@@ -47,16 +52,35 @@ def deliver(email, subject, body, *, local):
             json={
                 "from": env["MAIL_FROM"],
                 "to": [email],
-                "subject": subject,
-                "text": body,
+                "subject": letter.subject,
+                "text": letter.text,
+                "html": letter.html,
+                "attachments": [
+                    {
+                        "content_id": cid,
+                        "filename": f"image-{i}.png",
+                        "content": b64encode(content).decode("ascii"),
+                    }
+                    for i, (cid, content) in enumerate(letter.images.items())
+                ],
             },
             timeout=6,
         ).raise_for_status()
         return
 
     msg = EmailMessage()
-    msg["To"], msg["Subject"] = email, subject
-    msg.set_content(body)
+    msg["To"], msg["Subject"] = email, letter.subject
+    msg.set_content(letter.text)
+    msg.add_alternative(letter.html, subtype="html")
+    html = msg.get_body(preferencelist=("html",))
+    for cid, content in letter.images.items():
+        html.add_related(
+            content,
+            maintype="image",
+            subtype="png",
+            cid=f"<{cid}>",
+            disposition="inline",
+        )
     if local and backend == "mailpit":
         msg["From"] = env["SMTP_FROM"]
         with smtplib.SMTP(env["SMTP_HOST"], int(env["SMTP_PORT"]), timeout=5) as smtp:

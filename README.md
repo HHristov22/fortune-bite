@@ -19,7 +19,7 @@
 
 ## Работна среда
 
-[Production](https://fortune-bite.vercel.app) използва Vercel Services, Neon и частно S3 хранилище. За кодовете по имейл се избира един доставчик, Resend или Gmail. Виж [настройките за изпращане на кодове](docs/MANUAL-ACTIONS.md). Няма постоянна локална база. Виж [прегледа на данните и сроковете](docs/DATA-REVIEW.md).
+[Production](https://fortune-bite.vercel.app) използва Vercel Services, Neon и частно S3 хранилище. За кодовете по имейл се избира един доставчик, Resend или Gmail. Виж [примерите с име и аватар](docs/email/preview.html) и [настройките за изпращане на кодове](docs/MANUAL-ACTIONS.md). Няма постоянна локална база. Виж [прегледа на данните и сроковете](docs/DATA-REVIEW.md).
 
 ## Изолиран тестов старт
 Използвай Python 3.12, uv, Node 24 или 26, npm и Docker Compose. За тестовете на звука е нужен FFmpeg. В корена изпълни

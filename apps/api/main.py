@@ -30,6 +30,7 @@ from core import (
     limit,
     local,
 )
+from mail_template import artwork_ready
 
 app = FastAPI(
     title="FortuneBite",
@@ -135,6 +136,7 @@ def ready():
         if (
             conn.scalar(text("SELECT version_num FROM alembic_version")) != "0012"
             or not configured()
+            or not artwork_ready()
         ):
             fail(503, "not_ready", "Услугата не е готова.")
     return {"ready": True}
