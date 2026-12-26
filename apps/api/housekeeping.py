@@ -1,9 +1,11 @@
 """Bounded maintenance tasks. No text, email or object keys in reports."""
 
+import argparse
 import json
 import time
 from contextlib import contextmanager
 
+from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import text
 
 import audio_worker as worker
@@ -21,9 +23,48 @@ EXPIRY = {
 OBSOLETE = "status='obsolete' and obsolete_at<now()-interval '72 hours'"
 
 
+EXPIRED_DRAFT = (
+    "status IN ('draft','collecting','preparing','ready') AND ends_at<=now()"
+)
+
+
+def measure_drafts():
+    """On-demand measurement. Never fetch MP3 bodies or keep a DB lock during S3 calls."""
+    with engine.connect() as conn:
+        conn.exec_driver_sql(
+            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+        )
+        stats = dict(
+            conn.execute(
+                text(f"""
+            WITH expired AS (SELECT id FROM events WHERE {EXPIRED_DRAFT})
+            SELECT (SELECT count(*) FROM expired) AS drafts, count(*) AS fortunes,
+                coalesce(sum(octet_length(display_text)+coalesce(octet_length(spoken_text),0)),0) AS text_bytes
+            FROM fortunes JOIN expired ON expired.id=event_id""")
+            )
+            .mappings()
+            .one()
+        )
+        keys = conn.scalars(
+            text(f"""
+            SELECT a.object_key FROM audio_assets a
+            JOIN (SELECT id FROM events WHERE {EXPIRED_DRAFT}) e ON e.id=a.event_id
+            WHERE a.object_key IS NOT NULL""")
+        ).all()
+    stats.update(recordings=len(keys), measured_audio_bytes=0, missing=0, unavailable=0)
+    for key in keys:
+        try:
+            stats["measured_audio_bytes"] += worker.store.size(key)
+        except FileNotFoundError:
+            stats["missing"] += 1
+        except (BotoCoreError, ClientError, OSError):
+            stats["unavailable"] += 1
+    return stats
+
+
 def report():
     with engine.connect() as conn:
-        return {
+        counts = {
             name: conn.scalar(text(f"select count(*) from {name} where {where}"))
             for name, where in {
                 **EXPIRY,
@@ -32,6 +73,10 @@ def report():
                 "retired_objects": "true",
             }.items()
         }
+        counts["expired_unpublished"] = conn.scalar(
+            text(f"select count(*) from events where {EXPIRED_DRAFT}")
+        )
+        return counts
 
 
 def prune():
@@ -122,4 +167,11 @@ def daily():
 
 
 if __name__ == "__main__":
-    print(json.dumps(report()))
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--measure-drafts",
+        action="store_true",
+        help="Count expired unpublished events, text and MP3 bytes without deleting anything.",
+    )
+    args = parser.parse_args()
+    print(json.dumps(measure_drafts() if args.measure_drafts else report()))

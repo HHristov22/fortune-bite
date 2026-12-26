@@ -36,10 +36,9 @@ def gmail(monkeypatch):
         yield connect
 
 
-@pytest.mark.parametrize("purpose", ["register", "login", "reset"])
-def test_gmail_codes(gmail, purpose):
+def test_gmail_reset_code(gmail):
     assert core.configured()
-    auth.send_code("member@example.test", "031415", purpose, PERSON)
+    auth.send_code("member@example.test", "031415", PERSON)
     assert gmail.call_args.args == ("smtp.gmail.com", 465)
     context = gmail.call_args.kwargs["context"]
     assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
@@ -54,7 +53,7 @@ def test_gmail_codes(gmail, purpose):
         assert "031415" in body and "Христо" in body and "10 минути" in body
         assert "споделяй" not in body and "123456" not in body
     assert "031415" not in wire["Subject"]
-    assert ("смяна на паролата" in wire["Subject"]) == (purpose == "reset")
+    assert "смяна на паролата" in wire["Subject"]
     images = [part for part in wire.walk() if part.get_content_maintype() == "image"]
     assert len(images) == 3
     assert all(
@@ -71,7 +70,7 @@ def test_gmail_codes(gmail, purpose):
 
 def test_gmail_status_with_old_resend_settings(gmail):
     with patch.object(main, "engine") as db:
-        db.connect.return_value.__enter__.return_value.scalar.return_value = "0013"
+        db.connect.return_value.__enter__.return_value.scalar.return_value = "0015"
         assert main.status() == {"database": True, "mail": "configured"}
 
 
@@ -80,11 +79,11 @@ def test_missing_credentials_do_not_disable_existing_sessions(gmail, monkeypatch
     assert not core.configured()
     assert core.configured(require_mail=False)
     with patch.object(main, "engine") as db:
-        db.connect.return_value.__enter__.return_value.scalar.return_value = "0013"
+        db.connect.return_value.__enter__.return_value.scalar.return_value = "0015"
         assert main.ready() == {"ready": True}
         assert main.status() == {"database": True, "mail": "unavailable"}
     with pytest.raises(RuntimeError):
-        auth.send_code("member@example.test", "123456", "register", PERSON)
+        auth.send_code("member@example.test", "123456", PERSON)
     gmail.assert_not_called()
 
 
@@ -95,7 +94,7 @@ def test_never_retry_on_resend(gmail):
         patch("mail_delivery.httpx.post") as resend,
         pytest.raises(smtplib.SMTPAuthenticationError),
     ):
-        auth.send_code("member@example.test", "123456", "login", PERSON)
+        auth.send_code("member@example.test", "123456", PERSON)
     smtp.send_message.assert_not_called()
     resend.assert_not_called()
 
@@ -109,15 +108,15 @@ def test_cloud_preview_allowlist(gmail, monkeypatch, backend):
     monkeypatch.setenv("PREVIEW_RECIPIENTS", "member@example.test")
     assert cloud_mail_ready()
     with patch("mail_delivery.httpx.post") as resend:
-        auth.send_code("other@example.test", "123456", "register", PERSON)
+        auth.send_code("other@example.test", "123456", PERSON)
         gmail.assert_not_called()
         resend.assert_not_called()
-        auth.send_code("member@example.test", "123456", "register", PERSON)
+        auth.send_code("member@example.test", "123456", PERSON)
         assert gmail.called == (backend == "gmail")
         assert resend.called == (backend == "resend")
         if resend.called:
             payload = resend.call_args.kwargs["json"]
-            assert "Христо, пазим ти парче!" in payload["html"]
+            assert "Христо, въведи кода" in payload["html"]
             assert "123456" in payload["text"]
             assert len(payload["attachments"]) == 3
             for image in payload["attachments"]:
@@ -127,9 +126,7 @@ def test_cloud_preview_allowlist(gmail, monkeypatch, backend):
 
 def test_local_environment_never_uses_cloud(gmail):
     with pytest.raises(RuntimeError):
-        deliver(
-            "member@example.test", code_letter("123456", "register", PERSON), local=True
-        )
+        deliver("member@example.test", code_letter("123456", PERSON), local=True)
     gmail.assert_not_called()
 
 
@@ -176,12 +173,12 @@ def test_all_avatar_ids_match_picker():
     originals = sorted((ASSETS.parents[1] / "web/src/avatars").glob("*.png"))
     assert len(originals) == 20
     for i, avatar in enumerate(originals, start=1):
-        letter = code_letter("011111", "register", Recipient("Иван", i))
+        letter = code_letter("011111", Recipient("Иван", i))
         assert avatar.read_bytes() in letter.images.values()
 
 
 def test_name_escaped_in_email():
     name = "O'Neil <b> &"
-    letter = code_letter("012345", "register", Recipient(name, 1))
+    letter = code_letter("012345", Recipient(name, 1))
     assert name in letter.text and name not in letter.html
     assert "O&#x27;Neil &lt;b&gt; &amp;" in letter.html

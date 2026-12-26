@@ -95,11 +95,9 @@ function Choices({
 
 export function ChangeWriters({
   event: e,
-  userId,
   close,
 }: {
   event: Management;
-  userId: string;
   close: () => void;
 }) {
   const { rules, field, valid } = useWriters(e);
@@ -114,7 +112,7 @@ export function ChangeWriters({
       void client.cancelQueries({ queryKey });
       client.setQueryData<Management>(queryKey, (current) =>
         current && saved.version >= current.version
-          ? { ...current, ...saved, ...rules, writing_host_id: userId }
+          ? { ...current, ...saved, ...rules }
           : current,
       );
       close();

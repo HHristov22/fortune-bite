@@ -1219,10 +1219,6 @@ export interface components {
             name?: string | null;
             /** Kind */
             kind?: ("family" | "friends" | "community") | null;
-            /** Default Target Count */
-            default_target_count?: number | null;
-            /** Default Source Mode */
-            default_source_mode?: ("manual" | "builtin" | "mixed") | null;
             /** Default Voice Id */
             default_voice_id?: string | null;
         };
@@ -1380,17 +1376,6 @@ export interface components {
              * @enum {string}
              */
             kind: "family" | "friends" | "community";
-            /**
-             * Default Target Count
-             * @default 12
-             */
-            default_target_count: number;
-            /**
-             * Default Source Mode
-             * @default mixed
-             * @enum {string}
-             */
-            default_source_mode: "manual" | "builtin" | "mixed";
             /**
              * Default Voice Id
              * @default lora
@@ -1594,11 +1579,6 @@ export interface components {
              * @enum {string}
              */
             writer_mode: "self" | "all" | "selected";
-            /**
-             * Writing Host Id
-             * Format: uuid
-             */
-            writing_host_id: string;
             /** Writer Ids */
             writer_ids: string[];
             /** Member Count */
@@ -1694,17 +1674,6 @@ export interface components {
              * @enum {string}
              */
             kind: "family" | "friends" | "community";
-            /**
-             * Default Target Count
-             * @default 12
-             */
-            default_target_count: number;
-            /**
-             * Default Source Mode
-             * @default mixed
-             * @enum {string}
-             */
-            default_source_mode: "manual" | "builtin" | "mixed";
             /**
              * Default Voice Id
              * @default lora
@@ -1938,17 +1907,6 @@ export interface components {
              * @enum {string}
              */
             kind: "family" | "friends" | "community";
-            /**
-             * Default Target Count
-             * @default 12
-             */
-            default_target_count: number;
-            /**
-             * Default Source Mode
-             * @default mixed
-             * @enum {string}
-             */
-            default_source_mode: "manual" | "builtin" | "mixed";
             /**
              * Default Voice Id
              * @default lora

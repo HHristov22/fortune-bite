@@ -29,9 +29,7 @@ def loaded():
 def party():
     with household(events.router, draws.router) as (clients, users):
         host = clients["maria"]
-        group = host.post(
-            "/groups", json={"name": "Христови", "default_target_count": 4}
-        ).json()
+        group = host.post("/groups", json={"name": "Христови"}).json()
         for actor in ["hristo", "yana", "guest", "outsider"]:
             assert (
                 clients[actor]
@@ -92,11 +90,7 @@ def remove_member(party, actor):
 def test_mixed_and_visibility(party):
     clients, ids, group, path = party
     host, member, friend = clients["maria"], clients["hristo"], clients["yana"]
-    check(
-        host.patch(
-            group, json={"default_target_count": 10, "default_voice_id": "yavor"}
-        )
-    )
+    check(host.patch(group, json={"default_voice_id": "yavor"}))
     details = check(host.get(path + "/manage"))
     assert details["target_count"] == 0 and details["voice_id"] == "lora"
     assert details["member_count"] == 5 and details["drawn_count"] == 0
@@ -192,6 +186,47 @@ def writers(host, path, mode, ids=None):
             "expected_version": version(host, path),
         },
     )
+
+
+def test_source_mode_follows_actual_texts_and_audit_is_selective(party):
+    _, ids, group, path = party
+    host = start(party, writers={"writer_mode": "all"})
+    details = check(host.get(path + "/manage"))
+    assert "writing_host_id" not in details
+    assert details["source_mode"] == "mixed" and details["count"] == 0
+    selected = [ids["maria"], ids["hristo"]]
+    check(writers(host, path, "selected", selected))
+    check(writers(host, path, "selected", selected[::-1]))
+    assert check(write(host, path, "Здраве!"), 201)["source_mode"] == "manual"
+    manual = check(host.get(path + "/manage"))["fortunes"][0]
+    assert check(action(host, path, "fill-builtin"))["source_mode"] == "mixed"
+    remaining = check(
+        host.delete(path + "/fortunes/" + manual["id"], headers={"If-Match": "1"})
+    )
+    assert remaining["source_mode"] == "builtin" and remaining["count"] == 1
+    assert check(host.get(group + "/events"))[0]["source_mode"] == "builtin"
+    check(action(host, path, "prepare"))
+    check(action(host, path, "publish"))
+    check(action(host, path, "close"))
+    with core.engine.connect() as conn:
+        actions = conn.scalars(
+            text("SELECT action FROM audit_log WHERE event_id=:event ORDER BY id"),
+            {"event": details["id"]},
+        ).all()
+    assert actions == ["event.writers", "event.writers", "fortune.remove"]
+
+
+def test_self_writing_follows_active_owner_not_legacy_creator(party):
+    clients, ids, _, path = party
+    host = start(party)
+    event = check(host.get(path + "/manage"))
+    with core.engine.begin() as conn:
+        conn.execute(
+            text("UPDATE events SET created_by=:former_admin WHERE id=:event"),
+            {"event": event["id"], "former_admin": ids["hristo"]},
+        )
+    assert write(clients["hristo"], path, "Бивш администратор").status_code == 403
+    check(write(host, path, "Само Чорбаджията"), 201)
 
 
 def test_last_slot(party):
@@ -672,3 +707,53 @@ def test_create_and_collect_is_atomic(party):
     assert check(clients["yana"].get("/events/" + created["id"] + "/contributions/me"))[
         "can_add"
     ]
+
+
+def test_expired_draft_report_measures_without_deleting(party, monkeypatch, tmp_path):
+    import audio_store
+    import housekeeping
+
+    monkeypatch.setenv("AUDIO_DIR", str(tmp_path))
+    monkeypatch.setenv("STORAGE_BACKEND", "local")
+    assert audio_store.local()
+    path = party[-1]
+    host = start(party)
+    check(write(host, path, "Успех!"), 201)
+    keys = [str(uuid4()) for _ in range(3)]
+    audio_store.put(keys[0], b"private-test")
+    # Second object is absent and the third cannot be inspected.
+    original_size = audio_store.size
+
+    def size(key):
+        if key == keys[2]:
+            raise PermissionError
+        return original_size(key)
+
+    monkeypatch.setattr(audio_store, "size", size)
+    before = housekeeping.measure_drafts()
+    with core.engine.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO audio_assets(event_id,fortune_id,fingerprint,status,object_key,duration_ms)
+          SELECT event_id,id,:fingerprint,'obsolete',:key,100 FROM fortunes WHERE event_id=:e"""),
+            [
+                {"e": path.split("/")[-1], "fingerprint": key, "key": key}
+                for key in keys
+            ],
+        )
+        conn.execute(
+            text("UPDATE events SET ends_at=now() WHERE id=:e"),
+            {"e": path.split("/")[-1]},
+        )
+    measured = housekeeping.measure_drafts()
+    assert {k: v - before[k] for k, v in measured.items()} == {
+        "drafts": 1,
+        "fortunes": 1,
+        "text_bytes": len("Успех!".encode()),
+        "recordings": 3,
+        "measured_audio_bytes": 12,
+        "missing": 1,
+        "unavailable": 1,
+    }
+    assert housekeeping.report()["expired_unpublished"] == measured["drafts"]
+    assert check(host.get(path + "/manage"))["fortunes"][0]["display_text"] == "Успех!"
+    assert audio_store.size(keys[0]) == 12

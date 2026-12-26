@@ -3,11 +3,20 @@
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from sqlalchemy.exc import IntegrityError
 
 import core
-from migrations.versions import membership, table_access
+from migrations.versions import (
+    account_recovery,
+    membership,
+    passwords,
+    prepare_simplification,
+    simplify_data,
+    table_access,
+)
 
 
 def test_existing_draws_and_memories_survive_replacing_lists():
@@ -68,6 +77,18 @@ def test_existing_draws_and_memories_survive_replacing_lists():
                 FROM memberships WHERE role='owner';
         """)
         with Operations.context(MigrationContext.configure(conn)):
+            passwords.upgrade()
+            account_recovery.upgrade()
+            conn.exec_driver_sql("""
+                INSERT INTO otp_challenges(email,purpose,code_digest,expires_at)
+                VALUES ('member@example.test','login','old',now()+interval '1 minute');
+                INSERT INTO otp_challenges(email,purpose,code_digest,expires_at,reset_user_id)
+                SELECT email,'reset','current',now()+interval '10 minutes',id
+                FROM users WHERE username='abc0001';
+                INSERT INTO sessions(user_id,token_digest,csrf_digest,expires_at)
+                SELECT id,'session','csrf',now()+interval '168 hours'
+                FROM users WHERE username='abc0001';
+            """)
             table_access.upgrade()
         assert conn.exec_driver_sql("select count(email) from users").scalar() == 2
         assert (
@@ -86,6 +107,38 @@ def test_existing_draws_and_memories_survive_replacing_lists():
             "select writing_host_id=created_by from events where title='Коледа'"
         ).scalar()
         assert conn.exec_driver_sql("select * from personal_fortunes").all() == before
+        with Operations.context(MigrationContext.configure(conn)):
+            # An old code must block the transition, never be treated as a reset.
+            with pytest.raises(IntegrityError), conn.begin_nested():
+                prepare_simplification.upgrade()
+            conn.exec_driver_sql(
+                "DELETE FROM otp_challenges WHERE purpose='login' AND revoked_at IS NOT NULL"
+            )
+            prepare_simplification.upgrade()
+            simplify_data.upgrade()
+        assert (
+            conn.exec_driver_sql(
+                "select count(*) from sessions where revoked_at is null"
+            ).scalar()
+            == 1
+        )
+        assert (
+            conn.exec_driver_sql(
+                "select count(*) from otp_challenges where reset_user_id is not null and code_digest='current' and revoked_at is null"
+            ).scalar()
+            == 1
+        )
+        with pytest.raises(IntegrityError), conn.begin_nested():
+            conn.exec_driver_sql("""INSERT INTO otp_challenges(email,code_digest,expires_at,reset_user_id)
+                SELECT email,'second',expires_at,reset_user_id FROM otp_challenges""")
+        assert conn.exec_driver_sql("select * from personal_fortunes").all() == before
+        assert (
+            conn.exec_driver_sql("""SELECT count(*) FROM information_schema.columns
+            WHERE table_schema=current_schema() AND column_name IN
+            ('source_mode','writing_host_id','last_active_at','default_target_count','default_source_mode','purpose')
+            AND table_name IN ('groups','users','events','otp_challenges')""").scalar()
+            == 0
+        )
         conn.exec_driver_sql("""
             INSERT INTO draws(event_id,user_id,fortune_id)
                 SELECT event_id,author_id,id FROM fortunes WHERE display_text='b';

@@ -31,6 +31,8 @@ from core import (
     local,
 )
 
+SUPPORTED_REVISIONS = {"0014", "0015"}
+
 app = FastAPI(
     title="FortuneBite",
     version="1.0",
@@ -137,7 +139,7 @@ def ready():
     with engine.connect() as conn:
         if conn.scalar(
             text("SELECT version_num FROM alembic_version")
-        ) != "0013" or not configured(require_mail=False):
+        ) not in SUPPORTED_REVISIONS or not configured(require_mail=False):
             fail(503, "not_ready", "Услугата не е готова.")
     return {"ready": True}
 
@@ -147,7 +149,7 @@ def status():
     with engine.connect() as conn:
         return {
             "database": conn.scalar(text("select version_num from alembic_version"))
-            == "0013",
+            in SUPPORTED_REVISIONS,
             "mail": "unavailable"
             if not configured()
             else (

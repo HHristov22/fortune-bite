@@ -1,4 +1,4 @@
--- Run as one read-only query on schema 0013. Return counts only.
+-- Run as one read-only query on schemas 0013–0015. Return counts only.
 WITH owners AS (
     SELECT g.id, g.archived_at,
            count(*) FILTER (WHERE m.role='owner' AND u.disabled_at IS NULL) AS owners,
@@ -31,6 +31,8 @@ LEFT JOIN draws d ON d.id=p.draw_id
 WHERE u.disabled_at IS NOT NULL OR a.disabled_at IS NOT NULL OR d.hidden_at IS NOT NULL
 UNION ALL SELECT 'active_sessions_for_disabled_users', count(*) FROM sessions s JOIN users u ON u.id=s.user_id
 WHERE u.disabled_at IS NOT NULL AND s.revoked_at IS NULL AND s.expires_at>now()
+UNION ALL SELECT 'expired_unpublished', count(*) FROM events
+WHERE status IN ('draft','collecting','preparing','ready') AND ends_at<=now()
 UNION ALL SELECT 'unpublished_over_90_days', count(*) FROM events
 WHERE status IN ('draft','collecting','preparing','ready') AND created_at<now()-interval '90 days'
 UNION ALL SELECT 'past_purge_deadline', count(*) FROM events

@@ -75,6 +75,9 @@ test("three independent members", async ({ browser }) => {
   await link(m, "Нова баница").click();
   await m.getByLabel("За какъв повод?").fill("Нова година");
   await expect(voice).toHaveValue("yavor");
+  await expect(
+    m.getByText(/неподнесената баница остава заключена/),
+  ).toBeVisible();
   const notice = m.getByText(/Външна услуга озвучава/);
   await expect(notice).toBeVisible();
   if (!audio) {

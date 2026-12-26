@@ -129,6 +129,7 @@ export function EventList({ base, host }: { base: string; host: boolean }) {
 }
 
 function EventCard({ event: e, host }: { event: Celebration; host: boolean }) {
+  const expiredDraft = e.read_only && e.status !== "closed";
   return (
     <article className="card event-card">
       {(e.status === "open" || e.status === "scheduled") && (
@@ -142,8 +143,8 @@ function EventCard({ event: e, host }: { event: Celebration; host: boolean }) {
               : e.failed
                 ? "Липсват записи"
                 : "Останаха само трохи!"
-            : e.read_only
-              ? labels.closed
+            : e.read_only && e.status !== "closed"
+              ? "Срокът изтече"
               : labels[e.status]}
         </span>
         <h3>{e.title}</h3>
@@ -155,6 +156,12 @@ function EventCard({ event: e, host }: { event: Celebration; host: boolean }) {
         )}
         <StockNotice event={e} />
         <Schedule event={e} />
+        {host && expiredDraft && (
+          <p>
+            Баницата остана неподнесена. Можеш да прегледаш черновата, но вече
+            не можеш да я променяш.
+          </p>
+        )}
       </div>
       <div className="row">
         {host && !e.read_only && (
@@ -164,7 +171,10 @@ function EventCard({ event: e, host }: { event: Celebration; host: boolean }) {
           </Link>
         )}
         {(e.status !== "draft" || e.read_only) && (
-          <Link className="btn" to={"/events/" + e.id}>
+          <Link
+            className="btn"
+            to={"/events/" + e.id + (host && expiredDraft ? "/manage" : "")}
+          >
             {e.status === "closed" ? "Виж късметите" : "Отвори"}
             <ArrowRight />
           </Link>
@@ -487,7 +497,7 @@ function Writings({
     </section>
   );
 }
-function Controls({ event: e, userId }: { event: Management; userId: string }) {
+function Controls({ event: e }: { event: Management }) {
   const base = "/events/" + e.id;
   const action = useAction(({ path, body }: { path: string; body?: object }) =>
     api(base + "/" + path, "POST", { expected_version: e.version, ...body }),
@@ -528,11 +538,7 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
             Кой добавя? · {writers}
           </button>
           {permissions && (
-            <ChangeWriters
-              event={e}
-              userId={userId}
-              close={() => showPermissions(false)}
-            />
+            <ChangeWriters event={e} close={() => showPermissions(false)} />
           )}
           <AddFortunes event={e} />
         </>
@@ -656,8 +662,8 @@ function Heading({ event: e }: { event: Celebration }) {
         <span className="badge">
           {e.status === "open" && !e.remaining
             ? "Няма готови парчета"
-            : e.read_only
-              ? labels.closed
+            : e.read_only && e.status !== "closed"
+              ? "Срокът изтече"
               : labels[e.status]}
         </span>
       </div>
@@ -681,7 +687,7 @@ export function Manage({ userId }: { userId: string }) {
         </Suspense>
       ) : (
         <div className="columns">
-          <Controls event={e} userId={userId} />
+          <Controls event={e} />
           <Writings key={e.status} event={e} userId={userId} />
         </div>
       )}

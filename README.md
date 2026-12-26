@@ -25,9 +25,11 @@
 
 ## Работна среда
 
+За чиста тестова база използвай схема 0015. Преходът от Production 0013 минава през 0014 и изисква отделно одобрение. [Стъпки за миграция](docs/DEPLOYMENT.md).
+
 Внедряването започва само от одобрен commit в `main`. Виж [настройките](docs/DEPLOYMENT.md) и [прегледа на 22-те таблици](docs/TABLE-REVIEW.md).
 
-[Production](https://fortune-bite.vercel.app) използва Vercel Services, Neon и частно S3 хранилище. За възстановяване на стар профил с имейл се избира един доставчик, Resend или Gmail. Виж [примерите с име и аватар](docs/email/preview.html) и [настройките за изпращане на кодове](docs/MANUAL-ACTIONS.md). Няма постоянна локална база. Виж [прегледа на данните и сроковете](docs/DATA-REVIEW.md).
+[Production](https://fortune-bite.vercel.app) използва Vercel Services, Neon и частно S3 хранилище. За възстановяване на стар профил с имейл се избира един доставчик, Resend или Gmail. Виж [примера с име и аватар](docs/email/preview.html) и [настройките за изпращане на кодове](docs/MANUAL-ACTIONS.md). Няма постоянна локална база. Виж [прегледа на данните и сроковете](docs/DATA-REVIEW.md).
 
 ## Изолиран тестов старт
 Използвай Python 3.12, uv, Node 24 или 26, npm и Docker Compose. За тестовете на звука е нужен FFmpeg. В корена изпълни

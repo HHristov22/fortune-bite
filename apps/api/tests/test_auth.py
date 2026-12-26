@@ -1,5 +1,6 @@
 import re
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from hashlib import sha256
 from uuid import uuid4
 
@@ -7,7 +8,7 @@ import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from core import engine, local, origin
+from core import digest, engine, local, origin
 from mail_template import ASSETS
 from main import app
 
@@ -15,12 +16,14 @@ names = dict(
     first_name="Христо", middle_name="Кирилов", last_name="Христов", avatar_id=20
 )
 base = "/api/v1"
+# Keep the real IP limiter shared within a run, independent of previous runs.
+test_host = f"{uuid4().hex}.example.test"
 password = "12345678"
 
 
 def client():
     assert local
-    return TestClient(app, headers={"Origin": origin})
+    return TestClient(app, headers={"Origin": origin}, client=(test_host, 50000))
 
 
 def check_letter(message, avatar_id):
@@ -254,52 +257,72 @@ def test_concurrent_name_collision(monkeypatch):
             remove_fixture(profile)
 
 
-def test_sliding_168_hours_then_direct_login():
-    c, profile = register_account()
-    params = {"e": profile["username"]}
-    c.headers.pop("X-CSRF-Token")
-    headers = {"X-CSRF-Token": c.cookies["csrf"]}
+def test_sliding_168_hours_per_device_then_direct_login():
+    first, profile = register_account()
+    second = client()
+    first.headers.pop("X-CSRF-Token")
+    headers = {"X-CSRF-Token": first.cookies["csrf"]}
 
-    def age(hours):
+    def timestamps(device):
+        with engine.connect() as conn:
+            return conn.execute(
+                text("""SELECT last_seen_at,expires_at FROM sessions
+                WHERE token_digest=:token AND user_id=:id"""),
+                {"token": digest(device.cookies["session"]), "id": profile["id"]},
+            ).one()
+
+    def age(device, seconds_left):
         with engine.begin() as conn:
             conn.execute(
-                text(
-                    """UPDATE users SET last_active_at=now()-:h*interval '1 hour' WHERE username=:e"""
-                ),
-                {**params, "h": hours},
-            )
-            conn.execute(
-                text("""UPDATE sessions s SET created_at=now()-interval '45 days',
-             last_seen_at=u.last_active_at, expires_at=u.last_active_at+interval '168 hours'
-             FROM users u WHERE s.user_id=u.id AND u.username=:e"""),
-                params,
+                text("""UPDATE sessions SET created_at=now()-interval '45 days',
+                  last_seen_at=now()-interval '168 hours'+:remaining*interval '1 second',
+                  expires_at=now()+:remaining*interval '1 second'
+                WHERE token_digest=:token AND user_id=:id"""),
+                {
+                    "token": digest(device.cookies["session"]),
+                    "id": profile["id"],
+                    "remaining": seconds_left,
+                },
             )
 
+    def account_version():
+        with engine.connect() as conn:
+            return conn.scalar(text("SELECT xmin FROM users WHERE id=:id"), profile)
+
     try:
-        age(167)
-        assert c.get(base + "/me").status_code == 200
-        assert c.get(base + "/invitations").status_code == 200
-        with engine.connect() as conn:
-            assert conn.scalar(
-                text(
-                    "select last_active_at<now()-interval '166 hours' from users where username=:e"
-                ),
-                params,
-            )
-        assert c.post(base + "/auth/activity").status_code == 403
-        assert c.post(base + "/auth/activity", headers=headers).status_code == 204
-        with engine.connect() as conn:
-            assert conn.scalar(
-                text("""select s.expires_at=s.last_seen_at+interval '168 hours'
-            and s.last_seen_at=u.last_active_at and s.last_seen_at>now()-interval '1 minute'
-            from sessions s join users u on u.id=s.user_id where username=:e"""),
-                params,
-            )
-        age(168)
-        assert c.get(base + "/me").status_code == 401
-        assert c.post(base + "/auth/activity", headers=headers).status_code == 401
-        assert login(c, profile["username"]).status_code == 200
-        assert c.get(base + "/me").status_code == 200
+        version = account_version()
+        assert login(second, profile["username"]).status_code == 200
+        for device in first, second:
+            seen, expires = timestamps(device)
+            assert expires - seen == timedelta(hours=168)
+            age(device, 60)
+
+        before = timestamps(first)
+        untouched = timestamps(second)
+        assert first.get(base + "/me").status_code == 200
+        assert first.get(base + "/invitations").status_code == 200
+        assert first.post(base + "/auth/activity").status_code == 403
+        assert timestamps(first) == before
+
+        assert first.post(base + "/auth/activity", headers=headers).status_code == 204
+        seen, expires = timestamps(first)
+        assert seen > before.last_seen_at + timedelta(hours=167)
+        assert expires - seen == timedelta(hours=168)
+        assert timestamps(second) == untouched
+        assert account_version() == version
+
+        age(second, 0)
+        assert second.get(base + "/me").status_code == 401
+        assert (
+            second.post(
+                base + "/auth/activity",
+                headers={"X-CSRF-Token": second.cookies["csrf"]},
+            ).status_code
+            == 401
+        )
+        assert first.get(base + "/me").status_code == 200
+        assert login(second, profile["username"]).status_code == 200
+        assert second.get(base + "/me").status_code == 200
     finally:
         remove_fixture(profile)
 
@@ -497,8 +520,8 @@ def test_delete_account_ownership_and_author_privacy():
     u = {"u": profile["id"], "email": profile["email"]}
     copy = client()
     copy.cookies.update(c.cookies)
-    db_group = """INSERT INTO groups(name,default_voice_id,default_source_mode,default_target_count)
-    VALUES ('Тест','lora','mixed',1) RETURNING id"""
+    db_group = """INSERT INTO groups(name,default_voice_id)
+    VALUES ('Тест','lora') RETURNING id"""
     try:
         with engine.begin() as conn:
             u["g"] = conn.scalar(text(db_group))
@@ -510,8 +533,8 @@ def test_delete_account_ownership_and_author_privacy():
             )
             u["e"] = conn.scalar(
                 text("""
-                INSERT INTO events(group_id,created_by,title,target_count,source_mode,voice_id,model_revision)
-                VALUES(:g,:u,'Тест',1,'mixed','lora','unprepared') RETURNING id
+                INSERT INTO events(group_id,created_by,title,target_count,voice_id,model_revision)
+                VALUES(:g,:u,'Тест',1,'lora','unprepared') RETURNING id
             """),
                 u,
             )
@@ -573,7 +596,7 @@ def test_delete_account_ownership_and_author_privacy():
         with engine.begin() as conn:
             assert conn.scalar(
                 text("""SELECT disabled_at IS NOT NULL AND password_hash IS NULL
-              AND last_active_at IS NULL AND username='deleted-'||id::text
+              AND username='deleted-'||id::text
               AND first_name='Изтрит' AND email IS NULL AND recovery_key_digest IS NULL FROM users WHERE id=:u"""),
                 u,
             )

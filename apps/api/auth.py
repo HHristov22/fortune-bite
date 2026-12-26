@@ -2,7 +2,6 @@ import hmac
 import logging
 import secrets
 import smtplib
-from datetime import timedelta
 from uuid import UUID, uuid4
 
 import httpx
@@ -11,7 +10,7 @@ from argon2.exceptions import VerifyMismatchError
 from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, BackgroundTasks, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from core import DB, User, configured, digest, engine, env, fail, limit, local, prefix
@@ -106,13 +105,13 @@ class Profile(Identity):
     email: str | None
 
 
-def send_code(email, code, purpose, recipient: Recipient):
-    deliver(email, code_letter(code, purpose, recipient), local=local)
+def send_code(email, code, recipient: Recipient):
+    deliver(email, code_letter(code, recipient), local=local)
 
 
-def signature(cid, purpose, code):
+def signature(cid, code):
     return hmac.digest(
-        env["OTP_PEPPER"].encode(), f"{cid}:{purpose}:{code}".encode(), "sha256"
+        env["OTP_PEPPER"].encode(), f"{cid}:reset:{code}".encode(), "sha256"
     )
 
 
@@ -126,7 +125,7 @@ def deliver_reset(email, code, cid, recipient: Recipient):
     # Avoid exposing mail transport latency, delivery failures or recipients
     # to the anonymous caller. Only this one-time code is revoked on failure.
     try:
-        send_code(email, code, "reset", recipient)
+        send_code(email, code, recipient)
     except (OSError, smtplib.SMTPException, httpx.HTTPError, RuntimeError, KeyError):
         logging.getLogger("uvicorn.error").warning("password_reset_delivery_failed")
         with engine.begin() as conn:
@@ -153,7 +152,7 @@ def reset_start(
     limit(db, "reset:" + email, 1, 60)
     cid = uuid4()
     code = f"{secrets.randbelow(1000000):06d}"
-    params = dict(email=email, cid=cid, sig=signature(cid, "reset", code))
+    params = dict(email=email, cid=cid, sig=signature(cid, code))
     db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:email,0))"), params)
     account = db.execute(
         text(
@@ -164,13 +163,13 @@ def reset_start(
     if not account:
         return Challenge(challenge_id=cid)
     db.execute(
-        text("""UPDATE otp_challenges SET revoked_at=now() WHERE email=:email AND purpose='reset'
+        text("""UPDATE otp_challenges SET revoked_at=now() WHERE email=:email
         AND consumed_at IS NULL AND revoked_at IS NULL"""),
         params,
     )
     db.execute(
-        text("""INSERT INTO otp_challenges(id,email,purpose,code_digest,expires_at,reset_user_id)
-        VALUES(:cid,:email,'reset',:sig,now()+interval '10 minutes',:reset_user_id)"""),
+        text("""INSERT INTO otp_challenges(id,email,code_digest,expires_at,reset_user_id)
+        VALUES(:cid,:email,:sig,now()+interval '10 minutes',:reset_user_id)"""),
         {**params, "reset_user_id": account.id},
     )
     db.commit()
@@ -193,12 +192,12 @@ def reset_verify(
     limit(db, "verify:" + ip(request), 120, 600)
     params = {"id": data.challenge_id}
     row = db.execute(
-        text("""SELECT email,code_digest,reset_user_id FROM otp_challenges WHERE id=:id AND purpose='reset'
+        text("""SELECT email,code_digest,reset_user_id FROM otp_challenges WHERE id=:id
         AND revoked_at IS NULL AND consumed_at IS NULL AND attempts<5 AND expires_at>clock_timestamp() FOR UPDATE"""),
         params,
     ).first()
     if not row or not secrets.compare_digest(
-        row.code_digest, signature(data.challenge_id, "reset", data.code)
+        row.code_digest, signature(data.challenge_id, data.code)
     ):
         if row:
             db.execute(
@@ -351,16 +350,19 @@ def reset_credentials(db, request, response, account, password):
 
 
 def issue_session(db, request, response, account):
-    account.last_active_at = db.scalar(text("SELECT clock_timestamp()"))
     if request.state.user:
         revoke(db, request.state.user)
     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-    db.add(
-        LoginSession(
+    # One database statement fixes both timestamps, even across a DST change.
+    seen = func.statement_timestamp()
+    db.execute(
+        insert(LoginSession).values(
             user_id=account.id,
             token_digest=digest(token),
             csrf_digest=digest(csrf),
-            expires_at=account.last_active_at + timedelta(seconds=IDLE_SECONDS),
+            created_at=seen,
+            last_seen_at=seen,
+            expires_at=seen + text("interval '168 hours'"),
         )
     )
     cookies(response, token, csrf)
@@ -381,22 +383,18 @@ def cookies(response, token, csrf):
 
 @router.post("/auth/activity", status_code=204)
 def activity(request: Request, response: Response, user: User, db: DB):
-    db.execute(text("SELECT id FROM users WHERE id=:u FOR UPDATE"), {"u": user["id"]})
+    # An older request may acquire the session lock after a newer one.
     seen = db.scalar(
-        text("""UPDATE sessions SET last_seen_at=statement_timestamp(),
-      expires_at=statement_timestamp()+interval '168 hours'
-      WHERE id=:s AND revoked_at IS NULL AND expires_at>clock_timestamp()
-      AND last_seen_at>clock_timestamp()-interval '168 hours' RETURNING last_seen_at"""),
+        text("""UPDATE sessions SET
+          last_seen_at=greatest(last_seen_at,statement_timestamp()),
+          expires_at=greatest(last_seen_at,statement_timestamp())+interval '168 hours'
+        WHERE id=:s AND revoked_at IS NULL AND expires_at>clock_timestamp()
+          AND last_seen_at>clock_timestamp()-interval '168 hours'
+        RETURNING last_seen_at"""),
         {"s": user["session_id"]},
     )
     if not seen:
         fail(401, "expired", "Сесията ти изтече. Влез отново.")
-    db.execute(
-        text(
-            "UPDATE users SET last_active_at=greatest(last_active_at,:seen) WHERE id=:u"
-        ),
-        {"seen": seen, "u": user["id"]},
-    )
     cookies(
         response, request.cookies[prefix + "session"], request.cookies[prefix + "csrf"]
     )
@@ -524,7 +522,7 @@ def delete_account(data: Password, user: User, db: DB, response: Response):
     # Preserve foreign keys held by historical draws without retaining credentials.
     db.execute(
         text("""
-        UPDATE users SET disabled_at=clock_timestamp(),last_active_at=NULL,
+        UPDATE users SET disabled_at=clock_timestamp(),
           username='deleted-'||id::text,email=NULL,recovery_key_digest=NULL,
           first_name='Изтрит',middle_name='—',last_name='профил',avatar_id=1,password_hash=NULL
         WHERE id=:u

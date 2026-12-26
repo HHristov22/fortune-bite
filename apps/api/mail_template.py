@@ -36,27 +36,16 @@ def artwork_ready() -> bool:
     return all((ASSETS / f"{name}.png").is_file() for name in names)
 
 
-def code_letter(code: str, purpose: str, recipient: Recipient) -> Letter:
+def code_letter(code: str, recipient: Recipient) -> Letter:
     name = recipient.first_name
-    if purpose == "register":
-        subject = "Потвърди имейла си във FortuneBite"
-        heading = f"{name}, пазим ти парче!"
-        instruction = (
-            "За да завършиш регистрацията си, въведи този код във FortuneBite."
-        )
-        notice = "Ако заявката не е от теб, можеш спокойно да пренебрегнеш писмото."
-    elif purpose == "login":
-        subject = "Код за вход във FortuneBite"
-        heading = f"{name}, отново заедно!"
-        instruction = "За да влезеш в профила си, въведи този код във FortuneBite."
-        notice = "Ако друг се опитва да влезе в профила ти, смени паролата си във FortuneBite."
-    elif purpose == "reset":
-        subject = "Код за смяна на паролата във FortuneBite"
-        heading = "Смяна на паролата"
-        instruction = f"{name}, въведи кода във FortuneBite, за да избереш нова парола за профила си."
-        notice = "Ако заявката не е от теб, пренебрегни писмото. Паролата ти ще остане същата."
-    else:
-        raise ValueError("Unsupported code purpose")
+    subject = "Код за смяна на паролата във FortuneBite"
+    heading = "Смяна на паролата"
+    instruction = (
+        f"{name}, въведи кода във FortuneBite, за да избереш нова парола за профила си."
+    )
+    notice = (
+        "Ако заявката не е от теб, пренебрегни писмото. Паролата ти ще остане същата."
+    )
 
     text = f"{heading}\n\n{instruction}\n\n{code}\n\nКодът важи 10 минути.\n\n{notice}"
     assets = {

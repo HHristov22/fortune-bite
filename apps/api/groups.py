@@ -17,10 +17,8 @@ from stock import STOCK_SQL
 
 router = APIRouter(tags=["groups"])
 Voice = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
-Mode = Literal["manual", "builtin", "mixed"]
 Kind = Literal["family", "friends", "community"]
 Role = Literal["owner", "member"]
-Target = Annotated[int, Field(strict=True, ge=1, le=200)]
 Name = Annotated[str, Field(min_length=1, max_length=100)]
 
 
@@ -37,16 +35,12 @@ class Input(BaseModel):
 class Settings(Input):
     name: Name
     kind: Kind = "family"
-    default_target_count: Target = 12
-    default_source_mode: Mode = "mixed"
     default_voice_id: Voice = "lora"
 
 
 class EditSettings(Input):
     name: Name | None = None
     kind: Kind | None = None
-    default_target_count: Target | None = None
-    default_source_mode: Mode | None = None
     default_voice_id: Voice | None = None
 
 
@@ -232,7 +226,7 @@ INBOX = """SELECT p.id,p.group_id,g.name AS group_name,s.username AS invited_by,
     JOIN users s ON s.id=p.invited_by
     WHERE p.user_id=:u AND p.status='pending' AND p.expires_at>clock_timestamp()
     AND g.archived_at IS NULL AND m.status='active' AND s.disabled_at IS NULL"""
-MY_GROUPS = f"""SELECT g.id,g.name,g.kind,g.default_target_count,g.default_source_mode,
+MY_GROUPS = f"""SELECT g.id,g.name,g.kind,
     g.default_voice_id,CASE WHEN m.role='owner' THEN 'owner' ELSE 'member' END AS role,(SELECT count(*) FROM ({INBOX}) inbox) AS invitation_count,
     (SELECT json_build_object('id',e.id,'title',e.title,'starts_at',e.starts_at,
         'total',s.total,'remaining',s.remaining,'pending',s.pending,'failed',s.failed,
@@ -357,8 +351,8 @@ def create_group(data: Settings, db: DB, user: User):
     check_voice(db, data.default_voice_id)
     g = one(
         db,
-        """INSERT INTO groups(name,kind,default_target_count,default_source_mode,default_voice_id)
-        VALUES(:name,:kind,:default_target_count,:default_source_mode,:default_voice_id)
+        """INSERT INTO groups(name,kind,default_voice_id)
+        VALUES(:name,:kind,:default_voice_id)
         RETURNING id""",
         **data.model_dump(),
     ).id
@@ -377,13 +371,10 @@ def update_group(g: UUID, data: EditSettings, db: DB, user: User):
         check_voice(db, data.default_voice_id)
     db.execute(
         text("""UPDATE groups SET name=coalesce(:name,name),kind=coalesce(:kind,kind),
-        default_voice_id=coalesce(:default_voice_id,default_voice_id),
-        default_target_count=coalesce(:default_target_count,default_target_count),
-        default_source_mode=coalesce(:default_source_mode,default_source_mode)
+        default_voice_id=coalesce(:default_voice_id,default_voice_id)
         WHERE id=:g"""),
         dict(g=g, **data.model_dump()),
     )
-    audit(db, g, user["id"], "group.update")
     return get_group(g, db, user)
 
 
@@ -634,7 +625,8 @@ def respond(db, i, u, accept):
         text("UPDATE personal_invites SET status=:status WHERE id=:i"),
         {"i": i, "status": status},
     )
-    audit(db, g, u, "invitation." + status)
+    if accept:
+        audit(db, g, u, "invitation.accepted")
     return g
 
 

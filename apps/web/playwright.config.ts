@@ -9,7 +9,10 @@ export default defineConfig({
     use: { browserName: name as "chromium" | "firefox" | "webkit" },
   })),
   webServer: {
-    command: "npm run dev",
+    command:
+      process.env.E2E_DOCKER === "1"
+        ? "npm run build && npx vite preview --port 5189 --strictPort"
+        : "npm run dev",
     url: "http://localhost:5189",
     reuseExistingServer: true,
   },

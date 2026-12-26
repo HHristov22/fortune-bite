@@ -73,8 +73,8 @@ def fixture():
             ],
         )
         c.execute(
-            text("""INSERT INTO groups(id,name,default_voice_id,default_source_mode,default_target_count)
-        VALUES(:g,'Проверка','lora','manual',100)"""),
+            text("""INSERT INTO groups(id,name,default_voice_id)
+        VALUES(:g,'Проверка','lora')"""),
             {"g": g},
         )
         c.execute(
@@ -87,8 +87,8 @@ def fixture():
         for e in events:
             p = dict(g=g, u=ids[0], e=e)
             c.execute(
-                text("""INSERT INTO events(id,group_id,created_by,title,target_count,source_mode,status,starts_at,ends_at,voice_id,model_revision,audio_mode)
-            VALUES(:e,:g,:u,'Празник',100,'manual','scheduled',now()-interval '1 minute',now()+interval '1 hour','lora','test','text_only')"""),
+                text("""INSERT INTO events(id,group_id,created_by,title,target_count,status,starts_at,ends_at,voice_id,model_revision,audio_mode)
+            VALUES(:e,:g,:u,'Празник',100,'scheduled',now()-interval '1 minute',now()+interval '1 hour','lora','test','text_only')"""),
                 p,
             )
             c.execute(
