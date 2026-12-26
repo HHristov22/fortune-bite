@@ -1,11 +1,11 @@
 import type { components } from "./api/generated/types";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { ArrowRight, MailCheck, X } from "lucide-react";
+import { ArrowRight, X } from "lucide-react";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { api, ApiError, client, useData } from "./api";
+import { api, client } from "./api";
 import { PasswordField } from "./PasswordField";
 import { Feedback } from "./ui";
 import { AvatarPicker } from "./Avatar";
@@ -13,14 +13,17 @@ const fields = [
   ["first_name", "Собствено име", "given-name"],
   ["middle_name", "Бащино име", "additional-name"],
   ["last_name", "Фамилия", "family-name"],
-  ["email", "Имейл", "email"],
 ] as const;
 const name = z.string().trim().min(1, "Въведи име.").max(80, "До 80 знака.");
 const schema = z.object({
   first_name: name.optional(),
   middle_name: name.optional(),
   last_name: name.optional(),
-  email: z.string().trim().min(1, "Въведи имейл или потребителско име."),
+  identifier: z
+    .string()
+    .trim()
+    .min(1, "Въведи потребителското си име.")
+    .optional(),
   password: z
     .string()
     .refine(
@@ -29,19 +32,22 @@ const schema = z.object({
     ),
 });
 type Challenge = components["schemas"]["Challenge"];
-export function Auth({ signup }: { signup: boolean }) {
-  const service = useData<{ mail: string }>("/status");
+export function Auth({
+  signup,
+  onCreated,
+}: {
+  signup: boolean;
+  onCreated?: () => void;
+}) {
   const {
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
     getValues,
   } = useForm<z.infer<typeof schema>>({ resolver: zodResolver(schema) });
-  const [challenge, setChallenge] = useState<Challenge>();
-  const [wait, setWait] = useState(0);
   const [error, setError] = useState<Error>();
   const [recover, setRecover] = useState(false);
-  const [otp, setOtp] = useState("");
+  const [legacy, setLegacy] = useState(false);
   const [avatarId, setAvatarId] = useState<number>();
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
@@ -51,11 +57,9 @@ export function Auth({ signup }: { signup: boolean }) {
   const fromHome = trigger === "login" || trigger === "register";
   const title = recover
     ? "Забравена парола"
-    : challenge
-      ? "Провери пощата си"
-      : signup
-        ? "Създай акаунт"
-        : "Вход";
+    : signup
+      ? "Създай акаунт"
+      : "Вход";
   function dismiss() {
     if (fromHome) nav(-1);
     else nav("/", { replace: true });
@@ -76,21 +80,14 @@ export function Auth({ signup }: { signup: boolean }) {
     popup
       .querySelector<HTMLInputElement>("input")
       ?.focus({ preventScroll: true });
-  }, [challenge, recover]);
+  }, [legacy, recover]);
   function beginRequest() {
     request.current?.abort();
     request.current = new AbortController();
     return request.current.signal;
   }
 
-  const path = "/auth/" + (signup ? "register" : "login");
-  useEffect(() => {
-    if (wait) {
-      const timer = setTimeout(() => setWait(wait - 1), 1000);
-      return () => clearTimeout(timer);
-    }
-  }, [wait]);
-  const send = async (data: z.infer<typeof schema>) => {
+  const submit = handleSubmit(async (data) => {
     setError(undefined);
     if (
       signup &&
@@ -106,53 +103,21 @@ export function Auth({ signup }: { signup: boolean }) {
       return;
     }
     try {
-      const { password, ...registration } = data;
-      const next = await api<Challenge | components["schemas"]["Identity"]>(
-        path + "/start",
-        "POST",
-        signup
-          ? { ...registration, avatar_id: avatarId }
-          : { identifier: data.email, password },
-        beginRequest(),
-      );
-      if ("username" in next) {
-        await client.invalidateQueries({ queryKey: ["/me"] });
-        nav("/groups", { replace: true });
-        return;
-      }
-
-      setChallenge(next);
-      setWait(next.retry_after);
-      setOtp("");
-    } catch (e) {
-      setError(e as Error);
-    }
-  };
-  const submit = handleSubmit(async (data) => {
-    if (!challenge) return send(data);
-    const { email: _, ...names } = data;
-    setError(undefined);
-    try {
       await api(
-        path + "/verify",
+        signup ? "/auth/register" : "/auth/login",
         "POST",
-        {
-          ...names,
-          ...(signup ? { avatar_id: avatarId } : {}),
-          challenge_id: challenge.challenge_id,
-          code: otp,
-        },
+        signup ? { ...data, avatar_id: avatarId } : data,
         beginRequest(),
       );
+      if (signup) onCreated?.();
       await client.invalidateQueries({ queryKey: ["/me"] });
-      nav("/groups", { replace: true });
     } catch (e) {
       setError(e as Error);
     }
   });
   return (
     <dialog
-      className={"auth" + (signup && !challenge ? " signup" : "")}
+      className={"auth" + (signup ? " signup" : "")}
       aria-labelledby="auth-title"
       ref={dialog}
       onCancel={(event) => {
@@ -172,7 +137,6 @@ export function Auth({ signup }: { signup: boolean }) {
       }}
     >
       <div className="auth-heading">
-        {challenge && <MailCheck aria-hidden="true" />}
         <h2 id="auth-title">{title}</h2>
         <button
           type="button"
@@ -183,166 +147,201 @@ export function Auth({ signup }: { signup: boolean }) {
           <X />
         </button>
       </div>
-      {service.data?.mail === "unavailable" && (
-        <p role="status">
-          Изпращането на кодове по имейл временно не е достъпно.
-        </p>
-      )}
-      {import.meta.env.PROD && service.data?.mail === "test" && (
-        <p role="status">
-          В тестов режим кодовете се изпращат само до тестовия адрес.
-        </p>
-      )}
-      {recover ? (
+      {legacy ? (
         <Recovery
-          email={getValues("email") || ""}
+          back={() => {
+            setLegacy(false);
+            setRecover(false);
+          }}
+        />
+      ) : recover ? (
+        <KeyRecovery
+          initial={getValues("identifier")}
           back={() => setRecover(false)}
+          legacy={() => setLegacy(true)}
         />
       ) : (
         <form className="stack card" onSubmit={submit}>
-          {challenge ? (
-            <>
-              <p>
-                Въведи шестцифрения код от имейла за <b>{getValues("email")}</b>
-                . Той важи {Math.ceil(challenge.expires_in / 60)} минути.
-              </p>
-              <label>
-                Код от имейла
-                <input
-                  autoFocus
-                  autoComplete="one-time-code"
-                  inputMode="numeric"
-                  pattern="[0-9]{6}"
-                  maxLength={6}
-                  required
-                  value={otp}
-                  onChange={(e) => setOtp(e.target.value)}
-                />
-              </label>
-            </>
-          ) : (
-            <>
-              <p>
-                {signup
-                  ? "Ще ти изпратим код за потвърждение на имейла."
-                  : "След 7 дни без активност ще поискаме и код по имейл."}
-              </p>
-              <fieldset className="auth-inputs" disabled={isSubmitting}>
-                <div className="auth-fields">
-                  {fields
-                    .filter(([k]) => signup || k === "email")
-                    .map(([key, label, auto]) => (
-                      <label key={key}>
-                        {signup ? label : "Имейл или потребителско име"}
-                        <input
-                          {...register(key)}
-                          required
-                          autoComplete={signup ? auto : "username"}
-                          type={signup && key === "email" ? "email" : "text"}
-                          aria-invalid={Boolean(errors[key])}
-                        />
-                        {errors[key] && (
-                          <span className="error" role="alert">
-                            {errors[key].message}
-                          </span>
-                        )}
-                      </label>
-                    ))}
-                  <PasswordField
-                    {...register("password")}
-                    autoComplete={signup ? "new-password" : "current-password"}
-                    error={errors.password?.message}
-                    aria-describedby={signup ? "password-hint" : undefined}
+          <fieldset className="auth-inputs" disabled={isSubmitting}>
+            <div className="auth-fields">
+              {signup ? (
+                fields.map(([key, label, auto]) => (
+                  <label key={key}>
+                    {label}
+                    <input
+                      {...register(key)}
+                      required
+                      autoComplete={auto}
+                      aria-invalid={Boolean(errors[key])}
+                    />
+                    {errors[key] && (
+                      <span className="error" role="alert">
+                        {errors[key].message}
+                      </span>
+                    )}
+                  </label>
+                ))
+              ) : (
+                <label>
+                  Потребителско име
+                  <input
+                    required
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    {...register("identifier")}
+                    placeholder="@име"
                   />
-                  {signup ? (
-                    <p id="password-hint">Поне 8 знака.</p>
-                  ) : (
-                    <button
-                      className="quiet justify-self-end"
-                      type="button"
-                      disabled={isSubmitting}
-                      onClick={() => {
-                        setError(undefined);
-                        setRecover(true);
-                      }}
-                    >
-                      Забравена парола?
-                    </button>
+                  {errors.identifier && (
+                    <span className="error" role="alert">
+                      {errors.identifier.message}
+                    </span>
                   )}
-                </div>
-                {signup && (
-                  <AvatarPicker
-                    value={avatarId}
-                    onChange={(id: number) => {
-                      setAvatarId(id);
-                      setError(undefined);
-                    }}
-                  />
-                )}
-              </fieldset>
-            </>
-          )}
-          <Feedback error={error} />
-          {signup &&
-            challenge &&
-            error instanceof ApiError &&
-            error.status === 409 && (
-              <Link className="btn secondary" to="/login" state={state} replace>
-                Вход
-              </Link>
-            )}
-          <button disabled={isSubmitting}>
-            {isSubmitting
-              ? "Момент…"
-              : challenge
-                ? "Потвърди"
-                : signup
-                  ? "Изпрати код"
-                  : "Влез"}{" "}
-            <ArrowRight />
-          </button>
-          {challenge ? (
-            <div className="row spread">
-              <button
-                type="button"
-                className="quiet"
-                disabled={isSubmitting}
-                onClick={() => {
-                  setChallenge(undefined);
+                </label>
+              )}
+              <PasswordField
+                {...register("password")}
+                autoComplete={signup ? "new-password" : "current-password"}
+                error={errors.password?.message}
+                aria-describedby={signup ? "password-hint" : undefined}
+              />
+              {signup ? (
+                <p id="password-hint">
+                  Поне 8 знака. Ще получиш потребителско име веднага след
+                  регистрацията.
+                </p>
+              ) : (
+                <button
+                  className="quiet justify-self-end"
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    setError(undefined);
+                    setRecover(true);
+                  }}
+                >
+                  Забравена парола?
+                </button>
+              )}
+            </div>
+            {signup && (
+              <AvatarPicker
+                value={avatarId}
+                onChange={(id: number) => {
+                  setAvatarId(id);
                   setError(undefined);
                 }}
-              >
-                Промени данните
-              </button>
-              <button
-                type="button"
-                className="quiet"
-                onClick={handleSubmit(send)}
-                disabled={wait > 0 || isSubmitting}
-              >
-                Изпрати отново {wait > 0 && "(" + wait + ")"}
-              </button>
-            </div>
-          ) : (
-            <Link
-              className="link mx-auto"
-              to={signup ? "/login" : "/register"}
-              state={state}
-              replace
-            >
-              {signup ? "Вход" : "Създай акаунт"}
-            </Link>
-          )}
+              />
+            )}
+          </fieldset>
+          <Feedback error={error} />
+          <button disabled={isSubmitting}>
+            {isSubmitting ? "Момент…" : signup ? "Създай акаунт" : "Влез"}{" "}
+            <ArrowRight />
+          </button>
+          <Link
+            className="link mx-auto"
+            to={signup ? "/login" : "/register"}
+            state={state}
+            replace
+          >
+            {signup ? "Вход" : "Създай акаунт"}
+          </Link>
         </form>
       )}
     </dialog>
   );
 }
 
-function Recovery({ email, back }: { email: string; back: () => void }) {
-  const [address, setAddress] = useState(
-    email.includes("@") && !email.startsWith("@") ? email : "",
+function KeyRecovery({
+  initial,
+  back,
+  legacy,
+}: {
+  initial?: string;
+  back: () => void;
+  legacy: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Error>();
+  const nav = useNavigate();
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
+  return (
+    <form
+      className="stack card"
+      onSubmit={async (ev) => {
+        ev.preventDefault();
+        if (busy) return;
+        const data = new FormData(ev.currentTarget);
+        setBusy(true);
+        setError(undefined);
+        controller.current = new AbortController();
+        try {
+          await api(
+            "/auth/recover",
+            "POST",
+            Object.fromEntries(data),
+            controller.current.signal,
+          );
+          await client.invalidateQueries({ queryKey: ["/me"] });
+          nav("/groups", { replace: true });
+        } catch (err) {
+          setError(err as Error);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <p>Използвай еднократния ключ, който си запазил от профила си.</p>
+      <label>
+        Потребителско име
+        <input
+          name="identifier"
+          autoComplete="username"
+          required
+          autoCapitalize="none"
+          defaultValue={initial}
+        />
+      </label>
+      <label>
+        Ключ за възстановяване
+        <input
+          type="password"
+          autoComplete="off"
+          name="recovery_key"
+          required
+          maxLength={128}
+        />
+      </label>
+      <PasswordField
+        name="password"
+        label="Нова парола"
+        autoComplete="new-password"
+      />
+      <p>
+        Поне 8 знака. След смяната ще излезеш от другите устройства. Създай нов
+        ключ от профила си.
+      </p>
+      <Feedback error={error} />
+      <button disabled={busy}>Запази и влез</button>
+      <button
+        disabled={busy}
+        type="button"
+        className="secondary"
+        onClick={legacy}
+      >
+        Регистрирах се с имейл
+      </button>
+      <button disabled={busy} type="button" className="quiet" onClick={back}>
+        Обратно към входа
+      </button>
+    </form>
   );
+}
+
+function Recovery({ back }: { back: () => void }) {
+  const [address, setAddress] = useState("");
   const [challenge, setChallenge] = useState<Challenge>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error>();

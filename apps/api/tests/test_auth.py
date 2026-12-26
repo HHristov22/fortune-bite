@@ -40,123 +40,138 @@ def check_letter(message, avatar_id):
         assert "споделяй" not in letter[version]
 
 
-def challenge(c, email, action="register"):
-    data = {"email": email}
-    if action == "register":
-        data.update(names)
-    else:
-        data = {"identifier": email, "password": password}
-    response = c.post(f"{base}/auth/{action}/start", json=data)
-    assert response.status_code == 202, response.text
-    messages = httpx.get(
-        "http://127.0.0.1:8025/api/v1/messages", trust_env=False
-    ).json()["messages"]
-    message = next(m for m in messages if m["To"][0]["Address"] == email)
-    if action == "register":
-        check_letter(message, names["avatar_id"])
-    code = re.search(r"\b[0-9]{6}\b", message["Snippet"])[0]
-    assert code not in response.text
-    return {
-        "password": password,
-        "challenge_id": response.json()["challenge_id"],
-        "code": code,
-    }
+def register_account(*, legacy=False):
+    c = client()
+    result = c.post(base + "/auth/register", json={**names, "password": password})
+    assert result.status_code == 201
+    c.headers["X-CSRF-Token"] = c.cookies["csrf"]
+    profile = c.get(base + "/me").json()
+    assert result.json() == {"username": profile["username"]}
+    assert profile["email"] is None
+    if legacy:
+        # Simulate a verified account enrolled before username-only signup.
+        profile["email"] = f"{uuid4()}@example.test"
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE users SET email=:email WHERE id=:id"), profile)
+    return c, profile
 
 
-def test_mailpit_and_race():
+def remove_fixture(profile):
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM users WHERE id=:id"), profile)
+
+
+def login(c, identifier, pwd=password):
+    return c.post(
+        base + "/auth/login", json={"identifier": identifier, "password": pwd}
+    )
+
+
+def test_direct_authentication_without_email_or_code(monkeypatch):
+    from unittest.mock import Mock
+
+    import auth
+
+    mail = Mock(side_effect=AssertionError("Should not send mail"))
+    monkeypatch.setattr(auth, "send_code", mail)
+    monkeypatch.setattr(auth, "configured", lambda: False)
     c = client()
     assert c.get(base + "/me").status_code == 401
     assert c.get(base + "/ready").status_code == 200
-    email = f"{uuid4()}@example.test"
-    url = base + "/auth/register/verify"
+    url = base + "/auth/register"
+    data = {**names, "password": password}
     assert (
-        c.post(base + "/auth/register/start", json={"email": email}).status_code == 422
-    )
-    assert (
-        c.post(url, headers={"Origin": "https://wrong.test"}, json={}).status_code
+        c.post(url, headers={"Origin": "https://wrong.test"}, json=data).status_code
         == 403
     )
-    data = challenge(c, email)
-    assert (
-        c.post(
-            base + "/auth/register/start", json={**names, "email": email}
-        ).status_code
-        == 429
-    )
-    assert c.post(base + "/auth/login/verify", json=data).status_code == 422
-    data.update(names)
-    assert (
-        c.post(
-            url, json={**data, "code": f"{(int(data['code']) + 1) % 1000000:06}"}
-        ).status_code
-        == 422
-    )
-    clients = [c, client()]
-    with ThreadPoolExecutor(2) as pool:
-        statuses = list(pool.map(lambda x: x.post(url, json=data).status_code, clients))
-    assert sorted(statuses) == [201, 422]
-    c = clients[statuses.index(201)]
-    handle = c.get(base + "/me").json()["username"]
-    assert re.fullmatch("hrh[0-9]{4}", handle)
-    old = client()
-    old.cookies.update(c.cookies)
-    logout = base + "/auth/logout"
-    assert c.post(logout).status_code == 403
-    assert (
-        c.post(logout, headers={"X-CSRF-Token": c.cookies["csrf"]}).status_code == 204
-    )
-    assert old.get(base + "/me").status_code == 401
-    other = client()
-    assert other.post(url, json=data).status_code == 422
-    for identifier in (email, "@" + handle, handle.upper()):
-        response = client().post(
-            base + "/auth/login/start",
-            json={"identifier": identifier, "password": password},
-        )
-        assert response.status_code == 200 and response.json() == {"username": handle}
-        assert "Max-Age=604800" in response.headers["set-cookie"]
-    assert (
-        other.post(
-            base + "/auth/login/start",
-            json={"identifier": email, "password": "wrong-test-password"},
-        ).status_code
-        == 401
-    )
-    with engine.begin() as conn:
+    for extra in [
+        {"email": "someone@example.test"},
+        {"code": "123456"},
+        {"username": "abc1234"},
+        {"password": "short"},
+    ]:
+        assert c.post(url, json={**data, **extra}).status_code == 422
+    for key in names:
         assert (
-            conn.scalar(text("select count(*) from users where email=:e"), {"e": email})
-            == 1
+            c.post(url, json={k: v for k, v in data.items() if k != key}).status_code
+            == 422
         )
-        conn.execute(text("delete from users where email=:e"), {"e": email})
+    for action in ("register/start", "register/verify", "login/start", "login/verify"):
+        assert c.post(base + "/auth/" + action, json={}).status_code == 404
+    c, profile = register_account()
+    try:
+        handle = profile["username"]
+        assert re.fullmatch("hrh[0-9]{4}", handle)
+        with engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT email, recovery_key_digest, password_hash FROM users WHERE id=:id"
+                ),
+                profile,
+            ).one()
+            assert row.email is None and row.recovery_key_digest is None
+            assert row.password_hash.startswith("$argon2id$")
+        old = client()
+        old.cookies.update(c.cookies)
+        logout = base + "/auth/logout"
+        assert old.post(logout).status_code == 403
+        assert c.post(logout).status_code == 204
+        assert old.get(base + "/me").status_code == 401
+        for identifier in ("@" + handle, handle.upper(), " " + handle + " "):
+            response = login(client(), identifier)
+            assert response.status_code == 200 and response.json() == {
+                "username": handle
+            }
+            assert "Max-Age=604800" in response.headers["set-cookie"]
+            assert "HttpOnly" in response.headers["set-cookie"]
+        assert login(client(), handle, "wrong-test-password").status_code == 401
+        for invalid in ("test@example.test", "abc\x001234", "@@" + handle):
+            assert login(client(), invalid).status_code == 401
+        mail.assert_not_called()
+    finally:
+        remove_fixture(profile)
 
 
-def test_expired_and_locked():
-    c = client()
+def test_email_reset_expired_and_locked():
     for expired in [True, False]:
-        email = f"{uuid4()}@example.test"
-        data = {**names, **challenge(c, email)}
-        url = base + "/auth/register/verify"
-        if expired:
-            with engine.begin() as conn:
-                conn.execute(
-                    text(
-                        "update otp_challenges set created_at=now()-interval '20 minutes',expires_at=now()-interval '1 minute' where email=:e"
-                    ),
-                    {"e": email},
-                )
-        else:
-            for _ in range(5):
-                assert (
-                    c.post(
-                        url,
-                        json={
-                            **data,
-                            "code": f"{(int(data['code']) + 1) % 1000000:06}",
-                        },
-                    ).status_code
-                    == 422
-                )
-        assert c.post(url, json=data).status_code == 422
+        c, profile = register_account(legacy=True)
+        try:
+            email = profile["email"]
+            visitor = client()
+            reset = base + "/auth/reset"
+            req = visitor.post(reset + "/start", json={"email": email})
+            assert req.status_code == 202
+            messages = httpx.get(
+                "http://127.0.0.1:8025/api/v1/messages", trust_env=False
+            ).json()["messages"]
+            message = next(m for m in messages if m["To"][0]["Address"] == email)
+            code = re.search(r"\b[0-9]{6}\b", message["Snippet"])[0]
+            data = {
+                "password": password,
+                "challenge_id": req.json()["challenge_id"],
+                "code": code,
+            }
+            if expired:
+                with engine.begin() as conn:
+                    conn.execute(
+                        text(
+                            "update otp_challenges set created_at=now()-interval '20 minutes',expires_at=now()-interval '1 minute' where email=:email"
+                        ),
+                        profile,
+                    )
+            else:
+                for _ in range(5):
+                    assert (
+                        visitor.post(
+                            reset + "/verify",
+                            json={**data, "code": f"{(int(code) + 1) % 1000000:06}"},
+                        ).status_code
+                        == 422
+                    )
+            assert visitor.post(reset + "/verify", json=data).status_code == 422
+            assert c.get(base + "/me").status_code == 200
+        finally:
+            remove_fixture(profile)
 
 
 def test_outage(monkeypatch):
@@ -171,67 +186,44 @@ def test_outage(monkeypatch):
     assert c.get(base + "/ready").status_code == 503
 
 
-def test_duplicate_registration_and_forced_collision(monkeypatch):
+def test_concurrent_name_collision(monkeypatch):
     import auth
     from auth import reserve_username
-    from core import digest
 
-    first, second = (f"{uuid4()}@example.test" for _ in range(2))
     suffix = int(uuid4().hex[:6], 16) % 10000
 
     def deterministic(*args):
         return reserve_username(*args, draw=lambda size: suffix % size)
 
     monkeypatch.setattr(auth, "reserve_username", deterministic)
-
-    def register(email):
-        c = client()
-        data = challenge(c, email)
-        return c.post(base + "/auth/register/verify", json={**names, **data})
-
+    with ThreadPoolExecutor(2) as pool:
+        accounts = list(pool.map(lambda _: register_account(), range(2)))
     try:
-        initial = register(first)
-        another = register(second)
-        assert initial.status_code == another.status_code == 201
-        assert initial.json()["username"] != another.json()["username"]
-        with engine.begin() as conn:
-            conn.execute(
-                text("DELETE FROM rate_limits WHERE key=:key"),
-                {"key": digest("register:" + first)},
-            )
-        assert register(first).status_code == 409
+        assert accounts[0][1]["username"] != accounts[1][1]["username"]
+        assert accounts[0][1]["id"] != accounts[1][1]["id"]
     finally:
-        with engine.begin() as conn:
-            conn.execute(
-                text("DELETE FROM users WHERE email IN (:first,:second)"),
-                {"first": first, "second": second},
-            )
+        for _, profile in accounts:
+            remove_fixture(profile)
 
 
-def test_sliding_168_hours_and_step_up():
-    email = f"{uuid4()}@example.test"
-    c = client()
-    assert (
-        c.post(
-            base + "/auth/register/verify", json={**names, **challenge(c, email)}
-        ).status_code
-        == 201
-    )
-    params = {"e": email}
+def test_sliding_168_hours_then_direct_login():
+    c, profile = register_account()
+    params = {"e": profile["username"]}
+    c.headers.pop("X-CSRF-Token")
     headers = {"X-CSRF-Token": c.cookies["csrf"]}
 
     def age(hours):
         with engine.begin() as conn:
             conn.execute(
                 text(
-                    """UPDATE users SET last_active_at=now()-:h*interval '1 hour' WHERE email=:e"""
+                    """UPDATE users SET last_active_at=now()-:h*interval '1 hour' WHERE username=:e"""
                 ),
                 {**params, "h": hours},
             )
             conn.execute(
                 text("""UPDATE sessions s SET created_at=now()-interval '45 days',
              last_seen_at=u.last_active_at, expires_at=u.last_active_at+interval '168 hours'
-             FROM users u WHERE s.user_id=u.id AND u.email=:e"""),
+             FROM users u WHERE s.user_id=u.id AND u.username=:e"""),
                 params,
             )
 
@@ -242,7 +234,7 @@ def test_sliding_168_hours_and_step_up():
         with engine.connect() as conn:
             assert conn.scalar(
                 text(
-                    "select last_active_at<now()-interval '166 hours' from users where email=:e"
+                    "select last_active_at<now()-interval '166 hours' from users where username=:e"
                 ),
                 params,
             )
@@ -252,49 +244,31 @@ def test_sliding_168_hours_and_step_up():
             assert conn.scalar(
                 text("""select s.expires_at=s.last_seen_at+interval '168 hours'
             and s.last_seen_at=u.last_active_at and s.last_seen_at>now()-interval '1 minute'
-            from sessions s join users u on u.id=s.user_id where email=:e"""),
+            from sessions s join users u on u.id=s.user_id where username=:e"""),
                 params,
             )
         age(168)
         assert c.get(base + "/me").status_code == 401
         assert c.post(base + "/auth/activity", headers=headers).status_code == 401
-        otp = challenge(c, email, "login")
-        assert c.get(base + "/me").status_code == 401
-        assert c.post(base + "/auth/login/verify", json=otp).status_code == 200
+        assert login(c, profile["username"]).status_code == 200
         assert c.get(base + "/me").status_code == 200
-        assert client().post(base + "/auth/login/verify", json=otp).status_code == 422
     finally:
-        with engine.begin() as conn:
-            conn.execute(text("delete from users where email=:e"), params)
+        remove_fixture(profile)
 
 
-def test_existing_account_requires_verification_for_first_password():
-    c = client()
-    email = f"{uuid4()}@example.test"
-    params = {"e": email}
+def test_null_password_is_not_a_valid_login():
+    c, profile = register_account(legacy=True)
     try:
-        assert (
-            c.post(
-                base + "/auth/register/verify", json={**names, **challenge(c, email)}
-            ).status_code
-            == 201
-        )
         with engine.begin() as conn:
             conn.execute(
-                text("update users set password_hash=null where email=:e"), params
+                text("UPDATE users SET password_hash=NULL WHERE id=:id"), profile
             )
         new = client()
-        otp = challenge(new, email, "login")
+        assert login(new, profile["email"]).status_code == 401
+        assert login(new, profile["username"]).status_code == 401
         assert new.get(base + "/me").status_code == 401
-        assert new.post(base + "/auth/login/verify", json=otp).status_code == 200
-        assert c.get(base + "/me").status_code == 401
-        with engine.connect() as conn:
-            assert conn.scalar(
-                text("select password_hash from users where email=:e"), params
-            ).startswith("$argon2id$")
     finally:
-        with engine.begin() as conn:
-            conn.execute(text("delete from users where email=:e"), params)
+        remove_fixture(profile)
 
 
 def test_only_password_rule_is_minimum_length():
@@ -311,7 +285,6 @@ def test_only_password_rule_is_minimum_length():
 
 def test_avatar_required_at_signup_and_protected_profile_change():
     c = client()
-    email = f"{uuid4()}@example.test"
     fields = {key: value for key, value in names.items() if key != "avatar_id"}
     register = base + "/auth/register"
     avatar = base + "/me/avatar"
@@ -319,20 +292,12 @@ def test_avatar_required_at_signup_and_protected_profile_change():
     assert c.patch(avatar, json={"avatar_id": 1}).status_code == 401
     for value in invalid:
         assert (
-            c.post(
-                register + "/start", json={**fields, "email": email, **value}
-            ).status_code
+            c.post(register, json={**fields, "password": password, **value}).status_code
             == 422
         )
-    otp = challenge(c, email)
-    for value in invalid:
-        assert (
-            c.post(register + "/verify", json={**fields, **otp, **value}).status_code
-            == 422
-        )
+    c, initial = register_account()
+    c.headers.pop("X-CSRF-Token")
     try:
-        assert c.post(register + "/verify", json={**names, **otp}).status_code == 201
-        initial = c.get(base + "/me").json()
         assert initial["avatar_id"] == 20
         assert c.patch(avatar, json={"avatar_id": 1}).status_code == 403
         headers = {"X-CSRF-Token": c.cookies["csrf"]}
@@ -345,34 +310,78 @@ def test_avatar_required_at_signup_and_protected_profile_change():
             "avatar_id": 1,
         }
         other = client()
-        assert (
-            other.post(
-                base + "/auth/login/start",
-                json={"identifier": email, "password": password},
-            ).status_code
-            == 200
-        )
+        assert login(other, initial["username"]).status_code == 200
         assert other.get(base + "/me").json() == changed.json()
     finally:
-        with engine.begin() as conn:
-            conn.execute(text("DELETE FROM users WHERE email=:e"), {"e": email})
+        remove_fixture(initial)
 
 
-def register_account():
-    email = f"{uuid4()}@example.test"
-    c = client()
-    assert (
-        c.post(
-            base + "/auth/register/verify", json={**names, **challenge(c, email)}
-        ).status_code
-        == 201
-    )
-    c.headers["X-CSRF-Token"] = c.cookies["csrf"]
-    return c, c.get(base + "/me").json()
+def test_recovery_key_rotation_race_and_session_revocation():
+    c, profile = register_account()
+    key_url = base + "/me/recovery-key"
+    recover = base + "/auth/recover"
+    try:
+        another = client()
+        assert login(another, profile["username"]).status_code == 200
+        assert another.post(key_url, json={"password": password}).status_code == 403
+        assert c.post(key_url, json={"password": "incorrect"}).status_code == 403
+        first = c.post(key_url, json={"password": password}).json()["recovery_key"]
+        current = c.post(key_url, json={"password": password})
+        assert "no-store" in current.headers["cache-control"]
+        key = current.json()["recovery_key"]
+        assert first != key and len(key) == 43
+        assert key not in c.get(base + "/me").text
+        with engine.connect() as conn:
+            assert (
+                conn.scalar(
+                    text("select recovery_key_digest from users where id=:id"), profile
+                )
+                == sha256(key.encode()).digest()
+            )
+        data = {
+            "identifier": "@" + profile["username"],
+            "password": "reset!12",
+            "recovery_key": key,
+        }
+        for change in (
+            {"recovery_key": first},
+            {"identifier": "missing"},
+            {"password": "short"},
+        ):
+            assert client().post(recover, json={**data, **change}).status_code == 422
+        visitors = [client(), client()]
+        with ThreadPoolExecutor(2) as pool:
+            statuses = list(
+                pool.map(lambda v: v.post(recover, json=data).status_code, visitors)
+            )
+        assert sorted(statuses) == [200, 422]
+        assert visitors[statuses.index(200)].get(base + "/me").json() == profile
+        assert (
+            c.get(base + "/me").status_code
+            == another.get(base + "/me").status_code
+            == 401
+        )
+        assert client().post(recover, json=data).status_code == 422
+        assert login(client(), profile["username"]).status_code == 401
+        assert login(client(), profile["username"], data["password"]).status_code == 200
+        with engine.connect() as conn:
+            assert (
+                conn.scalar(
+                    text("select recovery_key_digest from users where id=:id"), profile
+                )
+                is None
+            )
+    finally:
+        remove_fixture(profile)
 
 
 def test_reset_password_scope_and_session_revocation():
-    c, profile = register_account()
+    c, profile = register_account(legacy=True)
+    assert (
+        c.post(base + "/me/recovery-key", json={"password": password}).status_code
+        == 409
+    )
+    assert login(client(), profile["email"]).status_code == 401
     email = profile["email"]
     fields = {"email": email}
     visitor = client()
@@ -407,7 +416,6 @@ def test_reset_password_scope_and_session_revocation():
             "code": code,
             "password": "reset!12",
         }
-        assert visitor.post(base + "/auth/login/verify", json=body).status_code == 422
         assert (
             visitor.post(
                 reset + "/verify", json={**body, "password": "short"}
@@ -418,20 +426,9 @@ def test_reset_password_scope_and_session_revocation():
         assert visitor.get(base + "/me").json() == {**profile, "avatar_id": 11}
         assert c.get(base + "/me").status_code == 401
         assert client().post(reset + "/verify", json=body).status_code == 422
-        login = base + "/auth/login/start"
-        assert (
-            client()
-            .post(login, json={"identifier": email, "password": password})
-            .status_code
-            == 401
-        )
+        assert login(client(), profile["username"]).status_code == 401
         second = client()
-        assert (
-            second.post(
-                login, json={"identifier": email, "password": body["password"]}
-            ).status_code
-            == 200
-        )
+        assert login(second, profile["username"], body["password"]).status_code == 200
         assert visitor.post(base + "/auth/logout-all").status_code == 403
         assert (
             visitor.post(
@@ -493,7 +490,6 @@ def test_delete_account_ownership_and_author_privacy():
         assert remove(c, "bad-password").status_code == 403
         assert remove(c).status_code == 409
         with engine.begin() as conn:
-            conn.execute(text("UPDATE groups SET archived_at=now() WHERE id=:g"), u)
             u["other"] = conn.scalar(
                 text("""insert into users(first_name,middle_name,last_name,email,username,avatar_id)
                 values('А','Б','В','other-'||gen_random_uuid()||'@example.test','otr0912',2) returning id""")
@@ -504,24 +500,33 @@ def test_delete_account_ownership_and_author_privacy():
         assert remove(c).status_code == 409
         with engine.begin() as conn:
             conn.execute(
-                text(
-                    "update memberships set status='removed' where group_id=:g and user_id=:other"
-                ),
+                text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
+                VALUES(:e,:g,:u,'Радост','Радост','радост')"""),
                 u,
             )
+            conn.execute(
+                text("""INSERT INTO draws(event_id,user_id,fortune_id)
+               SELECT :e,:other,id FROM fortunes WHERE event_id=:e AND normalized_key='радост'"""),
+                u,
+            )
+            conn.execute(text("UPDATE groups SET archived_at=now() WHERE id=:g"), u)
             conn.execute(
                 text(
                     "insert into event_writers(group_id,user_id,event_id) values(:g,:u,:e)"
                 ),
                 u,
             )
+        assert (
+            c.post(base + "/me/recovery-key", json={"password": password}).status_code
+            == 200
+        )
         assert remove(c).status_code == 204
         assert copy.get(base + "/me").status_code == 401
         with engine.begin() as conn:
             assert conn.scalar(
                 text("""SELECT disabled_at IS NOT NULL AND password_hash IS NULL
               AND last_active_at IS NULL AND username='deleted-'||id::text
-              AND first_name='Изтрит' AND email<>:email FROM users WHERE id=:u"""),
+              AND first_name='Изтрит' AND email IS NULL AND recovery_key_digest IS NULL FROM users WHERE id=:u"""),
                 u,
             )
             assert (
@@ -540,6 +545,19 @@ def test_delete_account_ownership_and_author_privacy():
             )
             assert not conn.scalar(text("SELECT 1 FROM sessions WHERE user_id=:u"), u)
             assert not conn.scalar(
+                text("SELECT 1 FROM memberships WHERE group_id=:g AND status='active'"),
+                u,
+            )
+            assert (
+                conn.scalar(
+                    text(
+                        "SELECT display_text FROM personal_fortunes WHERE recipient_id=:other AND author_id IS NULL"
+                    ),
+                    u,
+                )
+                == "Радост"
+            )
+            assert not conn.scalar(
                 text("SELECT 1 FROM otp_challenges WHERE email=:email"), u
             )
     finally:
@@ -556,7 +574,7 @@ def test_delete_account_ownership_and_author_privacy():
 def test_recovery_mail_error_remains_private_and_revokes_code(monkeypatch):
     import auth
 
-    c, profile = register_account()
+    c, profile = register_account(legacy=True)
 
     def offline(*args):
         raise OSError("mail offline")
@@ -575,27 +593,3 @@ def test_recovery_mail_error_remains_private_and_revokes_code(monkeypatch):
     finally:
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM users WHERE id=:id"), {"id": profile["id"]})
-
-
-def test_mail_outage_does_not_break_password_login(monkeypatch):
-    import auth
-
-    c = client()
-    email = f"{uuid4()}@example.test"
-    data = challenge(c, email)
-    assert c.post(base + "/auth/register/verify", json={**data, **names}).is_success
-    c.cookies.clear()
-    monkeypatch.setattr(auth, "configured", lambda: False)
-    assert (
-        c.post(
-            base + "/auth/login/start", json={"identifier": email, "password": password}
-        ).status_code
-        == 200
-    )
-    c.cookies.clear()
-    assert (
-        c.post(
-            base + "/auth/register/start", json={"email": email, **names}
-        ).status_code
-        == 503
-    )

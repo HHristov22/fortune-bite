@@ -153,23 +153,28 @@ def protect(request: Request):
 
 
 def configured(*, require_mail=True):
-    if (
-        not origin
-        or any(len(env.get(k, "")) < 32 for k in ("OTP_PEPPER", "INVITE_PEPPER"))
-        or env["OTP_PEPPER"] == env["INVITE_PEPPER"]
+    if not origin or len(env.get("INVITE_PEPPER", "")) < 32:
+        return False
+    if require_mail and (
+        len(env.get("OTP_PEPPER", "")) < 32 or env["OTP_PEPPER"] == env["INVITE_PEPPER"]
     ):
         return False
     if local:
-        return env.get("MAIL_BACKEND") == "mailpit"
+        return not require_mail or env.get("MAIL_BACKEND") == "mailpit"
     return (
         env.get("APP_ENV") in {"preview", "production"}
         and env.get("VERCEL_ENV", env["APP_ENV"]) == env["APP_ENV"]
         and origin.startswith("https://")
-        and env.get("MAIL_BACKEND") in {"resend", "gmail"}
         and env.get("STORAGE_BACKEND") == "s3"
         and bool(env.get("S3_BUCKET"))
-        and (not require_mail or cloud_mail_ready())
-        and (env["APP_ENV"] != "preview" or bool(env.get("PREVIEW_RECIPIENTS")))
+        and (
+            not require_mail
+            or (
+                env.get("MAIL_BACKEND") in {"resend", "gmail"}
+                and cloud_mail_ready()
+                and (env["APP_ENV"] != "preview" or bool(env.get("PREVIEW_RECIPIENTS")))
+            )
+        )
     )
 
 

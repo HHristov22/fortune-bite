@@ -5,7 +5,7 @@ flowchart LR
  Browser[Браузър] --> Gateway[Vercel Services]
  Gateway -->|Страници| Web[React + Vite]
  Gateway -->|/api/v1| API[FastAPI]
- API --> Mail[Mailpit или Resend]
+ API --> Mail[Възстановяване по имейл за стари профили]
  API <--> DB[(PostgreSQL 17 / Neon)]
  API --> Worker[Python worker във Vercel]
  Cron[Vercel Cron] --> API
@@ -26,7 +26,7 @@ flowchart LR
 
 `users`, `otp_challenges`, `sessions`, `voices`, `groups`, `memberships`, `invites`, `personal_invites`, `events`, `builtin_fortunes`, `fortunes`, `draws`, `audio_assets`, `jobs`, `audit_log`, `rate_limits`, `event_writers`, `personal_fortunes`, `maintenance_runs`, `worker_leases`, `retired_objects`. Служебната alembic_version следи версията на схемата.
 
-В [схема 0012](DATA-REVIEW.md) всеки draw свързва повод и членство чрез една и съща група. При запис се проверява актуалното членство. Само избраните автори се пазят в event_writers.
+В [схема 0013](DATA-REVIEW.md) всеки draw свързва повод и членство чрез една и съща група. При запис се проверява актуалното членство. Само избраните автори се пазят в event_writers.
 
 ## HTTP операции
 
@@ -40,11 +40,11 @@ flowchart LR
 | `/events/{e}/process` | POST |
 | `/auth/reset/start` | POST |
 | `/auth/reset/verify` | POST |
-| `/auth/register/start` | POST |
-| `/auth/login/start` | POST |
+| `/auth/register` | POST |
+| `/auth/login` | POST |
+| `/me/recovery-key` | POST |
+| `/auth/recover` | POST |
 | `/auth/activity` | POST |
-| `/auth/register/verify` | POST |
-| `/auth/login/verify` | POST |
 | `/me` | GET, DELETE |
 | `/me/avatar` | PATCH |
 | `/auth/logout` | POST |
@@ -59,6 +59,7 @@ flowchart LR
 | `/groups/{g}/codes/{i}` | DELETE |
 | `/groups/join` | POST |
 | `/groups/{g}/members` | GET |
+| `/groups/{g}/membership` | DELETE |
 | `/groups/{g}/members/{u}` | PATCH |
 | `/groups/{g}/invitations` | POST, GET |
 | `/invitations` | GET |
@@ -79,6 +80,7 @@ flowchart LR
 | `/events/{e}/text-only` | POST |
 | `/events/{e}/publish` | POST |
 | `/events/{e}/close` | POST |
+| `/events/{e}/archive` | GET |
 | `/history` | GET |
 | `/history/{draw_id}` | DELETE |
 | `/events/{e}/me` | GET |
@@ -88,16 +90,17 @@ flowchart LR
 | `/events/{e}/preparation` | GET |
 | `/events/{e}/fortunes/{f}/retry` | POST |
 | `/events/{e}/fortunes/{f}/preview` | GET |
+| `/events/{e}/archive/{f}/audio` | GET |
 | `/events/{e}/me/audio` | GET |
 
 Защитен GET /maintenance се извиква от Vercel Cron. Новите тегления записват личното копие чрез тригер в същата транзакция. При изтриване от историята draws.hidden_at запазва разпределението. След 90 дни се почиства приключилият повод с аудиото. Личният текст остава до изтриване.
 
 ## Аватари и имена
 
-Миграция 0004 добавя users.avatar_id със стойност 1–20. Старите профили получават начална стойност според UUID. Идентификаторите сочат постоянни позиции в локалния набор от PNG портрети в apps/web/src/avatars, подредени в Avatar.tsx. За нов профил се изисква изричен избор и при двете заявки за регистрация. GroupIdentity включва собствено име, фамилия, @име и аватар. Личните данни за контакт и бащиното име са достъпни само през собствения профил. Данните от движението на мишката и наклона остават в браузъра.
+Миграция 0004 добавя users.avatar_id със стойност 1–20. Старите профили получават начална стойност според UUID. Идентификаторите сочат постоянни позиции в локалния набор от PNG портрети в apps/web/src/avatars, подредени в Avatar.tsx. За нов профил се изисква изричен избор при регистрация. GroupIdentity включва собствено име, фамилия, @име и аватар. Личните данни за контакт и бащиното име са достъпни само през собствения профил. Данните от движението на мишката и наклона остават в браузъра.
 
 ## Трапези и статистика
 
-За потребителите групата е трапеза, а всеки повод има своя баница. Запазваме съществуващите маршрути, таблици и роли. При напускане заключваме трапезата, проверяваме ролята и прекратяваме членството, правата за добавяне и поканите в една транзакция. Пазим историята. Миграция не е необходима.
+За потребителите групата е трапеза, а всеки повод има своя баница. Само създателят управлява трапезата. Всеки активен член може да кани. При напускане заключваме трапезата, проверяваме ролята и прекратяваме членството, правата за добавяне и поканите в една транзакция. Пазим историята. При схема 0013 споделеният архив е достъпен само след края на публикувания повод и не разкрива получатели.
 
 Компонентът PageAnalytics използва Vercel Web Analytics само на публичния адрес. Приема само посещения на познати пътища, обобщава динамичните сегменти и премахва параметрите и фрагментите. Пропуска посещения с подробен външен адрес на препращащата страница. Не извикваме identify, group или track. При смяна на домейна прегледай разрешения адрес в PageAnalytics и тестовете.

@@ -25,9 +25,8 @@ test("snow responds to pointer, dialog navigation and reduced motion", async ({
   await snap(page, "signup-wide");
   for (const label of ["Собствено име", "Бащино име", "Фамилия"])
     await page.getByLabel(label).fill("Иван");
-  await page.getByLabel("Имейл").fill("avatar@example.test");
   await page.getByLabel("Парола", { exact: true }).fill("abcdefgh");
-  await button(page, "Изпрати код").click();
+  await button(page, "Създай акаунт").click();
   await expect(page.getByText("Избери аватар.")).toBeVisible();
 });
 test("tilt opt-in and reversal on touch devices", async ({ browser }) => {

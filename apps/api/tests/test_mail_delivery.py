@@ -71,7 +71,7 @@ def test_gmail_codes(gmail, purpose):
 
 def test_gmail_status_with_old_resend_settings(gmail):
     with patch.object(main, "engine") as db:
-        db.connect.return_value.__enter__.return_value.scalar.return_value = "0012"
+        db.connect.return_value.__enter__.return_value.scalar.return_value = "0013"
         assert main.status() == {"database": True, "mail": "configured"}
 
 
@@ -79,6 +79,10 @@ def test_missing_credentials_do_not_disable_existing_sessions(gmail, monkeypatch
     monkeypatch.delenv("GMAIL_APP_PASSWORD")
     assert not core.configured()
     assert core.configured(require_mail=False)
+    with patch.object(main, "engine") as db:
+        db.connect.return_value.__enter__.return_value.scalar.return_value = "0013"
+        assert main.ready() == {"ready": True}
+        assert main.status() == {"database": True, "mail": "unavailable"}
     with pytest.raises(RuntimeError):
         auth.send_code("member@example.test", "123456", "register", PERSON)
     gmail.assert_not_called()
@@ -129,7 +133,7 @@ def test_local_environment_never_uses_cloud(gmail):
     gmail.assert_not_called()
 
 
-def test_gmail_rejection_revokes_registration_without_leaking_address(monkeypatch):
+def test_gmail_rejection_revokes_reset_without_leaking_address(monkeypatch):
     from uuid import uuid4
 
     from fastapi.testclient import TestClient
@@ -142,30 +146,30 @@ def test_gmail_rejection_revokes_registration_without_leaking_address(monkeypatc
         raise smtplib.SMTPAuthenticationError(535, b"private provider response")
 
     monkeypatch.setattr(auth, "deliver", reject)
-    with TestClient(main.app, headers={"Origin": core.origin}) as client:
-        response = client.post(
-            "/api/v1/auth/register/start",
-            json={
-                "email": address,
-                "first_name": "Тест",
-                "middle_name": "Петров",
-                "last_name": "Иванов",
-                "avatar_id": 1,
-            },
-        )
-    assert response.status_code == 503
-    assert response.json()["error"]["code"] == "mail"
-    assert (
-        address not in response.text
-        and "private provider response" not in response.text
-    )
     with core.engine.begin() as conn:
-        assert conn.scalar(
-            text(
-                "DELETE FROM otp_challenges WHERE email=:email RETURNING revoked_at IS NOT NULL"
-            ),
+        uid = conn.scalar(
+            text("""INSERT INTO users(email, first_name,middle_name,last_name,username,avatar_id)
+            VALUES(:email, 'Тест','Петров','Иванов','gml0135',1) RETURNING id"""),
             {"email": address},
         )
+    try:
+        with TestClient(main.app, headers={"Origin": core.origin}) as client:
+            response = client.post("/api/v1/auth/reset/start", json={"email": address})
+        assert response.status_code == 202
+        assert (
+            address not in response.text
+            and "private provider response" not in response.text
+        )
+        with core.engine.begin() as conn:
+            assert conn.scalar(
+                text(
+                    "SELECT revoked_at IS NOT NULL FROM otp_challenges WHERE email=:email"
+                ),
+                {"email": address},
+            )
+    finally:
+        with core.engine.begin() as conn:
+            conn.execute(text("DELETE FROM users WHERE id=:uid"), {"uid": uid})
 
 
 def test_all_avatar_ids_match_picker():

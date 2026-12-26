@@ -1,4 +1,4 @@
-"""Transactional event invariants, visibility and scheduling on PostgreSQL."""
+"""Transactional event invariants, visibility and calendar deadlines on PostgreSQL."""
 
 from datetime import UTC, datetime, timedelta
 from importlib.util import find_spec
@@ -69,7 +69,7 @@ def start(party, **options):
     data = {
         "expected_version": 1,
         "audio_mode": "text_only",
-        "ends_at": (datetime.now(UTC) + timedelta(days=2)).isoformat(),
+        "ends_on": (datetime.now(UTC) + timedelta(days=2)).date().isoformat(),
         **options,
     }
     check(host.patch(path, json=data))
@@ -81,10 +81,10 @@ def write(client, path, value):
     return client.post(path + "/fortunes", json={"display_text": value})
 
 
-def role(party, actor, action="promote"):
+def remove_member(party, actor):
     clients, users, group, _ = party
     result = clients["maria"].patch(
-        group + "/members/" + users[actor], json={"action": action}
+        group + "/members/" + users[actor], json={"action": "remove"}
     )
     assert result.status_code == 204
 
@@ -129,8 +129,6 @@ def test_mixed_and_visibility(party):
         == 403
     )
     assert member.get(path + "/manage").status_code == 403
-    role(party, "hristo")
-    role(party, "yana")
     assert write(member, path, "Само създателят!").status_code == 403
     check(writers(host, path, "selected", [ids["hristo"], ids["yana"]]))
     check(write(member, path, "Прекрасна година!"), 201)
@@ -150,11 +148,9 @@ def test_mixed_and_visibility(party):
     data = {"display_text": "Щастлива година!", "content_version": 1}
     assert host.patch(url, json=data).status_code == 403
     assert guest.delete(url, headers={"If-Match": "1"}).status_code == 403
-    role(party, "hristo", "demote")
     check(writers(host, path, "self"))
     assert member.patch(url, json=data).status_code == 403
     assert member.delete(url, headers={"If-Match": "1"}).status_code == 403
-    role(party, "hristo")
     check(writers(host, path, "selected", [ids["maria"], ids["yana"], ids["hristo"]]))
     check(member.patch(url, json=data))
     assert member.patch(url, json=data).status_code == 409
@@ -266,11 +262,8 @@ def test_writing_permissions_do_not_limit_draws(party):
         ).status_code
         == 403
     )
-    role(party, "yana")
-    newhost = clients["yana"]
-    check(writers(newhost, path, "self"))
-    assert write(host, path, "Без права").status_code == 403
-    check(write(newhost, path, "Подарък!"), 201)
+    assert write(clients["yana"], path, "Без права").status_code == 403
+    check(write(host, path, "Подарък!"), 201)
 
 
 def test_text_fallback(party):
@@ -285,53 +278,52 @@ def test_text_fallback(party):
     assert check(host.post(path + "/draw", json={}), 201)["audio_url"] is None
 
 
-def test_builtin_schedule_with_explicit_offset(party):
+def test_requires_calendar_date_and_publishes_immediately(party):
     clients, _, _, path = party
     host = clients["maria"]
-    for value in [
-        "2032-03-28T03:30:00",
-        "2032-10-31T03:30:00",
-        "2032-03-28T03:30:00+02:00",
-        "2032-03-28T03:30:00+03:00",
-    ]:
+    assert action(host, path, "collect").status_code == 409
+    for invalid in (
+        {"starts_at": "2032-03-28T03:30:00+02:00"},
+        {"ends_at": "2032-03-28T03:30:00+02:00"},
+        {"timezone": "Europe/Sofia"},
+        {"ends_on": "2032-03-28T00:00:00Z"},
+        {"ends_on": "2032-02-31"},
+        {"ends_on": "2020-01-01"},
+        {"ends_on": "9999-12-31"},
+        {"ends_on": None},
+        {"ends_on": 2000000000},
+    ):
         assert (
-            host.patch(
-                path, json={"expected_version": 1, "starts_at": value}
-            ).status_code
-            == 422
+            host.patch(path, json={"expected_version": 1, **invalid}).status_code == 422
         )
-    assert (
-        host.patch(
-            path, json={"expected_version": 1, "timezone": "Unknown/City"}
-        ).status_code
-        == 422
-    )
-    october_end = datetime(datetime.now(UTC).year + 2, 10, 31, tzinfo=UTC)
-    transition = (october_end - timedelta(days=(october_end.weekday() + 1) % 7)).date()
-    start(
-        party,
-        starts_at=f"{transition}T03:30:00+03:00",
-        ends_at=f"{transition}T03:30:00+02:00",
-    )
+    start(party)
     assert check(action(host, path, "fill-builtin", count=4))["added"] == 4
     check(action(host, path, "prepare"))
-    scheduled = check(action(host, path, "publish", mode="scheduled"))
-    assert scheduled["status"] == "scheduled"
+    assert action(host, path, "publish", mode="scheduled").status_code == 422
+    published = check(action(host, path, "publish"))
+    assert published["status"] == "open"
     assert check(action(host, path, "fill-builtin", count=2))["remaining"] == 6
     expanded = check(write(host, path, "Допълнение!"), 201)
     assert expanded["source_mode"] == "mixed" and expanded["target_count"] == 7
-    assert expanded["status"] == "scheduled"
-    assert datetime.fromisoformat(scheduled["ends_at"]) - datetime.fromisoformat(
-        scheduled["starts_at"]
-    ) == timedelta(hours=1)
+    assert expanded["status"] == "open"
+
+
+@pytest.mark.parametrize(("month", "utc_hour"), [(3, 21), (10, 22)])
+def test_end_is_next_midnight_sofia_on_dst_transition(party, month, utc_hour):
+    clients, _, _, path = party
+    host = clients["maria"]
+    last = datetime(datetime.now(UTC).year + 2, month, 31, tzinfo=UTC)
+    transition = last - timedelta(days=(last.weekday() + 1) % 7)
+    data = {"expected_version": 1, "ends_on": transition.date().isoformat()}
+    event = check(host.patch(path, json=data))
+    assert event["starts_at"] is None and event["timezone"] == "Europe/Sofia"
+    assert datetime.fromisoformat(event["ends_at"]) == transition.replace(hour=utc_hour)
 
 
 def test_removed_author_does_not_block_publishing_or_reopening(party):
     clients, ids, group, path = party
     host = start(party, writers={"writer_mode": "all"})
-    role(party, "hristo")
     check(write(clients["hristo"], path, "Късмет!"), 201)
-    role(party, "hristo", "demote")
     check(action(host, path, "prepare"))
     assert host.patch(
         group + "/members/" + ids["hristo"], json={"action": "remove"}
@@ -385,6 +377,14 @@ def test_builtin_result_and_expiry(party):
     assert check(host.get(path + "/me"))["result"] == result
     assert not check(clients["guest"].get("/history"))
     check(action(host, path, "close"))
+    assert check(clients["guest"].get(path + "/archive")) == [
+        {
+            "display_text": result["display_text"],
+            "author_username": None,
+            "source": "builtin",
+            "audio_url": None,
+        }
+    ]
     with core.engine.begin() as conn:
         conn.execute(
             text(
@@ -393,6 +393,7 @@ def test_builtin_result_and_expiry(party):
             {"e": path.split("/")[-1]},
         )
     assert host.get(path + "/manage").status_code == 404
+    assert host.get(path + "/archive").status_code == 404
     assert not check(host.get(group + "/events"))
     assert len(check(host.get("/history"))) == 1
 
@@ -435,7 +436,7 @@ def test_replenishment_and_group_privacy(party):
     assert check(member.get(path + "/me"))["can_draw"]
     assert len(check(member.get(path + "/me"))["results"]) == 2
     assert action(host, path, "fill-builtin", count=196).status_code == 409
-    role(party, "hristo", "remove")
+    remove_member(party, "hristo")
     assert member.get(group + "/counts").status_code == 404
     assert len(check(host.get(group + "/counts"))) == 4
     check(action(host, path, "close"))
@@ -443,19 +444,58 @@ def test_replenishment_and_group_privacy(party):
 
 
 def test_expired_tray_cannot_be_extended(party):
-    _, _, _, path = party
-    host = start(party)
+    clients, _, _, path = party
+    guest = clients["guest"]
+    host = start(party, writers={"writer_mode": "all"})
     check(write(host, path, "Пролет!"), 201)
+    check(write(guest, path, "Зима!"), 201)
     check(action(host, path, "prepare"))
-    check(action(host, path, "publish", mode="now"))
+    check(action(host, path, "publish"))
+    check(host.post(path + "/draw", json={}), 201)
+    assert guest.get(path + "/archive").status_code == 404
     with core.engine.begin() as conn:
         conn.execute(
             text("""UPDATE events SET starts_at=now()-interval '2 hours',
             ends_at=now()-interval '1 hour' WHERE id=:e"""),
             {"e": path.split("/")[-1]},
         )
-    assert write(host, path, "Лято!").status_code == 409
+    for actor in (host, guest):
+        view = check(actor.get(path + "/contributions/me"))
+        assert view["status"] == "closed" and view["read_only"]
+        assert not view["can_manage"] and not view["can_add"] and not view["can_write"]
+        assert write(actor, path, "Лято!").status_code == 409
+        archive = check(actor.get(path + "/archive"))
+        assert {f["display_text"] for f in archive} == {"Пролет!", "Зима!"}
+        for f in archive:
+            assert set(f) == {"display_text", "author_username", "source", "audio_url"}
+            assert (
+                f["source"] == "manual"
+                and f["author_username"]
+                and f["audio_url"] is None
+            )
     assert action(host, path, "fill-builtin").status_code == 409
+    assert action(host, path, "close").status_code == 409
+    assert writers(host, path, "self").status_code == 409
+    assert guest.post(path + "/draw", json={}).status_code == 409
+    remove_member(party, "guest")
+    assert guest.get(path + "/archive").status_code == 404
+
+
+def test_expiry_never_publishes_unfinished_texts(party):
+    clients, _, _, path = party
+    host = start(party, writers={"writer_mode": "all"})
+    check(write(host, path, "Чернова"), 201)
+    with core.engine.begin() as conn:
+        conn.execute(
+            text("UPDATE events SET ends_at=now() WHERE id=:e"),
+            {"e": path.split("/")[-1]},
+        )
+    for actor in (host, clients["guest"]):
+        assert actor.get(path + "/archive").status_code == 404
+        assert write(actor, path, "Закъснял късмет").status_code == 409
+    assert check(host.get(path + "/manage"))["read_only"]
+    assert action(host, path, "prepare").status_code == 409
+    assert action(host, path, "collect", confirm=True, draft=True).status_code == 409
 
 
 def test_glaslab_input_limits(party):
@@ -518,7 +558,9 @@ def test_late_join_removal_and_return_preserve_allocations():
                 json={
                     "expected_version": event["version"],
                     "audio_mode": "text_only",
-                    "ends_at": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
+                    "ends_on": (datetime.now(UTC) + timedelta(days=1))
+                    .date()
+                    .isoformat(),
                 },
             )
         )
@@ -607,3 +649,26 @@ def test_text_only_submissions_do_not_become_speech(party):
     )
     assert response.status_code == 409
     assert check(host.get(path + "/manage"))["audio_mode"] == "text_only"
+
+
+def test_create_and_collect_is_atomic(party):
+    clients, _, base, _ = party
+    host = clients["maria"]
+    path = base + "/events"
+    before = len(check(host.get(path)))
+    data = {
+        "title": "Имен ден",
+        "collect": True,
+        "audio_mode": "text_only",
+        "writers": {"writer_mode": "all"},
+    }
+    assert host.post(path, json=data).status_code == 409
+    assert len(check(host.get(path))) == before
+    data["ends_on"] = (datetime.now(UTC) + timedelta(days=2)).date().isoformat()
+    created = check(host.post(path, json=data), 201)
+    assert created["status"] == "collecting"
+    assert created["starts_at"] is None
+    assert created["audio_mode"] == "text_only"
+    assert check(clients["yana"].get("/events/" + created["id"] + "/contributions/me"))[
+        "can_add"
+    ]

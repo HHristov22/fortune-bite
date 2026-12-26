@@ -1,4 +1,5 @@
-import { ArrowRight, Armchair, KeyRound, Plus } from "lucide-react";
+import tableSeat from "./table-seat.png";
+import { ArrowRight, KeyRound, Plus } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Banitsa } from "./Banitsa";
 
@@ -33,7 +34,11 @@ export function TableActions({ first }: { first: boolean }) {
             {first ? (
               <>
                 <span className="table-art" aria-hidden="true">
-                  {index ? <Armchair /> : <Banitsa total={8} remaining={8} />}
+                  {index ? (
+                    <img width={96} height={96} alt="" src={tableSeat} />
+                  ) : (
+                    <Banitsa total={8} remaining={8} />
+                  )}
                 </span>
                 <span>
                   <strong>{title}</strong>

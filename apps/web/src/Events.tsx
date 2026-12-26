@@ -1,8 +1,9 @@
 import type { components } from "./api/generated/types";
-import { AudioNotice, usePreparation, Recording } from "./Voice";
+import { lastDay } from "./time";
+import { Listen, AudioNotice, usePreparation, Recording } from "./Voice";
 import { Draw } from "./Draw";
 import { lazy, Suspense, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { Pastry } from "./GroupSummary";
 import {
   Plus,
@@ -31,35 +32,62 @@ type Fortune = components["schemas"]["Fortune"];
 export type Management = components["schemas"]["Management"];
 type Mine = components["schemas"]["Contributions"];
 function Schedule({ event: e }: { event: Celebration }) {
-  const format = (iso: string) =>
-    new Date(iso).toLocaleString("bg-BG", {
-      dateStyle: "medium",
-      timeStyle: "short",
-      timeZone: e.timezone,
-    });
-  if (e.status === "closed") {
-    // A host can put the tray away before the scheduled end, even before serving.
-    return e.starts_at && Date.parse(e.starts_at) <= Date.now() ? (
-      <p>Начало · {format(e.starts_at)}</p>
-    ) : null;
-  }
+  if (e.read_only || !e.ends_at) return null;
+  const day = new Date(lastDay(e.ends_at)).toLocaleDateString("bg-BG", {
+    dateStyle: "long",
+    timeZone: "UTC",
+  });
+  return <p>До {day} включително</p>;
+}
+function PastEvent({ event: e }: { event: Management | Mine }) {
+  const archive = useData<components["schemas"]["ArchivedFortune"][]>(
+    "/events/" + e.id + "/archive",
+    undefined,
+    e.status === "closed",
+  );
   return (
     <>
-      {(e.starts_at || e.ends_at) && (
-        <p>
-          {e.starts_at && "От " + format(e.starts_at) + " "}
-          {e.ends_at &&
-            (e.starts_at ? "до " : "До ") + format(e.ends_at)} ·{" "}
-          {e.timezone === "Europe/Sofia" ? "българско време" : e.timezone}
-        </p>
+      <Heading event={e} />
+      {e.status === "closed" ? (
+        <>
+          <h2>Късметите от баницата</h2>
+          <Feedback error={archive.error} busy={archive.isPending} />
+          {archive.data?.map((f, i) => (
+            <article key={f.audio_url ?? i} className="card stack">
+              <blockquote>{f.display_text}</blockquote>
+              <div className="row spread">
+                <strong>
+                  {f.source === "builtin"
+                    ? "От FortuneBite"
+                    : f.author_username
+                      ? "От @" + f.author_username
+                      : "Без подпис"}
+                </strong>
+                {f.audio_url && (
+                  <Listen url={f.audio_url} label="Чуй късмета" />
+                )}
+              </div>
+            </article>
+          ))}
+          {archive.data?.length === 0 && <p>Няма късмети за показване.</p>}
+        </>
+      ) : (
+        <>
+          <p>Срокът изтече, преди баницата да бъде поднесена.</p>
+          {e.fortunes.map((f) => (
+            <blockquote className="card" key={f.id}>
+              {f.display_text}
+            </blockquote>
+          ))}
+        </>
       )}
     </>
   );
 }
 export function EventList({ base, host }: { base: string; host: boolean }) {
   const events = useData<Celebration[]>(base + "/events", 5000);
-  const current = events.data?.filter((e) => e.status !== "closed");
-  const past = events.data?.filter((e) => e.status === "closed");
+  const current = events.data?.filter((e) => !e.read_only);
+  const past = events.data?.filter((e) => e.read_only);
   return (
     <>
       <div className="row spread mt-5">
@@ -79,7 +107,7 @@ export function EventList({ base, host }: { base: string; host: boolean }) {
         <p>
           {host
             ? "Започни с нова баница за следващия празник."
-            : "Чакаме домакина да приготви нова баница."}
+            : "Чакаме чорбаджията да приготви нова баница."}
         </p>
       )}
       {current?.map((e) => (
@@ -114,7 +142,9 @@ function EventCard({ event: e, host }: { event: Celebration; host: boolean }) {
               : e.failed
                 ? "Липсват записи"
                 : "Останаха само трохи!"
-            : labels[e.status]}
+            : e.read_only
+              ? labels.closed
+              : labels[e.status]}
         </span>
         <h3>{e.title}</h3>
         {(e.status === "open" || e.status === "scheduled") && (
@@ -127,15 +157,15 @@ function EventCard({ event: e, host }: { event: Celebration; host: boolean }) {
         <Schedule event={e} />
       </div>
       <div className="row">
-        {host && (
+        {host && !e.read_only && (
           <Link className="btn secondary" to={"/events/" + e.id + "/manage"}>
             <Settings2 />
             Управление
           </Link>
         )}
-        {e.status !== "draft" && (
+        {(e.status !== "draft" || e.read_only) && (
           <Link className="btn" to={"/events/" + e.id}>
-            Отвори
+            {e.status === "closed" ? "Виж късметите" : "Отвори"}
             <ArrowRight />
           </Link>
         )}
@@ -146,34 +176,30 @@ function EventCard({ event: e, host }: { event: Celebration; host: boolean }) {
 
 export function NewEvent() {
   const base = "/groups/" + useParams().groupId;
-  const nav = useNavigate();
-  const create = useAction(
-    (title: string) => api<Celebration>(base + "/events", "POST", { title }),
-    (r) => nav("/events/" + r.id + "/manage", { replace: true }),
-  );
+  const { data: group, error } = useData<components["schemas"]["Group"]>(base);
+  if (!group || error) return <Feedback busy={!error} error={error} />;
   return (
     <>
       <Back to={base}>Към трапезата</Back>
       <h1>Нова баница</h1>
-      <form
-        className="card stack narrow"
-        onSubmit={(e) => {
-          e.preventDefault();
-          create.mutate(String(new FormData(e.currentTarget).get("title")));
-        }}
-      >
-        <label>
-          За какъв повод?
-          <input
-            required
-            maxLength={100}
-            name="title"
-            placeholder="Например Нова година"
+      {group.role === "owner" ? (
+        <Suspense fallback={<Feedback busy />}>
+          <Draft
+            event={{
+              group_id: group.id,
+              writer_mode: "self",
+              writer_ids: [],
+              title: "",
+              ends_at: null,
+              audio_mode: "required",
+              voice_id: group.default_voice_id,
+              fortunes: [],
+            }}
           />
-        </label>
-        <Feedback error={create.error} />
-        <button disabled={create.isPending}>Създай чернова</button>
-      </form>
+        </Suspense>
+      ) : (
+        <p>Само чорбаджията може да приготви нова баница.</p>
+      )}
     </>
   );
 }
@@ -355,7 +381,10 @@ function Editor({
         </label>
       )}
       {withAudio && <AudioNotice />}
-      <p>Под късмета ще пише твоето @име.</p>
+      <p>
+        Под късмета ще пише твоето @име. След края на празника всички на
+        трапезата ще могат да го прочетат.
+      </p>
       <Feedback
         error={save.error}
         success={save.isSuccess ? "Късметът е записан." : ""}
@@ -468,9 +497,7 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
   const suggested = Math.min(e.member_count, 200) - e.count;
   const writers =
     e.writer_mode === "self"
-      ? e.writing_host_id === userId
-        ? "Само аз"
-        : "Друг домакин"
+      ? "Само аз"
       : e.writer_mode === "all"
         ? "Всички на трапезата"
         : "Избрани хора · " + e.writer_ids.length;
@@ -568,26 +595,9 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
         )}
         {e.status === "ready" && (
           <>
-            <button
-              onClick={() =>
-                action.mutate({ path: "publish", body: { mode: "now" } })
-              }
-            >
+            <button onClick={() => action.mutate({ path: "publish" })}>
               Поднеси сега
             </button>
-            {e.starts_at && (
-              <button
-                className="secondary"
-                onClick={() =>
-                  action.mutate({
-                    path: "publish",
-                    body: { mode: "scheduled" },
-                  })
-                }
-              >
-                Насрочи
-              </button>
-            )}
           </>
         )}
         {["ready", "preparing"].includes(e.status) && (
@@ -646,7 +656,9 @@ function Heading({ event: e }: { event: Celebration }) {
         <span className="badge">
           {e.status === "open" && !e.remaining
             ? "Няма готови парчета"
-            : labels[e.status]}
+            : e.read_only
+              ? labels.closed
+              : labels[e.status]}
         </span>
       </div>
       <Schedule event={e} />
@@ -659,12 +671,13 @@ export function Manage({ userId }: { userId: string }) {
     4000,
   );
   if (!e || error) return <Feedback busy={!error} error={error} />;
+  if (e.read_only) return <PastEvent event={e} />;
   return (
     <>
       <Heading event={e} />
       {e.status === "draft" ? (
         <Suspense fallback={<Feedback busy />}>
-          <Draft key={e.version} event={e} userId={userId} />
+          <Draft key={e.version} event={e} />
         </Suspense>
       ) : (
         <div className="columns">
@@ -679,6 +692,7 @@ export function EventPage() {
   const base = "/events/" + useParams().eventId;
   const { data: e, error } = useData<Mine>(base + "/contributions/me", 5000);
   if (!e || error) return <Feedback busy={!error} error={error} />;
+  if (e.read_only) return <PastEvent event={e} />;
   return (
     <>
       <Heading event={e} />
@@ -692,8 +706,8 @@ export function EventPage() {
         <section className="card stack">
           <Counter event={e} />
           <p>
-            Щом домакинът поднесе баницата, всеки на трапезата може да си вземе
-            парче.
+            Щом чорбаджията поднесе баницата, всеки на трапезата може да си
+            вземе парче.
           </p>
         </section>
       )}
@@ -701,7 +715,7 @@ export function EventPage() {
         <p className="card" role="status">
           {e.status === "preparing"
             ? "Скоро ще можеш да чуеш своя късмет."
-            : "Баницата е готова. Чакаме домакина да я поднесе."}
+            : "Баницата е готова. Чакаме чорбаджията да я поднесе."}
         </p>
       )}
       {!e.can_manage && e.can_add && <AddFortunes event={e} />}

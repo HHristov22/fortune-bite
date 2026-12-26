@@ -82,7 +82,7 @@ export function VoicePicker({ initial }: { initial: string }) {
   const sample = current?.sample_url;
   return (
     <div className="voice-picker">
-      <label htmlFor={id}>Кой да чете късметите?</label>
+      <label htmlFor={id}>Кой ще прочете късметите?</label>
       <select
         id={id}
         name="voice_id"

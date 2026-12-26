@@ -12,6 +12,7 @@ from sqlalchemy import text
 import audio_store as store
 from audio_identity import MODEL_REVISION, PROFILE, fingerprint
 from core import DB, User, fail
+from draws import archive_access
 
 router = APIRouter()
 STORAGE_ERRORS = (OSError, BotoCoreError, ClientError, RuntimeError, KeyError)
@@ -250,7 +251,7 @@ def host(db, e, user, lock=False):
             text(
                 """select e.* from events e join memberships m on m.group_id=e.group_id
         join groups g on g.id=e.group_id where e.id=:e and m.user_id=:u and m.status='active'
-        and m.role in ('owner','admin') and g.archived_at is null
+        and m.role='owner' and g.archived_at is null
         and coalesce(e.purge_after,e.ends_at+interval '2160 hours','infinity')>clock_timestamp()"""
                 + (" for update of e" if lock else "")
             ),
@@ -261,6 +262,11 @@ def host(db, e, user, lock=False):
     )
     if not row:
         fail(404, "event_missing", "Тази баница не е достъпна.")
+    if lock and (
+        row.status == "closed"
+        or (row.ends_at and row.ends_at <= db.scalar(text("select clock_timestamp()")))
+    ):
+        fail(409, "invalid_state", "Баницата вече е прибрана.")
     return row
 
 
@@ -318,7 +324,7 @@ def retry(e: UUID, f: UUID, db: DB, user: User, body: Retry):
     event = host(db, e, user, True)
     for r in versions(db, e):
         if (
-            event.status in ("preparing", "ready", "scheduled", "open", "closed")
+            event.status in ("preparing", "ready", "scheduled", "open")
             and r.fortune_id == f
             and r.status == "failed"
             and r.fingerprint == fingerprint(r)
@@ -337,9 +343,12 @@ def playback(db, e, f, request):
         ):
 
             def repair(row=row):
-                db.execute(
-                    text("select id from events where id=:e for update"), {"e": e}
-                )
+                if not db.scalar(
+                    text("""select id from events where id=:e and status<>'closed'
+                        and (ends_at is null or ends_at>clock_timestamp()) for update"""),
+                    {"e": e},
+                ):
+                    return
                 if db.scalar(
                     text(
                         "select id from audio_assets where id=:a and status='ready' and object_key=:k for update"
@@ -363,6 +372,14 @@ def playback(db, e, f, request):
 @router.get("/events/{e}/fortunes/{f}/preview", response_class=Response)
 def preview(e: UUID, f: UUID, request: Request, db: DB, user: User):
     host(db, e, user)
+    return playback(db, e, f, request)
+
+
+@router.get("/events/{e}/archive/{f}/audio", response_class=Response)
+def archived_audio(e: UUID, f: UUID, request: Request, db: DB, user: User):
+    if archive_access(db, e, user["id"]) != "required":
+        fail(404, "audio_missing", "Няма такъв запис.")
+    db.commit()  # Release shared locks before storage I/O.
     return playback(db, e, f, request)
 
 

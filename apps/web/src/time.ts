@@ -1,22 +1,17 @@
-import { Temporal } from "@js-temporal/polyfill";
-export function instant(input: string, zone: string) {
-  if (!input) return null;
-  try {
-    return Temporal.PlainDateTime.from(input)
-      .toZonedDateTime(zone, { disambiguation: "reject" })
-      .toInstant()
-      .toString();
-  } catch {
-    throw new Error(
-      "Провери часовата зона и часа. Избери час извън смяната на часовото време.",
-    );
-  }
+const sofia = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Europe/Sofia",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+export function calendarDay(now = new Date(), days = 0) {
+  const day = new Date(sofia.format(now) + "T00:00:00Z");
+  day.setUTCDate(day.getUTCDate() + days);
+  return day.toISOString().slice(0, 10);
 }
-export function local(iso: string | null, zone: string) {
-  return iso
-    ? Temporal.Instant.from(iso)
-        .toZonedDateTimeISO(zone)
-        .toPlainDateTime()
-        .toString({ smallestUnit: "minute" })
-    : "";
+
+// The API stores an exclusive instant. The picker shows the last included date.
+export function lastDay(end: string) {
+  return calendarDay(new Date(Date.parse(end) - 1));
 }

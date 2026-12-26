@@ -14,7 +14,8 @@ class Account(Base):
     id: Mapped[UUID] = mapped_column(
         primary_key=True, server_default=text("gen_random_uuid()")
     )
-    email: Mapped[str] = mapped_column(unique=True)
+    email: Mapped[str | None] = mapped_column(unique=True)
+    recovery_key_digest: Mapped[bytes | None]
     username: Mapped[str] = mapped_column(unique=True)
     password_hash: Mapped[str | None]
     last_active_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))

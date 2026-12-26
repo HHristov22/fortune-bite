@@ -76,7 +76,7 @@ def reserve_username(
     *,
     draw: Callable[[int], int] = secrets.randbelow,
 ) -> str:
-    """Използвай след проверка на имейла, в транзакцията за създаване на профила.
+    """Използвай в транзакцията за създаване на профила.
 
     try_insert(candidate) изпълнява INSERT INTO users (...) VALUES (...)
     ON CONFLICT (username) DO NOTHING RETURNING id в PostgreSQL.

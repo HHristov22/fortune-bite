@@ -131,10 +131,13 @@ def test_private_invitations_and_roles(family):
     assert target.post(action).status_code == 409
     assert len(owner.get(path + "/members").json()) == 3
     target_url = path + "/members/" + str(users["yana"]["id"])
-    assert owner.patch(target_url, json={"action": "promote"}).status_code == 204
-    assert target.patch(path, json={"name": "Семейство"}).status_code == 200
-    assert target.patch(target_url, json={"action": "demote"}).status_code == 403
-    assert owner.patch(target_url, json={"action": "demote"}).status_code == 204
+    for action in ("promote", "demote", "transfer"):
+        assert owner.patch(target_url, json={"action": action}).status_code == 422
+    assert target.patch(path, json={"name": "Семейство"}).status_code == 403
+    assert member.patch(target_url, json={"action": "remove"}).status_code == 403
+    owner_url = path + "/members/" + str(users["maria"]["id"])
+    assert owner.patch(owner_url, json={"action": "remove"}).status_code == 403
+    assert owner.patch(path, json={"name": "Ново име"}).json()["name"] == "Ново име"
     assert owner.patch(target_url, json={"action": "remove"}).status_code == 204
     assert target.get(path).status_code == 404
 
@@ -230,49 +233,73 @@ def test_named_voice_selection():
         )
 
 
-def test_transfer_archive_and_restore(family):
+def test_any_member_can_invite_but_cannot_manage_others_codes(family):
     clients, users = family
-    owner, admin, member, guest = (
-        clients[i] for i in ("maria", "hristo", "yana", "guest")
+    owner, member, guest, outsider = (
+        clients[i] for i in ("maria", "hristo", "yana", "outsider")
     )
-    group = owner.post("/groups", json={"name": "Група"}).json()
+    group = owner.post("/groups", json={"name": "Събиране"}).json()
     path = "/groups/" + group["id"]
-    for c in (admin, member):
-        assert c.post("/groups/join", json={"code": group["code"]}).is_success
-    assert owner.post(
+    codes = path + "/codes"
+    assert outsider.post(codes, json={}).status_code == 404
+    assert outsider.get(codes).status_code == 404
+    assert member.post("/groups/join", json={"code": group["code"]}).is_success
+    assert member.get(codes).json() == []
+    issued = member.post(codes, json={}).json()
+    token = codes + "/" + issued["id"]
+    assert guest.post("/groups/join", json={"code": issued["code"]}).is_success
+    assert guest.get(codes).json() == []
+    assert guest.delete(token).status_code == 404
+    issued_codes = member.get(codes).json()
+    assert len(issued_codes) == 1
+    assert issued_codes[0]["id"] == issued["id"]
+    assert issued_codes[0]["created_by"] == users["hristo"]["username"]
+    assert "code" not in issued_codes[0] and "code_digest" not in issued_codes[0]
+    assert len(owner.get(codes).json()) == 2
+    assert member.delete(token).status_code == 204
+    assert (
+        outsider.post("/groups/join", json={"code": issued["code"]}).status_code == 409
+    )
+    second = guest.post(codes, json={}).json()
+    assert owner.delete(codes + "/" + second["id"]).status_code == 204
+    sent = path + "/invitations"
+    invitation = guest.post(
+        sent, json={"username": users["outsider"]["username"]}
+    ).json()
+    assert member.get(sent).json() == []
+    assert member.delete(sent + "/" + invitation["id"]).status_code == 404
+    assert len(owner.get(sent).json()) == 1
+    assert guest.delete(sent + "/" + invitation["id"]).status_code == 204
+
+
+def test_only_owner_can_archive_and_restore(family):
+    clients, users = family
+    owner, member, guest = (clients[i] for i in ("maria", "yana", "guest"))
+    group = owner.post("/groups", json={"name": "Трапеза"}).json()
+    path = "/groups/" + group["id"]
+    assert member.post("/groups/join", json={"code": group["code"]}).is_success
+    assert member.post(
         path + "/invitations", json={"username": users["guest"]["username"]}
     ).is_success
+    code = member.post(path + "/codes", json={}).json()["code"]
     assert len(guest.get("/invitations").json()) == 1
-
-    def change(c, who, action="transfer"):
-        return c.patch(
-            path + "/members/" + str(users[who]["id"]), json={"action": action}
-        )
-
-    assert change(owner, "hristo", "promote").is_success
-    assert change(admin, "yana").status_code == 403
-    assert change(owner, "maria").status_code == 403
-    assert change(owner, "guest").status_code == 404
-    assert admin.post(path + "/archive").status_code == 403
-    statuses = race(lambda: change(owner, "hristo"), lambda: change(owner, "yana"))
-    assert statuses == [204, 403]
-    assert owner.get(path).json()["role"] == "admin"
-    successor = admin if admin.get(path).json()["role"] == "owner" else member
-    assert owner.post(path + "/archive").status_code == 403
-    assert successor.post(path + "/archive").status_code == 204
-    assert owner.get(path).status_code == 404
+    assert member.post(path + "/archive").status_code == 403
+    assert owner.post(path + "/archive").status_code == 204
+    assert member.get(path).status_code == 404
+    assert member.post(path + "/codes", json={}).status_code == 404
     assert not guest.get("/invitations").json()
-    assert not successor.get("/groups").json()
-    assert not owner.get("/groups/archived").json()
-    assert successor.get("/groups/archived").json()[0]["id"] == group["id"]
-    assert owner.post(path + "/restore").status_code == 404
-    assert successor.post(path + "/restore").is_success
-    assert owner.get(path).is_success
+    assert not owner.get("/groups").json()
+    assert not member.get("/groups/archived").json()
+    assert owner.get("/groups/archived").json()[0]["id"] == group["id"]
+    assert member.post(path + "/restore").status_code == 404
+    assert owner.post(path + "/restore").is_success
+    assert member.get(path).is_success
     assert not guest.get("/invitations").json()
-    assert guest.post("/groups/join", json={"code": group["code"]}).status_code == 409
+    for token in [code, group["code"]]:
+        assert guest.post("/groups/join", json={"code": token}).status_code == 409
 
 
-def test_owner_cannot_leave_and_transfer_is_serialized(family):
+def test_owner_cannot_leave_and_removal_is_serialized(family):
     clients, users = family
     owner, guest = clients["maria"], clients["hristo"]
     group = owner.post("/groups", json={"name": "Край елхата"}).json()
@@ -286,19 +313,15 @@ def test_owner_cannot_leave_and_transfer_is_serialized(family):
     statuses = race(
         lambda: guest.delete(leave),
         lambda: owner.patch(
-            path + "/members/" + str(users["hristo"]["id"]), json={"action": "transfer"}
+            path + "/members/" + str(users["hristo"]["id"]), json={"action": "remove"}
         ),
     )
-    assert statuses in ([204, 404], [204, 409])
-    if statuses == [204, 404]:
-        assert guest.get(path).status_code == 404
-        assert owner.get(path).json()["role"] == "owner"
-    else:
-        assert guest.get(path).json()["role"] == "owner"
-        assert owner.get(path).json()["role"] == "admin"
+    assert statuses == [204, 404]
+    assert guest.get(path).status_code == 404
+    assert owner.get(path).json()["role"] == "owner"
 
 
-@pytest.mark.parametrize("depart", ["remove", "leave_member", "leave_admin"])
+@pytest.mark.parametrize("depart", ["remove", "leave_member"])
 def test_active_group_counts_and_reentry(family, depart):
     clients, users = family
     owner, member, guest = (clients[i] for i in ("maria", "hristo", "guest"))
@@ -308,9 +331,7 @@ def test_active_group_counts_and_reentry(family, depart):
         assert c.post("/groups/join", json={"code": group["code"]}).is_success
     member_path = path + "/members/" + str(users["hristo"]["id"])
     outsider = clients["outsider"]
-    if depart == "leave_admin":
-        assert owner.patch(member_path, json={"action": "promote"}).is_success
-        host_code = member.post(path + "/codes", json={}).json()["code"]
+    member_code = member.post(path + "/codes", json={}).json()["code"]
     invitation = member.post(
         path + "/invitations", json={"username": users["outsider"]["username"]}
     ).json()
@@ -352,10 +373,7 @@ def test_active_group_counts_and_reentry(family, depart):
     else:
         assert member.delete(path + "/membership").status_code == 204
         assert member.delete(path + "/membership").status_code == 404
-    if depart == "leave_admin":
-        assert (
-            outsider.post("/groups/join", json={"code": host_code}).status_code == 409
-        )
+    assert outsider.post("/groups/join", json={"code": member_code}).status_code == 409
     assert outsider.get("/invitations").json() == []
     assert (
         outsider.post("/invitations/" + invitation["id"] + "/accept").status_code == 409

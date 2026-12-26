@@ -8,6 +8,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import {
   BrowserRouter,
   Routes,
+  Link,
   Route,
   Navigate,
   useLocation,
@@ -16,7 +17,7 @@ import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 
 import { api, ApiError, client, useAction } from "./api";
 import { Home } from "./Home";
-import { Feedback } from "./ui";
+import { Clipboard, Feedback } from "./ui";
 import { AccountMenu, ProfilePage } from "./AccountMenu";
 import "@fontsource-variable/bitter";
 import "@fontsource-variable/manrope";
@@ -32,6 +33,7 @@ function endSession() {
 }
 function App() {
   const { pathname } = useLocation();
+  const [registered, setRegistered] = useState(false);
   // Keep the invitation in memory only, including during sign in or registration.
   const [invitation, setInvitation] = useState(() =>
     pathname === "/groups/join" && /^#[A-Z2-9]{10}$/.test(location.hash)
@@ -72,6 +74,8 @@ function App() {
     };
   }, []);
   useEffect(() => {
+    if (!["/groups", "/register", "/groups/join"].includes(pathname))
+      setRegistered(false);
     window.scrollTo(0, 0);
 
     document.querySelector<HTMLElement>("main")?.focus();
@@ -92,7 +96,16 @@ function App() {
       <Routes>
         <Route path="/" element={<Home />}>
           <Route path="login" element={<Auth key="login" signup={false} />} />
-          <Route path="register" element={<Auth key="register" signup />} />
+          <Route
+            path="register"
+            element={
+              <Auth
+                key="register"
+                signup
+                onCreated={() => setRegistered(true)}
+              />
+            }
+          />
         </Route>
         <Route path="/groups/join" element={<Navigate to="/login" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
@@ -107,6 +120,22 @@ function App() {
         error={logout.error}
       />
       <main key={pathname} className="content stack" tabIndex={-1}>
+        {registered &&
+          !me.email &&
+          (pathname === "/groups" || pathname === "/groups/join") && (
+            <section role="status" className="card new-account">
+              <div className="row spread">
+                <div>
+                  <p>Запомни името си за вход</p>
+                  <strong>@{me.username}</strong>
+                </div>
+                <Clipboard value={"@" + me.username} />
+              </div>
+              <Link className="link" to="/profile">
+                Запази ключ за възстановяване
+              </Link>
+            </section>
+          )}
         <Routes>
           <Route
             path="/groups"

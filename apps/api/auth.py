@@ -62,12 +62,12 @@ class Address(Input):
             raise ValueError("email") from exc
 
 
-class Register(Names, Address, Avatar):
-    pass
-
-
 class Password(Input):
     password: SecretStr = Field(min_length=8)
+
+
+class Register(Password, Names, Avatar):
+    pass
 
 
 class Login(Password):
@@ -79,8 +79,12 @@ class Verify(Password):
     code: str = Field(pattern=r"^[0-9]{6}$")
 
 
-class Confirm(Verify, Names, Avatar):
-    pass
+class RecoveryKey(BaseModel):
+    recovery_key: str
+
+
+class Recover(Login):
+    recovery_key: SecretStr = Field(min_length=1, max_length=128)
 
 
 class Challenge(BaseModel):
@@ -99,7 +103,7 @@ class Profile(Identity):
     first_name: str
     middle_name: str
     last_name: str
-    email: str
+    email: str | None
 
 
 def send_code(email, code, purpose, recipient: Recipient):
@@ -132,143 +136,69 @@ def deliver_reset(email, code, cid, recipient: Recipient):
             )
 
 
-def start(
-    db,
-    request,
-    email,
-    purpose,
-    *,
-    recipient: Recipient | None = None,
-    background: BackgroundTasks | None = None,
-):
+@router.post("/auth/reset/start", status_code=202)
+def reset_start(
+    data: Address, request: Request, db: DB, background: BackgroundTasks
+) -> Challenge:
+    """Only legacy accounts enrolled with a verified address can use email reset."""
     if not configured():
         fail(
             503,
             "mail_unavailable",
-            "Изпращането на кодове по имейл временно не е достъпно.",
+            "В момента не можем да изпратим код за смяна на паролата.",
         )
+    email = data.email
     limit(db, "start:" + ip(request), 60, 600)
     limit(db, "email:" + email, 10, 3600)
-    limit(db, purpose + ":" + email, 1, 60)
+    limit(db, "reset:" + email, 1, 60)
     cid = uuid4()
     code = f"{secrets.randbelow(1000000):06d}"
-    params = dict(
-        email=email, purpose=purpose, cid=cid, sig=signature(cid, purpose, code)
-    )
+    params = dict(email=email, cid=cid, sig=signature(cid, "reset", code))
     db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:email,0))"), params)
-    params["reset_user_id"] = None
-    if purpose == "reset":
-        account = db.execute(
-            text(
-                "SELECT id,first_name,avatar_id FROM users WHERE email=:email AND disabled_at IS NULL"
-            ),
-            params,
-        ).first()
-        if not account:
-            return Challenge(challenge_id=cid)
-        params["reset_user_id"] = account.id
-        recipient = Recipient(account.first_name, account.avatar_id)
-    if recipient is None:
-        raise RuntimeError("Missing mail recipient")
+    account = db.execute(
+        text(
+            "SELECT id,first_name,avatar_id FROM users WHERE email=:email AND disabled_at IS NULL"
+        ),
+        params,
+    ).first()
+    if not account:
+        return Challenge(challenge_id=cid)
     db.execute(
-        text("""UPDATE otp_challenges SET revoked_at=now() WHERE email=:email AND purpose=:purpose
+        text("""UPDATE otp_challenges SET revoked_at=now() WHERE email=:email AND purpose='reset'
         AND consumed_at IS NULL AND revoked_at IS NULL"""),
         params,
     )
     db.execute(
         text("""INSERT INTO otp_challenges(id,email,purpose,code_digest,expires_at,reset_user_id)
-        VALUES(:cid,:email,:purpose,:sig,now()+interval '10 minutes',:reset_user_id)"""),
-        params,
+        VALUES(:cid,:email,'reset',:sig,now()+interval '10 minutes',:reset_user_id)"""),
+        {**params, "reset_user_id": account.id},
     )
     db.commit()
-    if background is not None:
-        background.add_task(deliver_reset, email, code, cid, recipient)
-        return Challenge(challenge_id=cid)
-    try:
-        send_code(email, code, purpose, recipient)
-    except (OSError, smtplib.SMTPException, httpx.HTTPError, RuntimeError, KeyError):
-        db.execute(
-            text("UPDATE otp_challenges SET revoked_at=now() WHERE id=:cid"), params
-        )
-        db.commit()
-        fail(503, "mail", "Не успяхме да изпратим кода. Опитай пак след минута.")
+    background.add_task(
+        deliver_reset,
+        email,
+        code,
+        cid,
+        Recipient(account.first_name, account.avatar_id),
+    )
     return Challenge(challenge_id=cid)
-
-
-@router.post("/auth/reset/start", status_code=202)
-def reset_start(
-    data: Address, request: Request, db: DB, background: BackgroundTasks
-) -> Challenge:
-    return start(db, request, data.email, "reset", background=background)
 
 
 @router.post("/auth/reset/verify")
 def reset_verify(
     data: Verify, request: Request, response: Response, db: DB
 ) -> Identity:
-    return verify(db, request, response, data, "reset")
-
-
-@router.post("/auth/register/start", status_code=202)
-def register_start(data: Register, request: Request, db: DB) -> Challenge:
-    return start(
-        db,
-        request,
-        data.email,
-        "register",
-        recipient=Recipient(data.first_name, data.avatar_id),
-    )
-
-
-def correct_password(account, password):
-    stored = account.password_hash if account else None
-    try:
-        return hasher.verify(stored or dummy_hash, password) and bool(stored)
-    except VerifyMismatchError:
-        return False
-
-
-@router.post("/auth/login/start", responses={202: {"model": Challenge}})
-def login_start(
-    data: Login, request: Request, response: Response, db: DB
-) -> Identity | Challenge:
-    identifier = data.identifier.strip().lower().removeprefix("@")
-    limit(db, "password-ip:" + ip(request), 60, 600)
-    limit(db, "password-id:" + identifier, 10, 600)
-    field = Account.email if "@" in identifier else Account.username
-    account = db.scalar(
-        select(Account)
-        .where(field == identifier, Account.disabled_at.is_(None))
-        .with_for_update()
-    )
-    valid = correct_password(account, data.password.get_secret_value())
-    if not account or (account.password_hash and not valid):
-        fail(401, "credentials", "Провери данните си за вход и опитай отново.")
-    active = db.scalar(
-        text(
-            "SELECT last_active_at > clock_timestamp()-interval '168 hours' FROM users WHERE id=:u"
-        ),
-        {"u": account.id},
-    )
-    if not account.password_hash or not active:
-        email = account.email
-        recipient = Recipient(account.first_name, account.avatar_id)
-        db.commit()
-        response.status_code = 202
-        return start(db, request, email, "login", recipient=recipient)
-    return issue_session(db, request, response, account)
-
-
-def verify(db, request, response, data, purpose):
+    if not configured():
+        fail(503, "mail_unavailable", "В момента не можем да потвърдим кода.")
     limit(db, "verify:" + ip(request), 120, 600)
-    params = {"id": data.challenge_id, "purpose": purpose}
+    params = {"id": data.challenge_id}
     row = db.execute(
-        text("""SELECT email,code_digest,reset_user_id FROM otp_challenges WHERE id=:id AND purpose=:purpose
+        text("""SELECT email,code_digest,reset_user_id FROM otp_challenges WHERE id=:id AND purpose='reset'
         AND revoked_at IS NULL AND consumed_at IS NULL AND attempts<5 AND expires_at>clock_timestamp() FOR UPDATE"""),
         params,
     ).first()
     if not row or not secrets.compare_digest(
-        row.code_digest, signature(data.challenge_id, purpose, data.code)
+        row.code_digest, signature(data.challenge_id, "reset", data.code)
     ):
         if row:
             db.execute(
@@ -281,66 +211,128 @@ def verify(db, request, response, data, purpose):
             "invalid_code",
             "Кодът е грешен или вече не важи. Провери го или поискай нов.",
         )
-    db.execute(text("UPDATE otp_challenges SET consumed_at=now() WHERE id=:id"), params)
-    if purpose == "register":
-        if db.scalar(select(Account.id).where(Account.email == row.email)):
-            db.commit()
-            fail(409, "email_exists", "Вече имаш профил. Избери „Вход“.")
-
-        hashed = hasher.hash(data.password.get_secret_value())
-
-        def attempt(username):
-            return (
-                db.scalar(
-                    insert(Account)
-                    .values(
-                        username=username,
-                        password_hash=hashed,
-                        email=row.email,
-                        first_name=data.first_name,
-                        middle_name=data.middle_name,
-                        last_name=data.last_name,
-                        avatar_id=data.avatar_id,
-                    )
-                    .on_conflict_do_nothing(index_elements=["username"])
-                    .returning(Account.id)
-                )
-                is not None
-            )
-
-        try:
-            reserve_username(data.first_name, data.middle_name, data.last_name, attempt)
-        except UsernameUnavailable:
-            fail(503, "username", "Опитай отново след малко.")
     account = db.scalar(
         select(Account)
-        .where(Account.email == row.email, Account.disabled_at.is_(None))
+        .where(
+            Account.id == row.reset_user_id,
+            Account.email == row.email,
+            Account.disabled_at.is_(None),
+        )
         .with_for_update()
     )
     if not account:
-        db.commit()
-        fail(422, "invalid_code", "Входът е неуспешен. Провери профила си.")
-    if purpose == "reset":
-        if row.reset_user_id != account.id:
-            fail(
-                422,
-                "invalid_code",
-                "Кодът е грешен или вече не важи. Провери го или поискай нов.",
+        fail(
+            422,
+            "invalid_code",
+            "Кодът е грешен или вече не важи. Провери го или поискай нов.",
+        )
+    db.execute(text("UPDATE otp_challenges SET consumed_at=now() WHERE id=:id"), params)
+    return reset_credentials(db, request, response, account, data.password)
+
+
+@router.post("/auth/register", status_code=201)
+def register(data: Register, request: Request, response: Response, db: DB) -> Identity:
+    limit(db, "register-ip:" + ip(request), 60, 600)
+    hashed = hasher.hash(data.password.get_secret_value())
+
+    def attempt(username):
+        return (
+            db.scalar(
+                insert(Account)
+                .values(
+                    username=username,
+                    password_hash=hashed,
+                    first_name=data.first_name,
+                    middle_name=data.middle_name,
+                    last_name=data.last_name,
+                    avatar_id=data.avatar_id,
+                )
+                .on_conflict_do_nothing(index_elements=["username"])
+                .returning(Account.id)
             )
-        account.password_hash = hasher.hash(data.password.get_secret_value())
-        revoke_everywhere(db, account.id)
-    if purpose == "login":
-        password = data.password.get_secret_value()
-        if not account.password_hash:
-            account.password_hash = hasher.hash(password)
-            revoke_everywhere(db, account.id)
-        elif not correct_password(account, password):
-            db.commit()
-            fail(
-                401,
-                "credentials",
-                "Провери данните си за вход и опитай отново.",
-            )
+            is not None
+        )
+
+    try:
+        username = reserve_username(
+            data.first_name, data.middle_name, data.last_name, attempt
+        )
+    except UsernameUnavailable:
+        fail(503, "username", "Опитай отново след малко.")
+    account = db.scalar(select(Account).where(Account.username == username))
+    return issue_session(db, request, response, account)
+
+
+def correct_password(account, password):
+    stored = account.password_hash if account else None
+    try:
+        return hasher.verify(stored or dummy_hash, password) and bool(stored)
+    except VerifyMismatchError:
+        return False
+
+
+def account_by_handle(db, request, identifier: str, purpose: str) -> Account | None:
+    username = identifier.strip().lower().removeprefix("@")
+    limit(db, purpose + "-ip:" + ip(request), 60, 600)
+    limit(db, purpose + "-id:" + username, 10, 600)
+    if not username.isascii() or not username.isalnum():
+        return None
+    return db.scalar(
+        select(Account)
+        .where(Account.username == username, Account.disabled_at.is_(None))
+        .with_for_update()
+    )
+
+
+@router.post("/auth/login")
+def login(data: Login, request: Request, response: Response, db: DB) -> Identity:
+    account = account_by_handle(db, request, data.identifier, "password")
+    if not correct_password(account, data.password.get_secret_value()):
+        fail(401, "credentials", "Провери потребителското име и паролата си.")
+    return issue_session(db, request, response, account)
+
+
+@router.post("/me/recovery-key")
+def new_recovery_key(data: Password, user: User, db: DB) -> RecoveryKey:
+    limit(db, f"key-issue:{user['id']}", 5, 600)
+    account = db.scalar(
+        select(Account)
+        .where(Account.id == user["id"], Account.disabled_at.is_(None))
+        .with_for_update()
+    )
+    if not account or not correct_password(account, data.password.get_secret_value()):
+        fail(403, "credentials", "Паролата е грешна.")
+    if account.email is not None:
+        fail(
+            409,
+            "verified_email",
+            "Можеш да смениш паролата си чрез потвърдения си имейл.",
+        )
+    key = secrets.token_urlsafe(32)
+    account.recovery_key_digest = digest(key)
+    return RecoveryKey(recovery_key=key)
+
+
+@router.post("/auth/recover")
+def recover(data: Recover, request: Request, response: Response, db: DB) -> Identity:
+    account = account_by_handle(db, request, data.identifier, "recover")
+    expected = (
+        account.recovery_key_digest if account and account.email is None else None
+    )
+    provided = digest(data.recovery_key.get_secret_value().strip())
+    if not secrets.compare_digest(expected or bytes(32), provided) or not expected:
+        fail(
+            422,
+            "invalid_recovery",
+            "Провери потребителското име и ключа за възстановяване.",
+        )
+    return reset_credentials(db, request, response, account, data.password)
+
+
+def reset_credentials(db, request, response, account, password):
+    account.recovery_key_digest = None
+    account.password_hash = hasher.hash(password.get_secret_value())
+    revoke_everywhere(db, account.id)
     return issue_session(db, request, response, account)
 
 
@@ -394,20 +386,6 @@ def activity(request: Request, response: Response, user: User, db: DB):
     cookies(
         response, request.cookies[prefix + "session"], request.cookies[prefix + "csrf"]
     )
-
-
-@router.post("/auth/register/verify", status_code=201)
-def register_verify(
-    data: Confirm, request: Request, response: Response, db: DB
-) -> Identity:
-    return verify(db, request, response, data, "register")
-
-
-@router.post("/auth/login/verify")
-def login_verify(
-    data: Verify, request: Request, response: Response, db: DB
-) -> Identity:
-    return verify(db, request, response, data, "login")
 
 
 @router.get("/me")
@@ -471,9 +449,12 @@ def logout_all(user: User, db: DB, response: Response):
 def delete_account(data: Password, user: User, db: DB, response: Response):
     limit(db, f"close-account:{user['id']}", 5, 600)
     params = {"u": user["id"], "email": user["email"]}
-    # Match the locking order of verification and group ownership changes.
-    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:email,0))"), params)
-    db.execute(text("DELETE FROM otp_challenges WHERE email=:email"), params)
+    # Match the locking order of recovery and table changes.
+    if params["email"] is not None:
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:email,0))"), params
+        )
+        db.execute(text("DELETE FROM otp_challenges WHERE email=:email"), params)
     db.execute(
         text("""
         SELECT g.id FROM memberships m JOIN groups g ON g.id=m.group_id
@@ -492,19 +473,22 @@ def delete_account(data: Password, user: User, db: DB, response: Response):
     if db.scalar(
         text("""
         SELECT 1 FROM memberships m JOIN groups g ON g.id=m.group_id
-        WHERE m.user_id=:u AND m.role='owner' AND (g.archived_at IS NULL OR EXISTS(
-           SELECT FROM memberships other WHERE other.group_id=g.id
-             AND other.user_id<>:u AND other.status='active'
-        )) LIMIT 1
+        WHERE m.user_id=:u AND m.role='owner' AND g.archived_at IS NULL LIMIT 1
     """),
         params,
     ):
         fail(
             409,
             "group_owner",
-            "Ако на твоя трапеза има и други хора, предай домакинството на един от тях. Ако трапезата е архивирана, първо я възстанови. Архивирай трапезите, на които няма никой друг.",
+            "Първо архивирай всички трапези, които си създал.",
         )
-    db.execute(text("DELETE FROM event_writers WHERE user_id=:u"), params)
+    # Archived tables cannot be restored once their sole owner deletes the account.
+    # Preserve membership rows and other people's personal fortunes.
+    db.execute(
+        text("""DELETE FROM event_writers WHERE user_id=:u OR group_id IN
+        (SELECT group_id FROM memberships WHERE user_id=:u AND role='owner')"""),
+        params,
+    )
     db.execute(text("DELETE FROM sessions WHERE user_id=:u"), params)
     db.execute(
         text("DELETE FROM personal_invites WHERE user_id=:u OR invited_by=:u"), params
@@ -517,7 +501,9 @@ def delete_account(data: Password, user: User, db: DB, response: Response):
     )
     db.execute(
         text("""
-        UPDATE memberships SET status='removed',role='member',updated_at=now() WHERE user_id=:u
+        UPDATE memberships SET status='removed',role='member',updated_at=now()
+        WHERE user_id=:u OR (status='active' AND group_id IN
+          (SELECT group_id FROM memberships WHERE user_id=:u AND role='owner'))
     """),
         params,
     )
@@ -525,7 +511,7 @@ def delete_account(data: Password, user: User, db: DB, response: Response):
     db.execute(
         text("""
         UPDATE users SET disabled_at=clock_timestamp(),last_active_at=NULL,
-          username='deleted-'||id::text,email='deleted-'||id::text||'@invalid.invalid',
+          username='deleted-'||id::text,email=NULL,recovery_key_digest=NULL,
           first_name='Изтрит',middle_name='—',last_name='профил',avatar_id=1,password_hash=NULL
         WHERE id=:u
     """),

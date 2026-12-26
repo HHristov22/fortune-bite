@@ -30,7 +30,6 @@ from core import (
     limit,
     local,
 )
-from mail_template import artwork_ready
 
 app = FastAPI(
     title="FortuneBite",
@@ -136,11 +135,9 @@ def health():
 @app.get("/api/v1/ready")
 def ready():
     with engine.connect() as conn:
-        if (
-            conn.scalar(text("SELECT version_num FROM alembic_version")) != "0012"
-            or not configured()
-            or not artwork_ready()
-        ):
+        if conn.scalar(
+            text("SELECT version_num FROM alembic_version")
+        ) != "0013" or not configured(require_mail=False):
             fail(503, "not_ready", "Услугата не е готова.")
     return {"ready": True}
 
@@ -150,7 +147,7 @@ def status():
     with engine.connect() as conn:
         return {
             "database": conn.scalar(text("select version_num from alembic_version"))
-            == "0012",
+            == "0013",
             "mail": "unavailable"
             if not configured()
             else (
@@ -181,7 +178,7 @@ api = APIRouter(prefix="/api/v1", dependencies=[Depends(authenticate)])
 
 @api.post("/events/{e}/process", status_code=202)
 def process_audio(e: UUID, db: DB, user: User):
-    audio.host(db, e, user)
+    audio.host(db, e, user, lock=True)
     limit(db, "audio-kick:" + str(user["id"]), 30, 60)
     return {"scheduled": cloud}
 

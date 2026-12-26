@@ -173,7 +173,7 @@ export function ProfilePage({ me }: { me: Profile }) {
         <h2>
           {me.first_name} {me.middle_name} {me.last_name}
         </h2>
-        <p>{me.email}</p>
+        {me.email && <p>{me.email}</p>}
         <div className="entry">
           <p>Потребителско име</p>
           <div className="row spread">
@@ -183,12 +183,12 @@ export function ProfilePage({ me }: { me: Profile }) {
           <p>Приятелите ти могат да те поканят с това име.</p>
         </div>
       </section>
-      <Security />
+      <Security username={me.email ? undefined : me.username} />
     </>
   );
 }
 
-function Security() {
+function Security({ username }: { username?: string }) {
   const [deleting, setDeleting] = useState(false);
   const end = () => window.dispatchEvent(new Event("session-ended"));
   const logout = useAction(() => api("/auth/logout-all", "POST"), end);
@@ -199,6 +199,7 @@ function Security() {
   return (
     <section className="card stack profile-card">
       <h2>Сигурност</h2>
+      {username && <RecoveryKey username={username} />}
       <p>Сесията на всяко устройство изтича след 7 дни без активност.</p>
       <button
         className="secondary self-start"
@@ -245,8 +246,9 @@ function Security() {
               необратимо.
             </p>
             <p>
-              Ако си домакин, прехвърли трапезите с гости на друг човек. Първо
-              възстанови архивираните трапези с гости. Архивирай тези без гости.
+              Първо архивирай трапезите, които си създал. След изтриването никой
+              няма да може да ги отвори. Личните късмети на другите ще останат в
+              историята им.
             </p>
             <PasswordField
               name="password"
@@ -267,5 +269,76 @@ function Security() {
         </Modal>
       )}
     </section>
+  );
+}
+
+function RecoveryKey({ username }: { username: string }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [key, setKey] = useState("");
+  const [error, setError] = useState<Error>();
+  function close() {
+    if (!busy) {
+      setOpen(false);
+      setKey("");
+      setError(undefined);
+    }
+  }
+  return (
+    <>
+      <button className="secondary self-start" onClick={() => setOpen(true)}>
+        Ключ за възстановяване
+      </button>
+      {open && (
+        <Modal title="Ключ за възстановяване" onClose={close}>
+          {key ? (
+            <div className="stack">
+              <p>
+                Запази ключа на сигурно място заедно с името си @{username}.
+                Няма да можеш да го видиш отново.
+              </p>
+              <code className="break-all">{key}</code>
+              <Clipboard value={key} />
+              <button onClick={close}>Готово</button>
+            </div>
+          ) : (
+            <form
+              className="stack"
+              onSubmit={async (ev) => {
+                ev.preventDefault();
+                if (busy) return;
+                setBusy(true);
+                setError(undefined);
+                try {
+                  const result = await api<
+                    components["schemas"]["RecoveryKey"]
+                  >("/me/recovery-key", "POST", {
+                    password: new FormData(ev.currentTarget).get("password"),
+                  });
+                  setKey(result.recovery_key);
+                } catch (err) {
+                  setError(err as Error);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <p>
+                Този ключ е единственият начин да си върнеш достъпа, ако
+                забравиш паролата си. Можеш да го използваш веднъж. Новият ключ
+                отменя стария.
+              </p>
+              <PasswordField
+                name="password"
+                label="Текуща парола"
+                autoComplete="current-password"
+              />
+              <Feedback error={error} />
+              <button disabled={busy}>Създай ключ</button>
+            </form>
+          )}
+        </Modal>
+      )}
+    </>
   );
 }

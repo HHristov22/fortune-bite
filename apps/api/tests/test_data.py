@@ -3,8 +3,11 @@
 from pathlib import Path
 from uuid import uuid4
 
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+
 import core
-from migrations.versions import membership
+from migrations.versions import membership, table_access
 
 
 def test_existing_draws_and_memories_survive_replacing_lists():
@@ -55,6 +58,34 @@ def test_existing_draws_and_memories_survive_replacing_lists():
             ).scalar()
             == 1
         )
+        conn.exec_driver_sql("""
+            UPDATE memberships SET status='active',role='admin' WHERE role='member';
+            UPDATE events SET ends_at='2099-12-24 13:15+02',
+                writing_host_id=(SELECT user_id FROM memberships WHERE role='admin'),
+                writer_mode='self';
+            INSERT INTO events(group_id,created_by,title,target_count,source_mode,voice_id,model_revision,ends_at)
+                SELECT group_id,user_id,'Преди полунощ',1,'manual','lora','unprepared','2099-12-25 00:00+02'
+                FROM memberships WHERE role='owner';
+        """)
+        with Operations.context(MigrationContext.configure(conn)):
+            table_access.upgrade()
+        assert conn.exec_driver_sql("select count(email) from users").scalar() == 2
+        assert (
+            conn.exec_driver_sql(
+                "select count(*) from memberships where role='member'"
+            ).scalar()
+            == 1
+        )
+        assert (
+            conn.exec_driver_sql(
+                "select count(*) from events where ends_at='2099-12-25 00:00+02'"
+            ).scalar()
+            == 2
+        )
+        assert conn.exec_driver_sql(
+            "select writing_host_id=created_by from events where title='Коледа'"
+        ).scalar()
+        assert conn.exec_driver_sql("select * from personal_fortunes").all() == before
         conn.exec_driver_sql("""
             INSERT INTO draws(event_id,user_id,fortune_id)
                 SELECT event_id,author_id,id FROM fortunes WHERE display_text='b';

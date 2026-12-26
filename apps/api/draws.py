@@ -31,6 +31,13 @@ class Result(BaseModel):
     audio_url: str | None
 
 
+class ArchivedFortune(BaseModel):
+    display_text: str
+    source: Literal["builtin", "manual"]
+    author_username: str | None
+    audio_url: str | None
+
+
 class History(Result):
     title: str
     group_name: str
@@ -64,6 +71,45 @@ JOIN events e ON e.id=d.event_id JOIN groups g ON e.group_id=g.id
 JOIN memberships m ON m.group_id=g.id AND m.user_id=d.user_id
 WHERE d.user_id=:u AND d.hidden_at IS NULL AND m.status='active' AND g.archived_at IS NULL
 """
+
+
+def archive_access(db, e, u):
+    # Closed published events are shared. Never expose a draft or an expired
+    # collection, even when housekeeping has not run yet.
+    mode = db.scalar(
+        text("""SELECT e.audio_mode FROM events e
+            JOIN groups g ON g.id=e.group_id AND g.archived_at IS NULL
+            JOIN memberships m ON m.group_id=g.id AND m.status='active'
+            JOIN users u ON u.id=m.user_id AND u.disabled_at IS NULL
+            WHERE e.id=:e AND u.id=:u
+              AND (e.status='closed' OR (e.status IN ('scheduled','open') AND e.ends_at<=clock_timestamp()))
+              AND coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp()
+            FOR SHARE OF e,g,m,u"""),
+        {"e": e, "u": u},
+    )
+    if not mode:
+        fail(404, "not_found", "Тази баница не е достъпна.")
+    return mode
+
+
+@router.get("/events/{e}/archive")
+def archive(e: UUID, db: DB, user: User) -> list[ArchivedFortune]:
+    mode = archive_access(db, e, user["id"])
+    # Do not join draws. The same list includes both claimed and unclaimed texts.
+    return (
+        db.execute(
+            text("""SELECT f.display_text, f.author_username,
+          CASE WHEN f.builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source,
+          CASE WHEN :audio AND EXISTS (
+            SELECT FROM audio_assets a
+            WHERE a.event_id=f.event_id AND a.fortune_id=f.id AND a.status='ready'
+          ) THEN '/api/v1/events/' || f.event_id || '/archive/' || f.id || '/audio' END AS audio_url
+          FROM fortunes f WHERE f.event_id=:e ORDER BY f.id"""),
+            {"e": e, "audio": mode == "required"},
+        )
+        .mappings()
+        .all()
+    )
 
 
 @router.get("/history")
@@ -230,12 +276,14 @@ def draw(e: UUID, body: DrawRequest, response: Response, db: DB, user: User) -> 
     if not ids:
         fail(409, "no_fortunes", "В момента няма готови парчета.")
     params["f"] = secrets.choice(ids)
-    db.execute(
-        text(
-            "INSERT INTO draws(event_id,user_id,fortune_id,request_id) VALUES (:e,:u,:f,:r)"
-        ),
+    if not db.scalar(
+        text("""INSERT INTO draws(event_id,user_id,fortune_id,request_id)
+            SELECT id,:u,:f,:r FROM events WHERE id=:e AND status='open'
+              AND (starts_at IS NULL OR starts_at<=clock_timestamp())
+              AND ends_at>clock_timestamp() RETURNING id"""),
         params,
-    )
+    ):
+        fail(409, "not_open", "Баницата вече е прибрана.")
     result = Result.model_validate(db.execute(query, params).mappings().one())
     db.commit()
     response.status_code = 201

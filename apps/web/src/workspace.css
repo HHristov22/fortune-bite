@@ -325,7 +325,6 @@ body:has(.workspace dialog[open]) {
   background: #f1f0e9;
   color: #45584f;
 }
-.role-label.admin,
 .status-tag.open {
   background: #e2f1e4;
   color: #136044;
@@ -413,12 +412,9 @@ body:has(.workspace dialog[open]) {
   width: 5.25rem;
   aspect-ratio: 1;
 }
-.table-art .lucide {
-  width: 90%;
-  height: 90%;
-  stroke-width: 1.35;
-  fill: #d68a5f;
-  color: #5d3620;
+.table-art img {
+  width: 100%;
+  transform: scale(1.13);
   filter: drop-shadow(0 4px 2px #4c38161c);
 }
 .table-choice strong {
@@ -486,10 +482,7 @@ body:has(.workspace dialog[open]) {
   border-top: 1px solid var(--rule);
   padding-top: 1rem;
 }
-.group-form .voice-picker + p {
-  margin-top: -0.45rem;
-  font-size: 0.925rem;
-}
+
 @media (max-width: 40rem) {
   .first-table {
     gap: 1.2rem;
@@ -655,4 +648,21 @@ body:has(.workspace dialog[open]) {
     appearance: auto;
     background-image: none;
   }
+}
+
+.card.new-account {
+  padding: 0.8rem 1rem;
+  background: #edf6ed;
+  border-color: #c5dccb;
+  font-size: 0.9rem;
+}
+.new-account strong {
+  font-size: 1.15rem;
+}
+.new-account .row {
+  gap: 0.25rem;
+}
+.new-account .link {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }

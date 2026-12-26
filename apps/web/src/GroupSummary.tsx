@@ -5,7 +5,7 @@ import {
   House,
   HeartHandshake,
   Globe2,
-  ShieldCheck,
+  Crown,
   UserRound,
   UsersRound,
 } from "lucide-react";
@@ -23,12 +23,11 @@ export const kinds = {
 };
 const symbols = { family: House, friends: HeartHandshake, community: Globe2 };
 export const roles = {
-  owner: "Домакин",
-  admin: "Съдомакин",
-  member: "Гост",
+  owner: "Чорбаджия",
+  member: "Другар",
 };
 export function Role({ role }: { role: Group["role"] }) {
-  const Symbol = role === "member" ? UserRound : ShieldCheck;
+  const Symbol = role === "member" ? UserRound : Crown;
   return (
     <span className={"role-label " + role}>
       <Symbol />
@@ -76,10 +75,7 @@ export function GroupSummary({ group: g }: { group: Group }) {
                     : event.failed
                       ? "Още няма готови записи."
                       : "Останаха само трохи!"
-                : new Date(event.starts_at).toLocaleString("bg-BG", {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  })}
+                : "Баницата още не е поднесена."}
             </p>
             <b>
               {event.remaining === 1 ? "Остава" : "Остават"} {event.remaining}{" "}
@@ -91,7 +87,7 @@ export function GroupSummary({ group: g }: { group: Group }) {
                 {event.pending === 1 ? "парче" : "парчета"}.
               </p>
             )}
-            {event.failed > 0 && g.role !== "member" && (
+            {event.failed > 0 && g.role === "owner" && (
               <p>Късмети без запис · {event.failed}</p>
             )}
           </div>
@@ -141,7 +137,7 @@ export function GroupCounts({ base }: { base: string }) {
         <table>
           <thead>
             <tr>
-              <th scope="col">Гости</th>
+              <th scope="col">На трапезата</th>
               <th scope="col">Парчета</th>
             </tr>
           </thead>

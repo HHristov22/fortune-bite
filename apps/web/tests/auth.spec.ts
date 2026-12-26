@@ -1,7 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { account, button, link, snap, menu, logout } from "./helpers";
 test("account, sign out, new session", async ({ page: p, browserName }) => {
-  const email = "auth" + Date.now() + "@example.test";
   await p.goto("/");
   await expect(link(p, "Вход")).toBeVisible();
   await expect(p.getByRole("link")).toHaveCount(2);
@@ -46,7 +45,7 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
   await snap(p, "register");
   await p.keyboard.press("Escape");
   await expect(link(p, "Създай акаунт")).toBeFocused();
-  const username = await account(p, email, ["Христо", "Кирилов", "Христов"]);
+  const username = await account(p, ["Христо", "Кирилов", "Христов"]);
   expect(username).toMatch(/^@hrh\d{4}$/);
   await snap(p, "groups");
   await menu(p);
@@ -71,10 +70,10 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
   await expect(link(p, "Вход")).toBeVisible();
   await p.goto("/groups");
   await expect(link(p, "Вход")).toBeVisible();
-  expect(await account(p, email)).toEqual(username);
+  expect(await account(p, username.slice(1))).toEqual(username);
   await logout(p);
   await link(p, "Вход").click();
-  await p.getByLabel("Имейл или потребителско име").fill(username);
+  await p.getByLabel("Потребителско име").fill(username);
   await p.getByLabel("Парола", { exact: true }).fill("abcdefgh");
   await button(p, "Влез").click();
   await expect(
@@ -109,31 +108,19 @@ for (const route of ["/login", "/register"]) {
 test("recover password, sign out everywhere and close account", async ({
   page: p,
 }) => {
-  const email = "recover" + Date.now() + "@example.test";
-  await account(p, email, ["Христо", "Кирилов", "Христов"]);
+  const username = await account(p, ["Христо", "Кирилов", "Христов"]);
+  await menu(p);
+  await link(p, "Моят профил").click();
+  await button(p, "Ключ за възстановяване").click();
+  await p.getByLabel("Текуща парола").fill("abcdefgh");
+  await button(p, "Създай ключ").click();
+  const key = await p.locator("dialog code").innerText();
+  await button(p, "Готово").click();
   await logout(p);
   await link(p, "Вход").click();
-  await p.getByLabel("Имейл или потребителско име").fill(email);
+  await p.getByLabel("Потребителско име").fill(username);
   await button(p, "Забравена парола?").click();
-  await expect(p.getByLabel("Имейл", { exact: true })).toHaveValue(email);
-  await button(p, "Изпрати код").click();
-  await expect(p.getByLabel("Код от имейла")).toBeVisible();
-  let code = "";
-  await expect
-    .poll(async () => {
-      const messages = await (
-        await p.request.get("http://127.0.0.1:8025/api/v1/search", {
-          params: { query: "to:" + email },
-        })
-      ).json();
-      const reset = messages.messages.find((m: { Subject: string }) =>
-        m.Subject.includes("смяна на паролата"),
-      );
-      code = reset?.Snippet.match(/\b\d{6}\b/)?.[0] ?? "";
-      return code;
-    })
-    .toMatch(/^\d{6}$/);
-  await p.getByLabel("Код от имейла").fill(code);
+  await p.getByLabel("Ключ за възстановяване").fill(key);
   const replacement = "abcdefgh9";
   await p.getByLabel("Нова парола", { exact: true }).fill(replacement);
   await button(p, "Запази и влез").click();
@@ -141,7 +128,7 @@ test("recover password, sign out everywhere and close account", async ({
   await link(p, "Моят профил").click();
   await button(p, "Изход от всички устройства").click();
   await link(p, "Вход").click();
-  await p.getByLabel("Имейл или потребителско име").fill(email);
+  await p.getByLabel("Потребителско име").fill(username);
   await p.getByLabel("Парола", { exact: true }).fill(replacement);
   await button(p, "Влез").click();
   await menu(p);

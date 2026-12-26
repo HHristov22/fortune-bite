@@ -19,7 +19,7 @@ router = APIRouter(tags=["groups"])
 Voice = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
 Mode = Literal["manual", "builtin", "mixed"]
 Kind = Literal["family", "friends", "community"]
-Role = Literal["owner", "admin", "member"]
+Role = Literal["owner", "member"]
 Target = Annotated[int, Field(strict=True, ge=1, le=200)]
 Name = Annotated[str, Field(min_length=1, max_length=100)]
 
@@ -110,6 +110,7 @@ class Issued(BaseModel):
 
 class CodeInfo(BaseModel):
     id: UUID
+    created_by: str
     expires_at: datetime
     uses: int
     max_uses: int | None
@@ -121,8 +122,8 @@ class Member(GroupIdentity):
     role: Role
 
 
-class RoleChange(Input):
-    action: Literal["promote", "demote", "remove", "transfer"]
+class Removal(Input):
+    action: Literal["remove"]
 
 
 class Recipient(Input):
@@ -189,9 +190,9 @@ def membership(db, g, u, *, host=False, lock=False):
     )
     if not member:
         missing()
-    if host and member.role == "member":
+    if host and member.role != "owner":
         forbidden()
-    return member.role
+    return "owner" if member.role == "owner" else "member"
 
 
 def audit(db, g, u, action, event=None):
@@ -232,7 +233,7 @@ INBOX = """SELECT p.id,p.group_id,g.name AS group_name,s.username AS invited_by,
     WHERE p.user_id=:u AND p.status='pending' AND p.expires_at>clock_timestamp()
     AND g.archived_at IS NULL AND m.status='active' AND s.disabled_at IS NULL"""
 MY_GROUPS = f"""SELECT g.id,g.name,g.kind,g.default_target_count,g.default_source_mode,
-    g.default_voice_id,m.role,(SELECT count(*) FROM ({INBOX}) inbox) AS invitation_count,
+    g.default_voice_id,CASE WHEN m.role='owner' THEN 'owner' ELSE 'member' END AS role,(SELECT count(*) FROM ({INBOX}) inbox) AS invitation_count,
     (SELECT json_build_object('id',e.id,'title',e.title,'starts_at',e.starts_at,
         'total',s.total,'remaining',s.remaining,'pending',s.pending,'failed',s.failed,
         'status',CASE WHEN e.starts_at<=now() THEN 'open' ELSE 'scheduled' END)
@@ -388,28 +389,38 @@ def update_group(g: UUID, data: EditSettings, db: DB, user: User):
 
 @router.post("/groups/{g}/codes", status_code=201)
 def create_code(g: UUID, db: DB, user: User, data: NewCode | None = None) -> Issued:
-    membership(db, g, user["id"], host=True, lock=True)
+    membership(db, g, user["id"], lock=True)
+    limit(db, f"code:{user['id']}", 20, 600)
     return issue(db, g, user["id"], data or NewCode())
 
 
 @router.get("/groups/{g}/codes", response_model=list[CodeInfo])
 def list_codes(g: UUID, db: DB, user: User):
-    membership(db, g, user["id"], host=True)
+    role = membership(db, g, user["id"])
     return rows(
         db,
-        "SELECT id,expires_at,uses,max_uses,revoked_at FROM invites WHERE group_id=:g ORDER BY created_at DESC",
+        """SELECT i.id, u.username AS created_by, i.expires_at, i.uses, i.max_uses, i.revoked_at
+        FROM invites i JOIN users u ON u.id=i.created_by
+        WHERE i.group_id=:g AND (:host OR i.created_by=:u)
+        ORDER BY i.created_at DESC""",
         g=g,
+        host=role == "owner",
+        u=user["id"],
     )
 
 
 @router.delete("/groups/{g}/codes/{i}", status_code=204)
 def revoke_code(g: UUID, i: UUID, db: DB, user: User):
-    membership(db, g, user["id"], host=True, lock=True)
+    role = membership(db, g, user["id"], lock=True)
     if not one(
         db,
-        "UPDATE invites SET revoked_at=clock_timestamp() WHERE group_id=:g AND id=:i RETURNING id",
+        """UPDATE invites SET revoked_at=clock_timestamp()
+        WHERE group_id=:g AND id=:i AND revoked_at IS NULL
+          AND (:host OR created_by=:u) RETURNING id""",
         g=g,
         i=i,
+        host=role == "owner",
+        u=user["id"],
     ):
         missing()
     audit(db, g, user["id"], "code.revoke")
@@ -428,7 +439,7 @@ def activate(db, g, u):
 
 
 def invalid_code():
-    fail(409, "invalid_code", "Провери кода за трапезата или поискай нов от домакина.")
+    fail(409, "invalid_code", "Провери кода или поискай нов от някого на трапезата.")
 
 
 @router.post("/groups/join")
@@ -471,7 +482,7 @@ def members(g: UUID, db: DB, user: User):
     membership(db, g, user["id"], host=True)
     return rows(
         db,
-        """SELECT u.id,u.username,u.first_name,u.last_name,u.avatar_id,m.role FROM memberships m JOIN users u ON u.id=m.user_id
+        """SELECT u.id,u.username,u.first_name,u.last_name,u.avatar_id,CASE WHEN m.role='owner' THEN 'owner' ELSE 'member' END AS role FROM memberships m JOIN users u ON u.id=m.user_id
         WHERE group_id=:g AND status='active' AND disabled_at IS NULL ORDER BY m.created_at,u.id""",
         g=g,
     )
@@ -508,40 +519,19 @@ def leave_group(g: UUID, db: DB, user: User):
         fail(
             409,
             "group_owner",
-            "Преди да станеш от трапезата, предай домакинството на друг човек.",
+            "Като чорбаджия можеш да архивираш трапезата от настройките.",
         )
     deactivate_member(db, g, u)
     audit(db, g, u, "member.leave")
 
 
 @router.patch("/groups/{g}/members/{u}", status_code=204)
-def change_role(g: UUID, u: UUID, data: RoleChange, db: DB, user: User):
-    actor = membership(db, g, user["id"], host=True, lock=True)
-    target = membership(db, g, u)
-    if data.action == "transfer":
-        if actor != "owner" or target == "owner":
-            forbidden()
-        # The group lock serializes changes. Demote first to honor the single-owner index.
-        for uid, role in ((user["id"], "admin"), (u, "owner")):
-            db.execute(
-                text("""UPDATE memberships SET role=:role,updated_at=clock_timestamp()
-                WHERE group_id=:g AND user_id=:u"""),
-                dict(g=g, u=uid, role=role),
-            )
-        audit(db, g, user["id"], "owner.transfer")
-        return
-    expected = "admin" if data.action == "demote" else "member"
-    if target != expected or (data.action != "remove" and actor != "owner"):
+def remove_member(g: UUID, u: UUID, data: Removal, db: DB, user: User):
+    membership(db, g, user["id"], host=True, lock=True)
+    if membership(db, g, u) == "owner":
         forbidden()
-    if data.action == "remove":
-        deactivate_member(db, g, u)
-    else:
-        db.execute(
-            text("""UPDATE memberships SET role=:role,updated_at=clock_timestamp()
-                WHERE group_id=:g AND user_id=:u"""),
-            {"g": g, "u": u, "role": "admin" if data.action == "promote" else "member"},
-        )
-    audit(db, g, user["id"], "member." + data.action)
+    deactivate_member(db, g, u)
+    audit(db, g, user["id"], "member.remove")
 
 
 @router.post("/groups/{g}/invitations", status_code=201, response_model=Outgoing)
@@ -597,7 +587,7 @@ def sent(g: UUID, db: DB, user: User):
         WHERE p.group_id=:g AND (:host OR p.invited_by=:u) AND p.status='pending'
         AND p.expires_at>clock_timestamp() ORDER BY p.created_at DESC""",
         g=g,
-        host=role != "member",
+        host=role == "owner",
         u=user["id"],
     )
 
@@ -611,7 +601,7 @@ def revoke_invitation(g: UUID, i: UUID, db: DB, user: User):
         AND status='pending' AND (:host OR invited_by=:u) RETURNING id""",
         i=i,
         g=g,
-        host=role != "member",
+        host=role == "owner",
         u=user["id"],
     ):
         missing()

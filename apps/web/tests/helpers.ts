@@ -32,7 +32,8 @@ async function currentUser(p: Page) {
     await p.keyboard.press("Escape");
   return handle.trim();
 }
-export async function account(p: Page, email: string, names?: string[]) {
+export async function account(p: Page, identity: string | string[]) {
+  const names = Array.isArray(identity) ? identity : undefined;
   await p.goto("/");
   await link(p, names ? "Създай акаунт" : "Вход").click();
   if (names)
@@ -42,7 +43,11 @@ export async function account(p: Page, email: string, names?: string[]) {
       "Фамилия",
     ].entries())
       await p.getByLabel(label).fill(names[i]);
-  await p.getByLabel("Имейл").fill(email);
+  await expect(
+    p.locator('input[type=email], input[autocomplete="one-time-code"]'),
+  ).toHaveCount(0);
+  if (typeof identity === "string")
+    await p.getByLabel("Потребителско име").fill(identity);
   await p.getByLabel("Парола", { exact: true }).fill("abcdefgh");
   if (!names) {
     await button(p, "Влез").click();
@@ -62,24 +67,8 @@ export async function account(p: Page, email: string, names?: string[]) {
       exact: true,
     })
     .check();
-  await button(p, "Изпрати код").click();
-  const otp = p.getByLabel("Код от имейла");
-  await expect(otp).toBeVisible();
-  let code = "";
-  await expect
-    .poll(async () => {
-      const msgs = await (
-        await p.request.get("http://127.0.0.1:8025/api/v1/search", {
-          params: { query: "to:" + email },
-        })
-      ).json();
-      const msg = msgs.messages[0];
-      if (msg) code = msg.Snippet.match(/\b\d{6}\b/)?.[0] ?? "";
-      return code;
-    })
-    .toMatch(/^\d{6}$/);
-  await otp.fill(code);
-  await button(p, "Потвърди").click();
+  await button(p, "Създай акаунт").click();
+  await expect(p.getByText(/Запомни името си за вход/)).toBeVisible();
   await expect(
     p.getByRole("heading", { name: /^(Хайде на трапезата!|Моите трапези)$/ }),
   ).toBeVisible();

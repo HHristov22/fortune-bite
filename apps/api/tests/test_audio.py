@@ -182,6 +182,11 @@ def test_workers_and_crash(queue):
         assert conn.scalar(text("select status from jobs")) == "failed"
     path = f"/events/{event}/fortunes/{job['fortune_id']}/retry"
     assert client.post(path, json={}, headers={"actor": "member"}).status_code == 404
+    with engine.begin() as conn:
+        conn.exec_driver_sql("update events set ends_at=now()")
+    assert client.post(path, json={}).status_code == 409
+    with engine.begin() as conn:
+        conn.exec_driver_sql("update events set ends_at=null")
     assert client.post(path, json={}).status_code == 202
     assert client.post(path, json={}).status_code == 409
     with engine.begin() as conn:
@@ -308,6 +313,13 @@ def test_purge_after_automatic_close(queue, monkeypatch):
         lambda row: worker.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
     )
     assert worker.once()
+    archive = f"/events/{event}/archive"
+    member = {"actor": "member"}
+    with engine.begin() as conn:
+        fortune = conn.scalar(text("select id from fortunes"))
+    audio_path = f"{archive}/{fortune}/audio"
+    assert client.get(archive, headers=member).status_code == 404
+    assert client.get(audio_path, headers=member).status_code == 404
     with engine.begin() as conn:
         conn.exec_driver_sql("""
             update events set status='open',ends_at=now()-interval '89 days';
@@ -315,12 +327,28 @@ def test_purge_after_automatic_close(queue, monkeypatch):
             select event_id,author_id,id from fortunes;
         """)
         key = conn.scalar(text("select object_key from audio_assets"))
+    result = client.get(archive, headers=member).json()
+    assert result[0]["audio_url"] == "/api/v1" + audio_path
+    assert client.get(f"{archive}/{uuid4()}/audio", headers=member).status_code == 404
+    assert client.get(audio_path, headers=member).status_code == 200
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "update memberships set status='removed' where role='member'"
+        )
+    assert client.get(audio_path, headers=member).status_code == 404
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "update memberships set status='active' where role='member'"
+        )
     worker.purge()
+    assert client.get(audio_path, headers=member).status_code == 200
     assert client.get(f"/events/{event}/me/audio").status_code == 200
     with engine.begin() as conn:
         assert conn.scalar(text("select status from events")) == "closed"
         conn.exec_driver_sql("update events set purge_after=now()-interval '1 second'")
     assert client.get(f"/events/{event}/me/audio").status_code == 404
+    assert client.get(archive, headers=member).status_code == 404
+    assert client.get(audio_path, headers=member).status_code == 404
 
     def unavailable(key):
         raise OSError

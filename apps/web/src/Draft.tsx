@@ -4,30 +4,44 @@ import { Feedback } from "./ui";
 import { AudioNotice } from "./Voice";
 import { Defaults } from "./Defaults";
 import type { Celebration, Management } from "./Events";
-import { instant, local } from "./time";
+import { useNavigate } from "react-router-dom";
+import { calendarDay, lastDay } from "./time";
 import { useWriters } from "./Writers";
 
-export default function Draft({
-  event: e,
-  userId,
-}: {
-  event: Management;
-  userId: string;
-}) {
-  const { rules, field, valid } = useWriters(e, userId);
+type DraftData = Pick<
+  Management,
+  | "group_id"
+  | "writer_mode"
+  | "writer_ids"
+  | "title"
+  | "ends_at"
+  | "audio_mode"
+  | "voice_id"
+  | "fortunes"
+> &
+  Partial<Pick<Management, "id" | "version">>;
+export default function Draft({ event: e }: { event: DraftData }) {
+  const nav = useNavigate();
+  const { rules, field, valid } = useWriters(e);
   const privateText =
     e.audio_mode === "text_only" &&
     e.fortunes.some((f) => f.source === "manual");
   const [withAudio, setWithAudio] = useState(e.audio_mode === "required");
   const save = useAction(async (f: FormData) => {
-    const zone = String(f.get("timezone"));
     const collect = f.has("collect");
     f.delete("collect");
+    const settings = { ...Object.fromEntries(f), writers: rules };
+    if (!e.id) {
+      const created = await api<Celebration>(
+        "/groups/" + e.group_id + "/events",
+        "POST",
+        { ...settings, collect },
+      );
+      nav("/events/" + created.id + "/manage", { replace: true });
+      return;
+    }
     const draft = await api<Celebration>("/events/" + e.id, "PATCH", {
-      ...Object.fromEntries(f),
-      starts_at: instant(String(f.get("starts_at")), zone),
-      ends_at: instant(String(f.get("ends_at")), zone),
-      writers: rules,
+      ...settings,
       expected_version: e.version,
     });
     if (collect)
@@ -53,20 +67,31 @@ export default function Draft({
         <h2>За баницата</h2>
         <label>
           За какъв повод?
-          <input name="title" defaultValue={e.title} required maxLength={100} />
-        </label>
-        <label>
-          Докога сервираме?
           <input
-            name="ends_at"
-            type="datetime-local"
+            name="title"
+            placeholder="Например Нова година"
+            defaultValue={e.title}
             required
-            defaultValue={local(
-              e.ends_at ?? new Date(Date.now() + 7 * 86400000).toISOString(),
-              e.timezone,
-            )}
+            maxLength={100}
           />
         </label>
+        <label>
+          Кога ще вдигнем трапезата?
+          <input
+            type="date"
+            name="ends_on"
+            min={calendarDay()}
+            required
+            defaultValue={
+              e.ends_at ? lastDay(e.ends_at) : calendarDay(new Date(), 7)
+            }
+            aria-describedby="deadline-note"
+          />
+        </label>
+        <p id="deadline-note">
+          До края на избрания ден по българско време. После всички на трапезата
+          ще могат само да четат и слушат късметите.
+        </p>
         <label>
           Как да поднесем късметите?
           <select
@@ -92,35 +117,6 @@ export default function Draft({
             <AudioNotice />
           </>
         )}
-        <details open={!!e.starts_at}>
-          <summary className="cursor-pointer font-bold">
-            Насрочване и часова зона
-          </summary>
-          <div className="stack mt-3">
-            <label>
-              Кога да поднесем баницата?
-              <input
-                name="starts_at"
-                type="datetime-local"
-                defaultValue={local(e.starts_at, e.timezone)}
-              />
-            </label>
-            <label>
-              Часова зона
-              <input
-                name="timezone"
-                list="zones"
-                defaultValue={e.timezone}
-                required
-              />
-            </label>
-            <datalist id="zones">
-              {Intl.supportedValuesOf("timeZone").map((z) => (
-                <option key={z}>{z}</option>
-              ))}
-            </datalist>
-          </div>
-        </details>
       </div>
       <div className="card stack">
         {field}

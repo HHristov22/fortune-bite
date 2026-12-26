@@ -81,7 +81,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reset Start */
+        /**
+         * Reset Start
+         * @description Only legacy accounts enrolled with a verified address can use email reset.
+         */
         post: operations["reset_start_api_v1_auth_reset_start_post"];
         delete?: never;
         options?: never;
@@ -106,7 +109,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/auth/register/start": {
+    "/api/v1/auth/register": {
         parameters: {
             query?: never;
             header?: never;
@@ -115,15 +118,15 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Register Start */
-        post: operations["register_start_api_v1_auth_register_start_post"];
+        /** Register */
+        post: operations["register_api_v1_auth_register_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/auth/login/start": {
+    "/api/v1/auth/login": {
         parameters: {
             query?: never;
             header?: never;
@@ -132,8 +135,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Login Start */
-        post: operations["login_start_api_v1_auth_login_start_post"];
+        /** Login */
+        post: operations["login_api_v1_auth_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/recovery-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** New Recovery Key */
+        post: operations["new_recovery_key_api_v1_me_recovery_key_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/recover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Recover */
+        post: operations["recover_api_v1_auth_recover_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -151,40 +188,6 @@ export interface paths {
         put?: never;
         /** Activity */
         post: operations["activity_api_v1_auth_activity_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/auth/register/verify": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Register Verify */
-        post: operations["register_verify_api_v1_auth_register_verify_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/auth/login/verify": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Login Verify */
-        post: operations["login_verify_api_v1_auth_login_verify_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -463,8 +466,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change Role */
-        patch: operations["change_role_api_v1_groups__g__members__u__patch"];
+        /** Remove Member */
+        patch: operations["remove_member_api_v1_groups__g__members__u__patch"];
         trace?: never;
     };
     "/api/v1/groups/{g}/invitations": {
@@ -793,6 +796,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events/{e}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Archive */
+        get: operations["archive_api_v1_events__e__archive_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/history": {
         parameters: {
             query?: never;
@@ -946,6 +966,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events/{e}/archive/{f}/audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Archived Audio */
+        get: operations["archived_audio_api_v1_events__e__archive__f__audio_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events/{e}/me/audio": {
         parameters: {
             query?: never;
@@ -976,6 +1013,20 @@ export interface components {
         Address: {
             /** Email */
             email: string;
+        };
+        /** ArchivedFortune */
+        ArchivedFortune: {
+            /** Display Text */
+            display_text: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "builtin" | "manual";
+            /** Author Username */
+            author_username: string | null;
+            /** Audio Url */
+            audio_url: string | null;
         };
         /** ArchivedGroup */
         ArchivedGroup: {
@@ -1035,6 +1086,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Created By */
+            created_by: string;
             /**
              * Expires At
              * Format: date-time
@@ -1061,29 +1114,6 @@ export interface components {
              * @default false
              */
             draft: boolean;
-        };
-        /** Confirm */
-        Confirm: {
-            /** Avatar Id */
-            avatar_id: number;
-            /** First Name */
-            first_name: string;
-            /** Middle Name */
-            middle_name: string;
-            /** Last Name */
-            last_name: string;
-            /**
-             * Password
-             * Format: password
-             */
-            password: string;
-            /**
-             * Challenge Id
-             * Format: uuid
-             */
-            challenge_id: string;
-            /** Code */
-            code: string;
         };
         /** Contributions */
         Contributions: {
@@ -1138,6 +1168,8 @@ export interface components {
             failed: number;
             /** Can Write */
             can_write: boolean;
+            /** Read Only */
+            read_only: boolean;
             /** Fortunes */
             fortunes: components["schemas"]["Fortune"][];
             /** Can Add */
@@ -1176,12 +1208,8 @@ export interface components {
             writers?: components["schemas"]["Writers"] | null;
             /** Voice Id */
             voice_id?: string | null;
-            /** Timezone */
-            timezone?: string | null;
-            /** Starts At */
-            starts_at?: string | null;
-            /** Ends At */
-            ends_at?: string | null;
+            /** Ends On */
+            ends_on?: string | null;
             /** Audio Mode */
             audio_mode?: ("required" | "text_only") | null;
         };
@@ -1251,6 +1279,8 @@ export interface components {
             failed: number;
             /** Can Write */
             can_write: boolean;
+            /** Read Only */
+            read_only: boolean;
         };
         /** Fill */
         Fill: {
@@ -1312,6 +1342,8 @@ export interface components {
             failed: number;
             /** Can Write */
             can_write: boolean;
+            /** Read Only */
+            read_only: boolean;
             /** Added */
             added: number;
         };
@@ -1374,7 +1406,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "owner" | "admin" | "member";
+            role: "owner" | "member";
             /** Invitation Count */
             invitation_count: number;
         };
@@ -1555,6 +1587,8 @@ export interface components {
             failed: number;
             /** Can Write */
             can_write: boolean;
+            /** Read Only */
+            read_only: boolean;
             /**
              * Writer Mode
              * @enum {string}
@@ -1593,7 +1627,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "owner" | "admin" | "member";
+            role: "owner" | "member";
         };
         /** NearestEvent */
         NearestEvent: {
@@ -1637,6 +1671,18 @@ export interface components {
         NewEvent: {
             /** Title */
             title: string;
+            writers?: components["schemas"]["Writers"] | null;
+            /** Voice Id */
+            voice_id?: string | null;
+            /** Ends On */
+            ends_on?: string | null;
+            /** Audio Mode */
+            audio_mode?: ("required" | "text_only") | null;
+            /**
+             * Collect
+             * @default false
+             */
+            collect: boolean;
         };
         /** NewGroup */
         NewGroup: {
@@ -1674,7 +1720,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "owner" | "admin" | "member";
+            role: "owner" | "member";
             /** Invitation Count */
             invitation_count: number;
             /** Code */
@@ -1764,7 +1810,7 @@ export interface components {
             /** Last Name */
             last_name: string;
             /** Email */
-            email: string;
+            email: string | null;
         };
         /** Publish */
         Publish: {
@@ -1772,27 +1818,59 @@ export interface components {
             expected_version: number;
             /**
              * Mode
-             * @enum {string}
+             * @default now
+             * @constant
              */
-            mode: "now" | "scheduled";
+            mode: "now";
         };
         /** Recipient */
         Recipient: {
             /** Username */
             username: string;
         };
+        /** Recover */
+        Recover: {
+            /**
+             * Password
+             * Format: password
+             */
+            password: string;
+            /** Identifier */
+            identifier: string;
+            /**
+             * Recovery Key
+             * Format: password
+             */
+            recovery_key: string;
+        };
+        /** RecoveryKey */
+        RecoveryKey: {
+            /** Recovery Key */
+            recovery_key: string;
+        };
         /** Register */
         Register: {
             /** Avatar Id */
             avatar_id: number;
-            /** Email */
-            email: string;
             /** First Name */
             first_name: string;
             /** Middle Name */
             middle_name: string;
             /** Last Name */
             last_name: string;
+            /**
+             * Password
+             * Format: password
+             */
+            password: string;
+        };
+        /** Removal */
+        Removal: {
+            /**
+             * Action
+             * @constant
+             */
+            action: "remove";
         };
         /** Result */
         Result: {
@@ -1837,14 +1915,6 @@ export interface components {
             spoken_text?: string | null;
             /** Content Version */
             content_version: number;
-        };
-        /** RoleChange */
-        RoleChange: {
-            /**
-             * Action
-             * @enum {string}
-             */
-            action: "promote" | "demote" | "remove" | "transfer";
         };
         /** SetWriters */
         SetWriters: {
@@ -2107,7 +2177,7 @@ export interface operations {
             };
         };
     };
-    register_start_api_v1_auth_register_start_post: {
+    register_api_v1_auth_register_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -2121,12 +2191,12 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            202: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Challenge"];
+                    "application/json": components["schemas"]["Identity"];
                 };
             };
             /** @description Validation Error */
@@ -2140,7 +2210,7 @@ export interface operations {
             };
         };
     };
-    login_start_api_v1_auth_login_start_post: {
+    login_api_v1_auth_login_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -2159,16 +2229,73 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Identity"] | components["schemas"]["Challenge"];
+                    "application/json": components["schemas"]["Identity"];
                 };
             };
-            /** @description Accepted */
-            202: {
+            /** @description Validation Error */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Challenge"];
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    new_recovery_key_api_v1_me_recovery_key_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Password"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryKey"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recover_api_v1_auth_recover_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Recover"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Identity"];
                 };
             };
             /** @description Validation Error */
@@ -2197,72 +2324,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-        };
-    };
-    register_verify_api_v1_auth_register_verify_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Confirm"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Identity"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    login_verify_api_v1_auth_login_verify_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Verify"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Identity"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
             };
         };
     };
@@ -2805,7 +2866,7 @@ export interface operations {
             };
         };
     };
-    change_role_api_v1_groups__g__members__u__patch: {
+    remove_member_api_v1_groups__g__members__u__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -2817,7 +2878,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RoleChange"];
+                "application/json": components["schemas"]["Removal"];
             };
         };
         responses: {
@@ -3568,6 +3629,37 @@ export interface operations {
             };
         };
     };
+    archive_api_v1_events__e__archive_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchivedFortune"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     history_api_v1_history_get: {
         parameters: {
             query?: {
@@ -3822,6 +3914,36 @@ export interface operations {
         };
     };
     preview_api_v1_events__e__fortunes__f__preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+                f: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archived_audio_api_v1_events__e__archive__f__audio_get: {
         parameters: {
             query?: never;
             header?: never;

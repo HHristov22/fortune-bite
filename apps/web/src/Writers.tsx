@@ -7,13 +7,9 @@ import { Feedback, Modal } from "./ui";
 
 type Rules = Pick<Management, "writer_mode" | "writer_ids">;
 
-export function useWriters(e: Management, userId: string) {
-  const [mode, setMode] = useState<Rules["writer_mode"] | "current">(
-    e.writer_mode === "self" && e.writing_host_id !== userId
-      ? "current"
-      : e.writer_mode,
-  );
-  const needsMembers = mode === "selected" || mode === "current";
+export function useWriters(e: Rules & Pick<Management, "group_id">) {
+  const [mode, setMode] = useState(e.writer_mode);
+  const needsMembers = mode === "selected";
   const members = useData<Member[]>(
     "/groups/" + e.group_id + "/members",
     undefined,
@@ -22,14 +18,13 @@ export function useWriters(e: Management, userId: string) {
   const [chosen, setChosen] = useState(e.writer_ids);
   const ids =
     members.data?.filter((m) => chosen.includes(m.id)).map((m) => m.id) ?? [];
-  const rules: Rules | undefined =
-    mode === "current"
-      ? undefined
-      : { writer_mode: mode, writer_ids: mode === "selected" ? ids : [] };
+  const rules: Rules = {
+    writer_mode: mode,
+    writer_ids: mode === "selected" ? ids : [],
+  };
   const valid =
     mode !== "selected" ||
     (ids.length > 0 && ids.length <= 200 && !members.error);
-  const host = members.data?.find((m) => m.id === e.writing_host_id);
   const field = (
     <fieldset className="stack">
       <label>
@@ -38,13 +33,6 @@ export function useWriters(e: Management, userId: string) {
           value={mode}
           onChange={(ev) => setMode(ev.target.value as typeof mode)}
         >
-          {e.writer_mode === "self" && e.writing_host_id !== userId && (
-            <option value="current">
-              {host && host.role !== "member"
-                ? "Само @" + host.username
-                : "Избери домакин"}
-            </option>
-          )}
           <option value="self">Само аз</option>
           <option value="all">Всички на трапезата</option>
           <option value="selected">Избрани хора</option>
@@ -114,7 +102,7 @@ export function ChangeWriters({
   userId: string;
   close: () => void;
 }) {
-  const { rules, field, valid } = useWriters(e, userId);
+  const { rules, field, valid } = useWriters(e);
   const save = useAction(
     () =>
       api<Celebration>("/events/" + e.id + "/writers", "PUT", {
@@ -125,7 +113,7 @@ export function ChangeWriters({
       const queryKey = ["/events/" + e.id + "/manage"];
       void client.cancelQueries({ queryKey });
       client.setQueryData<Management>(queryKey, (current) =>
-        current && rules && saved.version >= current.version
+        current && saved.version >= current.version
           ? { ...current, ...saved, ...rules, writing_host_id: userId }
           : current,
       );
@@ -138,7 +126,7 @@ export function ChangeWriters({
         {field}
         <Feedback error={save.error} />
         <button
-          disabled={!rules || !valid || save.isPending}
+          disabled={!valid || save.isPending}
           onClick={() => save.mutate(undefined)}
         >
           Запази избора
