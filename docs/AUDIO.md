@@ -1,8 +1,8 @@
 # GlasLab и частни записи
 
-## Локална работа
+## Публичен GlasLab API
 
-Стартирай отделното [GlasLab](https://github.com/HHristov22/glaslab) с инсталиран server пакет от неговата папка чрез `.venv/bin/glaslab serve --port 8765`. Провери `curl -fsS http://127.0.0.1:8765/v1/voices`. Остави услугата включена. В коренния .env на FortuneBite задай `GLASLAB_URL=http://127.0.0.1:8765`. Нужни са PostgreSQL, uv и FFmpeg за проверка на MP3.
+FortuneBite използва директно [GlasLab FastAPI](https://github.com/HHristov22/glaslab/blob/main/docs/api.md) в Cloud Run. Провери каталога с `curl -fsS https://glaslab-840583036406.europe-west1.run.app/v1/voices`. За озвучаване текстът за прочит се изпраща извън машината. При „Само текст“ няма заявка за синтез. Съществуващите готови записи се запазват. Нужни са PostgreSQL, uv и FFmpeg за проверка на MP3.
 
 Преди обновяване спри стария worker и архивирай базата и частните обекти. От корена изпълни следното.
 
@@ -14,11 +14,11 @@ uv run python -m audio_worker samples
 uv run python -m audio_worker run
 ```
 
-Командата samples кешира шестте готови мостри. Провери „Чуй пример“ в настройките на група. Процесът run работи постоянно. За Docker Compose използвай GLASLAB_DOCKER_URL с адрес, достъпен от контейнера, по подразбиране http://host.docker.internal:8765. Осигури достъп за UID 1000 до apps/api/private/audio. Изпълни от корена `docker compose --profile voice run --build --rm worker samples` и `docker compose --profile voice up -d --build worker`.
+Командата samples кешира шестте готови мостри. Провери „Чуй пример“ в настройките на група. Процесът run работи постоянно. Docker Compose използва същия GLASLAB_URL. Осигури достъп за UID 1000 до apps/api/private/audio. Изпълни от корена `docker compose --profile voice run --build --rm worker samples` и `docker compose --profile voice up -d --build worker`.
 
 ## Публикуване
 
-За самостоятелен worker изгради apps/api/Dockerfile.worker с контекст apps/api. Задай GLASLAB_URL само на worker. За публичния GlasLab адресът е `https://glaslab-840583036406.europe-west1.run.app`. Не е нужен ключ. Избирай го само ако обработката на текстовете от тази услуга е разрешена. Няма автоматично превключване от локалния към публичния адрес. За частна среда осигури защитена мрежова връзка. Използвай отделни бази и частни S3 хранилища за Preview и Production според [настройките](ENVIRONMENT.md).
+За самостоятелен worker изгради apps/api/Dockerfile.worker с контекст apps/api. По подразбиране работникът използва `https://glaslab-840583036406.europe-west1.run.app` без API ключ. GLASLAB_URL е сървърна настройка. Няма локален резервен адрес. Използвай отделни бази и частни S3 хранилища за Preview и Production според [настройките](ENVIRONMENT.md).
 
 Публичната услуга има споделен лимит от 20 синтеза в минута на инстанция. При 429 работникът изчаква Retry-After. При некоректен текст поправи прочита преди нов опит. Изтеглянето използва готовите защитени записи, без заявка към GlasLab. В API и worker използвай еднакъв профил и хранилище. При локално съхранение директорията е apps/api/private/audio.
 

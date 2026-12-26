@@ -18,7 +18,7 @@ docker compose exec -T db psql -U fortune_bite -d fortune_bite -v ON_ERROR_STOP=
 | PostgreSQL | `127.0.0.1:5432`. Конфигурацията е в коренния `.env`. |
 | Поща | `127.0.0.1:1025` за SMTP и [локална кутия](http://127.0.0.1:8025/) за четене. Писмата не се изпращат навън. |
 | Браузър след M1 | [localhost:5189](http://localhost:5189/). Vite предава `/api/*` към `http://127.0.0.1:8000`. Използвай един адрес за origin и за браузъра. |
-| GlasLab | [Локален каталог](http://127.0.0.1:8765/v1/voices) · [Настройка](../docs/AUDIO.md) |
+| GlasLab | [Публичен каталог](https://glaslab-840583036406.europe-west1.run.app/v1/voices) · [Настройка](../docs/AUDIO.md) |
 
 За спиране със запазване на данните използвай `docker compose --profile voice down`. Смяната на `POSTGRES_PASSWORD` в `.env` след първоначалното създаване на тома не сменя автоматично паролата в базата. Пази локалната конфигурация.
 

@@ -61,7 +61,10 @@ def test_glaslab_contract(monkeypatch, status, permanent, delay):
 
     @contextmanager
     def response(method, url, **kwargs):
-        assert method == "POST" and url == "http://localhost:8765/v1/speech"
+        assert (
+            method == "POST"
+            and url == "https://glaslab-840583036406.europe-west1.run.app/v1/speech"
+        )
         assert kwargs["json"] == {
             "text": "Успех!",
             "voice": "niki",
@@ -72,7 +75,7 @@ def test_glaslab_contract(monkeypatch, status, permanent, delay):
             status, headers={"retry-after": str(delay), "content-type": "text/html"}
         )
 
-    monkeypatch.setenv("GLASLAB_URL", "http://localhost:8765/")
+    monkeypatch.delenv("GLASLAB_URL", raising=False)
     monkeypatch.setattr(worker.httpx, "stream", response)
     with pytest.raises(worker.Failure) as exc:
         worker.synthesize(

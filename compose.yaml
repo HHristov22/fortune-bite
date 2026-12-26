@@ -34,14 +34,12 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-fortune_bite}
       POSTGRES_DB: ${POSTGRES_DB:-fortune_bite}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/init_env.py}
-      GLASLAB_URL: ${GLASLAB_DOCKER_URL:-http://host.docker.internal:8765}
+      GLASLAB_URL: ${GLASLAB_URL:-https://glaslab-840583036406.europe-west1.run.app}
       STORAGE_BACKEND: local
       AUDIO_DIR: ./private/audio
     depends_on:
       db:
         condition: service_healthy
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     volumes:
       - ./apps/api/private/audio:/opt/fortune/apps/api/private/audio
     security_opt:

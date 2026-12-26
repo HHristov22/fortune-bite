@@ -64,3 +64,7 @@ Docker bgmtts3 SMALL=1 и 0, по шест синтеза, FFmpeg и частн�
 Премахната е предишната услуга и е приложена миграция 0006. Локалният worker използва отделния GlasLab на 127.0.0.1:8765. Проверени са шестте мостри, 67 повторно озвучени късмета и 12 нови записа в два браузърни пилота. Всички 110 реда в draws преди миграцията съвпадат с архива. Публичният GlasLab върна MP3 за отделна тестова реплика. Личните текстове останаха локални.
 
 Преминаха scripts/client.sh, scripts/restore_check.sh, check_kit, check_bundle, docker compose --profile voice config, Ruff, REAL_GLASLAB=1 TEST_S3_DOCKER=1 uv run pytest (47 теста, 11 подпроверки), npm run check, npm test (2), npm run build и E2E_VOICE=1 npx playwright test --project chromium (6). Остава предупреждението за Starlette TestClient. Няма неуспешни тестове. Преди Preview са нужни разрешение за push, конфигурация на GLASLAB_URL и отделно хранилище за worker. Няма облачно внедряване на FortuneBite.
+
+## 26.12.2026 · Публичен GlasLab
+
+Worker, Compose и .env използват публичния GlasLab в Cloud Run. Няма локален резервен адрес. Обновени са шестте мостри, готовите записи се запазват. Проверени са здравето на услугата, Compose, Ruff, check_kit, 12 теста с REAL_GLASLAB=1 и Chromium pilot с E2E_VOICE=1. Шест нови синтеза от пилота са записани успешно. Няма неуспешни тестове. Предстои Preview след разрешение за push.

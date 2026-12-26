@@ -65,7 +65,9 @@ def validate_mp3(data):
 
 
 def fetch_mp3(path, payload=None):
-    base = os.environ["GLASLAB_URL"].rstrip("/")
+    base = os.getenv(
+        "GLASLAB_URL", "https://glaslab-840583036406.europe-west1.run.app"
+    ).rstrip("/")
     with httpx.stream(
         "GET" if payload is None else "POST",
         base + path,

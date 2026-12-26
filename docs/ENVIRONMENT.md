@@ -12,6 +12,6 @@
 | Облачна поща | MAIL_BACKEND, MAIL_FROM, RESEND_API_KEY, PREVIEW_RECIPIENTS | resend, проверен подател, ограничен ключ за изпращане. За Preview добави само разрешени адреси с малки букви, разделени със запетая без интервали. |
 | Аудио | STORAGE_BACKEND, AUDIO_DIR | local и частна директория от apps/api в разработка. В облака s3. |
 | Частни обекти | S3_ENDPOINT_URL, AWS_REGION, S3_BUCKET, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY | HTTPS, различни роли за четене и запис. При временни ключове добави AWS_SESSION_TOKEN. |
-| GlasLab | GLASLAB_URL на worker, GLASLAB_DOCKER_URL за локален Compose. Виж [настройките](AUDIO.md). |
+| GlasLab | GLASLAB_URL за worker и Compose. По подразбиране се използва публичният API. Виж [настройките](AUDIO.md). |
 
 Vercel задава VERCEL и VERCEL_ENV. Не ги подменяй при публикуване. Локалните тестове с модел се включват чрез REAL_GLASLAB=1, TEST_S3_DOCKER=1 и E2E_VOICE=1 само по описания в [тестовете](TESTING.md) начин.
