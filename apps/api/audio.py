@@ -22,8 +22,8 @@ def versions(db, e, fortune_id=None):
         db.execute(
             text(
                 """
-      select f.event_id,f.id fortune_id,f.spoken_text,f.content_version,
-             e.voice_id,e.model_revision,e.speed,e.melody,
+      select f.event_id,f.id fortune_id,coalesce(f.spoken_text,f.display_text) AS spoken_text,f.content_version,
+             e.voice_id,e.model_revision,1.00 AS speed,1.00 AS melody,
              a.fingerprint,a.status,a.object_key,a.id asset_id,j.last_error_code
       from events e join fortunes f on e.id=f.event_id
       left join audio_assets a on a.event_id=e.id and a.fortune_id=f.id and a.status<>'obsolete'

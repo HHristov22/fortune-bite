@@ -11,6 +11,7 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 
 import httpx
+from imageio_ffmpeg import get_ffmpeg_exe
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -35,7 +36,7 @@ def validate_mp3(data):
     # Decode a bounded stream to verify duration and reject empty audio.
     result = subprocess.run(
         [
-            "ffmpeg",
+            get_ffmpeg_exe(),
             "-nostdin",
             "-v",
             "error",
@@ -64,10 +65,15 @@ def validate_mp3(data):
     return bytes(data), round(len(pcm) / 48)
 
 
-def fetch_mp3(path, payload=None):
+def glaslab_url():
     base = os.getenv(
         "GLASLAB_URL", "https://glaslab-840583036406.europe-west1.run.app"
     ).rstrip("/")
+    return base
+
+
+def fetch_mp3(path, payload=None):
+    base = glaslab_url()
     with httpx.stream(
         "GET" if payload is None else "POST",
         base + path,
@@ -118,14 +124,49 @@ def sample_audio(voice):
             time.sleep(max(pause, getattr(error, "delay", 0)))
 
 
-def samples():
+def sync_voices():
+    response = httpx.get(glaslab_url() + "/v1/voices", timeout=20, trust_env=False)
+    response.raise_for_status()
+    rows = response.json()
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 64:
+        raise Failure("invalid_catalog")
+    voices = {}
+    for item in rows:
+        voice = item["id"]
+        label = item["name"].strip()
+        if (
+            item.get("language") != "bg"
+            or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", voice)
+            or not 1 <= len(label) <= 60
+            or voice in voices
+        ):
+            raise Failure("invalid_catalog")
+        voices[voice] = label
+    with engine.begin() as conn:
+        conn.execute(
+            text("update voices set active=false where active and not(id=any(:ids))"),
+            dict(ids=list(voices)),
+        )
+        conn.execute(
+            text("""insert into voices(id,label,last_seen_at) values(:id,:label,now())
+            on conflict(id) do update set label=excluded.label,active=true,last_seen_at=now()"""),
+            [dict(id=k, label=v) for k, v in voices.items()],
+        )
+    return len(voices)
+
+
+def samples(*, scheduled=False):
     with Session(engine) as db:
         voices = db.scalars(
             text("select id from voices where active order by id")
         ).all()
     for voice in voices:
         start = time.monotonic()
-        mp3, ms = sample_audio(voice)
+        mp3, ms = (
+            fetch_mp3(f"/v1/voices/{voice}/sample")
+            if scheduled
+            else sample_audio(voice)
+        )
         store.put(sample_key(voice), mp3)
         log("sample", voice=voice, ms=ms, seconds=round(time.monotonic() - start, 3))
 
@@ -155,7 +196,7 @@ def claim(db):
     )
     data = (
         db.execute(
-            text("""select e.voice_id,e.speed,e.melody,e.model_revision,f.spoken_text,f.content_version
+            text("""select e.voice_id,1.00 AS speed,1.00 AS melody,e.model_revision,coalesce(f.spoken_text,f.display_text) AS spoken_text,f.content_version
         from events e join fortunes f on e.id=f.event_id where e.id=:e and f.id=:f"""),
             {"e": job.event_id, "f": job.fortune_id},
         )
@@ -244,7 +285,7 @@ def finish(db, job, key=None, ms=None, error=None):
     return True
 
 
-def once():
+def once(*, background=False):
     with Session(engine) as db, db.begin():
         job = claim(db)
     if not job:
@@ -271,9 +312,9 @@ def once():
         seconds=round(time.monotonic() - start, 3),
         error=error.code if error else None,
     )
-    if error and error.code == "glaslab_429":
+    if not background and error and error.code == "glaslab_429":
         time.sleep(error.delay)
-    return True
+    return not (background and error and error.code == "glaslab_429")
 
 
 def purge():
@@ -357,11 +398,13 @@ def metrics():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "command", choices=["samples", "run", "once", "cleanup", "metrics", "purge"]
+        "command",
+        choices=["sync", "samples", "run", "once", "cleanup", "metrics", "purge"],
     )
     command = parser.parse_args().command
     if command != "run":
         return {
+            "sync": sync_voices,
             "samples": samples,
             "once": once,
             "cleanup": cleanup,

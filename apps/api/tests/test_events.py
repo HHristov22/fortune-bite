@@ -354,11 +354,17 @@ def test_removed_participant_and_reopen(party):
 
 @pytest.mark.skipif(find_spec("audio") is None, reason="Requires the M5 queue")
 def test_required_audio_blocks_publication(party):
-    _, _, _, path = party
-    host = start(party, audio_mode="required")
+    clients, ids, _, path = party
+    host = start(
+        party, audio_mode="required", participant_ids=[ids["maria"], ids["hristo"]]
+    )
     assert write(host, path, "［забранено］").status_code == 422
     check(write(host, path, "Здраве!"), 201)
     assert check(action(host, path, "prepare"), 202)["status"] == "preparing"
+    participant = check(clients["hristo"].get(path + "/contributions/me"))
+    assert participant["status"] == "preparing" and not participant["can_add"]
+    assert participant["fortunes"] == []
+    assert clients["yana"].get(path + "/contributions/me").status_code == 404
     assert action(host, path, "publish", mode="now").status_code == 409
     check(action(host, path, "collect", confirm=True))
     with core.engine.connect() as conn:

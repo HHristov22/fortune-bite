@@ -111,6 +111,7 @@ def queue(monkeypatch, tmp_path):
                 "glaslab.sql",
                 "occasion.sql",
                 "history.sql",
+                "retention.sql",
             ):
                 conn.exec_driver_sql(
                     (
@@ -451,3 +452,25 @@ def test_scheduled_append_does_not_open_event(queue, monkeypatch):
     detail = client.get(f"/events/{event}/preparation").json()
     assert detail["status"] == "scheduled" and detail["ready"] == 2
     assert client.post(f"/events/{event}/draw", json={}).status_code == 409
+
+
+def test_catalog_is_atomic_and_retains_historical_voices(queue, monkeypatch):
+    engine, _, _ = queue
+    rows = [dict(id="new_voice", name="Искра", language="bg")]
+    monkeypatch.setattr(
+        worker.httpx,
+        "get",
+        lambda *a, **k: httpx.Response(
+            200, json=rows, request=httpx.Request("GET", "https://example.test")
+        ),
+    )
+    assert worker.sync_voices() == 1
+    rows[0]["id"] = "../broken"
+    with pytest.raises(worker.Failure):
+        worker.sync_voices()
+    with engine.connect() as conn:
+        assert conn.scalars(text("select label from voices where active")).all() == [
+            "Искра"
+        ]
+        assert conn.scalar(text("select active from voices where id='lora'")) is False
+        assert conn.scalar(text("select spoken_text from fortunes")) is None

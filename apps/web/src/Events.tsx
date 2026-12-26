@@ -648,6 +648,13 @@ export function EventPage() {
           </p>
         </section>
       )}
+      {["preparing", "ready"].includes(e.status) && (
+        <p className="card" role="status">
+          {e.status === "preparing"
+            ? "Подготвяме записите на късметите."
+            : "Баницата е готова. Чакаме домакина да я поднесе."}
+        </p>
+      )}
       {!e.can_manage && e.can_add && <AddFortunes event={e} />}
       {!e.can_manage && e.fortunes.length > 0 && <Writings event={e} />}
       {e.is_participant &&

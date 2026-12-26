@@ -271,3 +271,49 @@ test("three independent members", async ({ browser }) => {
   await expect(m.getByText("Опитаха 3 от 3")).toBeVisible();
   await Promise.all([m, h, y].map((p) => p.close()));
 });
+
+test("join after sign-in, archive, restore and transfer ownership", async ({
+  browser,
+}) => {
+  const owner = await browser.newPage({
+    viewport: { width: 360, height: 900 },
+  });
+  const guest = await browser.newPage();
+  const id = Date.now() + "@example.test";
+  await account(owner, "owner" + id, ["Мария", "Петрова", "Христова"]);
+  await account(guest, "guest" + id, ["Яна", "Петрова", "Николова"]);
+  await logout(guest);
+  await link(owner, "Създай група").click();
+  await owner.getByLabel("Име на групата").fill("Край елхата");
+  await button(owner, "Създай").click();
+  const code = await owner
+    .locator("dialog strong")
+    .innerText({ timeout: 5000 });
+  await snap(owner, "qr-invitation");
+  await button(owner, "Готово").click();
+  await guest.goto("/groups/join#" + code);
+  await expect(guest).toHaveURL(/\/login$/);
+  await guest.getByLabel("Имейл").fill("guest" + id);
+  await guest.getByLabel("Парола", { exact: true }).fill("abcdefgh");
+  await button(guest, "Влез").click();
+  await expect(guest.getByLabel("Код на групата")).toHaveValue(code);
+  await button(guest, "Влез в групата").click();
+  await expect(
+    guest.getByRole("heading", { name: "Край елхата" }),
+  ).toBeVisible();
+  const groupUrl = guest.url();
+  await link(owner, "Настройки").click();
+  await button(owner, "Архивирай групата").click();
+  await button(owner, "Архивирай").click();
+  await owner.getByText("Архивирани групи (1)").click();
+  await button(owner, "Възстанови").click();
+  await owner.getByRole("link", { name: /Край елхата/ }).click();
+  await link(owner, "Настройки").click();
+  owner.once("dialog", (dialog) => dialog.accept());
+  await button(owner, "Прехвърли собствеността").click();
+  await expect(button(owner, "Архивирай групата")).toHaveCount(0);
+  await guest.goto(groupUrl);
+  await link(guest, "Настройки").click();
+  await expect(button(guest, "Архивирай групата")).toBeVisible();
+  await Promise.all([owner.close(), guest.close()]);
+});

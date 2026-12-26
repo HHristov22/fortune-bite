@@ -77,7 +77,8 @@ export function Listen({ url, label }: { url: string; label: string }) {
 export function VoicePicker({ initial }: { initial: string }) {
   const voices = useData<Voice[]>("/voices");
   const [value, set] = useState(initial);
-  const sample = voices.data?.find((v) => v.id === value)?.sample_url;
+  const current = voices.data?.find((v) => v.id === value);
+  const sample = current?.sample_url;
   return (
     <>
       <label>
@@ -85,9 +86,14 @@ export function VoicePicker({ initial }: { initial: string }) {
         <select
           name="voice_id"
           required
-          value={value}
+          value={current?.id ?? ""}
           onChange={(ev) => set(ev.target.value)}
         >
+          {!current && (
+            <option value="" disabled>
+              Избери глас
+            </option>
+          )}
           {voices.data?.map((v) => (
             <option key={v.id} value={v.id}>
               {v.label}
@@ -95,11 +101,16 @@ export function VoicePicker({ initial }: { initial: string }) {
           ))}
         </select>
       </label>
+      {voices.data && !current && (
+        <p role="status">
+          Избраният глас вече не е наличен. Избери друг за новите записи.
+        </p>
+      )}
       <Feedback error={voices.error} busy={voices.isPending} />
       {sample ? (
         <Listen key={sample} url={sample} label="Чуй пример" />
       ) : (
-        voices.data && <p>Все още няма примерен запис за този глас.</p>
+        current && <p>Все още няма примерен запис за този глас.</p>
       )}
     </>
   );

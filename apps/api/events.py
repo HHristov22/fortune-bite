@@ -174,10 +174,10 @@ EVENT = f"""SELECT e.id,e.title,e.group_id,e.version,s.added AS target_count,e.s
 FORTUNES = """SELECT id,display_text,coalesce(spoken_text,display_text) AS spoken_text,author_username,author_id,content_version,
     CASE WHEN author_id IS NULL THEN 'builtin' ELSE 'manual' END AS source FROM fortunes WHERE event_id=:e """
 VISIBLE = f"""(
-    (e.status IN ('collecting','ready','scheduled','open','closed')
-      AND (e.status IN ('collecting','ready') OR coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp())
+    (e.status IN ('collecting','preparing','ready','scheduled','open','closed')
+      AND (e.status IN ('collecting','preparing','ready') OR coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp())
       AND EXISTS(SELECT FROM event_participants p WHERE p.event_id=e.id AND p.user_id=:u))
-    OR (e.status IN ('collecting','ready','scheduled','open') AND {WRITE_ACCESS}
+    OR (e.status IN ('collecting','preparing','ready','scheduled','open') AND {WRITE_ACCESS}
       AND (e.ends_at IS NULL OR e.ends_at>clock_timestamp()))
 )"""
 
