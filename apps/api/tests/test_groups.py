@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 import core
+import draws
 import groups
 
 
@@ -92,7 +93,7 @@ def household(*routers):
 
 @pytest.fixture
 def family():
-    with household() as data:
+    with household(draws.router) as data:
         yield data
 
 
@@ -271,13 +272,49 @@ def test_transfer_archive_and_restore(family):
     assert guest.post("/groups/join", json={"code": group["code"]}).status_code == 409
 
 
-def test_active_group_counts_and_reentry(family):
+def test_owner_cannot_leave_and_transfer_is_serialized(family):
+    clients, users = family
+    owner, guest = clients["maria"], clients["hristo"]
+    group = owner.post("/groups", json={"name": "Край елхата"}).json()
+    path = "/groups/" + group["id"]
+    leave = path + "/membership"
+    assert guest.delete(leave).status_code == 404
+    response = owner.delete(leave)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "group_owner"
+    assert guest.post("/groups/join", json={"code": group["code"]}).is_success
+    statuses = race(
+        lambda: guest.delete(leave),
+        lambda: owner.patch(
+            path + "/members/" + str(users["hristo"]["id"]), json={"action": "transfer"}
+        ),
+    )
+    assert statuses in ([204, 404], [204, 409])
+    if statuses == [204, 404]:
+        assert guest.get(path).status_code == 404
+        assert owner.get(path).json()["role"] == "owner"
+    else:
+        assert guest.get(path).json()["role"] == "owner"
+        assert owner.get(path).json()["role"] == "admin"
+
+
+@pytest.mark.parametrize("depart", ["remove", "leave_member", "leave_admin"])
+def test_active_group_counts_and_reentry(family, depart):
     clients, users = family
     owner, member, guest = (clients[i] for i in ("maria", "hristo", "guest"))
     group = owner.post("/groups", json={"name": "Кръг"}).json()
     path = "/groups/" + group["id"]
     for c in (member, guest):
         assert c.post("/groups/join", json={"code": group["code"]}).is_success
+    member_path = path + "/members/" + str(users["hristo"]["id"])
+    outsider = clients["outsider"]
+    if depart == "leave_admin":
+        assert owner.patch(member_path, json={"action": "promote"}).is_success
+        host_code = member.post(path + "/codes", json={}).json()["code"]
+    invitation = member.post(
+        path + "/invitations", json={"username": users["outsider"]["username"]}
+    ).json()
+    assert len(outsider.get("/invitations").json()) == 1
     params = dict(
         g=group["id"], host=users["maria"]["id"], participant=users["hristo"]["id"]
     )
@@ -310,14 +347,30 @@ def test_active_group_counts_and_reentry(family):
     for client in (owner, member, guest):
         assert sorted(r["draw_count"] for r in client.get(scoped).json()) == [0, 0, 1]
         assert sum(r["draw_count"] for r in client.get(counts).json()) == 1
-    assert owner.patch(
-        path + "/members/" + str(params["participant"]), json={"action": "remove"}
-    ).is_success
+    if depart == "remove":
+        assert owner.patch(member_path, json={"action": "remove"}).is_success
+    else:
+        assert member.delete(path + "/membership").status_code == 204
+        assert member.delete(path + "/membership").status_code == 404
+    if depart == "leave_admin":
+        assert (
+            outsider.post("/groups/join", json={"code": host_code}).status_code == 409
+        )
+    assert outsider.get("/invitations").json() == []
+    assert (
+        outsider.post("/invitations/" + invitation["id"] + "/accept").status_code == 409
+    )
+    assert member.get(path).status_code == 404
+    history = member.get("/history").json()
+    assert len(history) == 1 and history[0]["display_text"] == "Успех"
+    assert not history[0]["accessible"] and history[0]["audio_url"] is None
     assert member.get(scoped).status_code == 404
     assert [r["draw_count"] for r in guest.get(scoped).json()] == [0, 0]
     assert member.post("/groups/join", json={"code": group["code"]}).status_code == 409
     code = owner.post(path + "/codes", json={}).json()["code"]
     assert member.post("/groups/join", json={"code": code}).is_success
+    assert member.get(path).json()["role"] == "member"
+    assert outsider.get("/invitations").json() == []
     assert sorted(r["draw_count"] for r in member.get(scoped).json()) == [0, 0, 1]
     with core.engine.connect() as conn:
         assert not conn.scalar(

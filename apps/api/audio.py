@@ -100,7 +100,11 @@ def check_capacity(db, e, count, *, replacing):
         {"g": group, "e": e, "replacing": replacing},
     )
     if pending + count > 1000:
-        fail(429, "queue_full", "Изчакай подготовката на другите поводи.")
+        fail(
+            429,
+            "queue_full",
+            "Все още озвучаваме други късмети. Опитай пак след малко.",
+        )
 
 
 def enqueue_new(db, e, fortune_id=None):
@@ -109,7 +113,11 @@ def enqueue_new(db, e, fortune_id=None):
     if not rows:
         return
     if any(row.model_revision != MODEL_REVISION for row in rows):
-        fail(409, "model_version", "Моделът за този повод е недостъпен.")
+        fail(
+            409,
+            "model_version",
+            "Не можем да направим нови записи за тази баница с избрания глас.",
+        )
     check_capacity(db, e, len(rows), replacing=False)
     db.execute(
         text("""
@@ -134,7 +142,11 @@ def enqueue(db, e):
     invalidate(db, e)
     for row in rows:
         if row.model_revision != MODEL_REVISION:
-            fail(409, "model_version", "Моделът за този повод е недостъпен.")
+            fail(
+                409,
+                "model_version",
+                "Не можем да направим нови записи за тази баница с избрания глас.",
+            )
         asset = db.execute(
             text("""
           insert into audio_assets(event_id,fortune_id,fingerprint) values(:e,:f,:fp)
@@ -228,7 +240,7 @@ def voices(db: DB, user: User) -> list[Voice]:
 @router.get("/voices/{v}/sample", response_class=Response)
 def sample(v: str, request: Request, db: DB, user: User):
     if not db.scalar(text("select active from voices where id=:v"), {"v": v}):
-        fail(404, "voice_missing", "Няма такъв глас.")
+        fail(404, "voice_missing", "Този глас вече не е в списъка. Избери друг.")
     return serve(request, sample_key(v))
 
 
@@ -248,7 +260,7 @@ def host(db, e, user, lock=False):
         .first()
     )
     if not row:
-        fail(404, "event_missing", "Няма такъв повод.")
+        fail(404, "event_missing", "Тази баница не е достъпна.")
     return row
 
 
@@ -313,7 +325,7 @@ def retry(e: UUID, f: UUID, db: DB, user: User, body: Retry):
         ):
             reset(db, r.asset_id)
             return {"status": "queued"}
-    fail(409, "stale_job", "Няма актуална неуспешна задача.")
+    fail(409, "stale_job", "Състоянието на записа се промени. Обнови страницата.")
 
 
 def playback(db, e, f, request):

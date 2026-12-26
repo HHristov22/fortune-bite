@@ -1,3 +1,4 @@
+import { TableActions } from "./TableActions";
 import { Person } from "./Avatar";
 import type { components } from "./api/generated/types";
 import { Options, Defaults } from "./Defaults";
@@ -6,11 +7,8 @@ import { useState, useEffect } from "react";
 import { lazy, Suspense } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
-  Sparkles,
-  Plus,
-  UsersRound,
+  LogOut,
   Settings,
-  KeyRound,
   UserPlus,
   Share2,
   Archive,
@@ -43,40 +41,20 @@ export function Dashboard() {
   );
   return (
     <>
-      <div className="page-title">
-        <h1>Моите групи</h1>
-        <div className="page-actions">
-          <Link className="btn" to="/groups/new">
-            <Plus />
-            Създай група
-          </Link>
-          <Link className="btn secondary" to="/groups/join">
-            <KeyRound />
-            Влез с код
-          </Link>
-        </div>
-      </div>
+      {groups.data && <TableActions first={!groups.data.length} />}
       <Feedback busy={groups.isPending} error={groups.error} />
-      {groups.data?.length === 0 && (
-        <section className="empty-groups">
-          <div className="empty-emblem">
-            <UsersRound />
-            <Sparkles />
-          </div>
-          <h2>Все още нямаш група.</h2>
-          <p>Създай своя група или въведи кода, който си получил.</p>
-        </section>
+      {!!groups.data?.length && (
+        <div className="group-grid">
+          {groups.data.map((g) => (
+            <GroupSummary key={g.id} group={g} />
+          ))}
+        </div>
       )}
-      <div className="group-grid">
-        {groups.data?.map((g) => (
-          <GroupSummary key={g.id} group={g} />
-        ))}
-      </div>
       <Feedback error={archives.error || restore.error} />
       {!!archives.data?.length && (
         <details className="card">
           <summary className="cursor-pointer font-bold">
-            Архивирани групи ({archives.data.length})
+            Архивирани трапези ({archives.data.length})
           </summary>
           {archives.data.map((group) => (
             <div className="entry row spread" key={group.id}>
@@ -110,7 +88,7 @@ export function Inbox() {
   );
   return (
     <>
-      <Back to="/groups">Моите групи</Back>
+      <Back to="/groups">Моите трапези</Back>
       <h1>Получени покани</h1>
       <Feedback busy={inbox.isPending} error={inbox.error || answer.error} />
       {!inbox.data?.length && inbox.data && <p>Нямаш нови покани.</p>}
@@ -118,14 +96,15 @@ export function Inbox() {
         <article key={i.id} className="card stack">
           <h2>{i.group_name}</h2>
           <p>
-            От @{i.invited_by} · Валидна до {date(i.expires_at)}
+            @{i.invited_by} те кани на трапезата. Поканата важи до{" "}
+            {date(i.expires_at)}
           </p>
-          <div className="row">
+          <div className="intake-actions">
             <button
               disabled={answer.isPending}
               onClick={() => answer.mutate("/invitations/" + i.id + "/accept")}
             >
-              Приеми
+              Седни на трапезата
             </button>
             <button
               className="secondary"
@@ -159,8 +138,8 @@ export function Join({
   );
   return (
     <>
-      <Back to="/groups">Моите групи</Back>
-      <h1>Влез с код</h1>
+      <Back to="/groups">Моите трапези</Back>
+      <h1>Седни на трапезата</h1>
       <form
         className="card stack narrow group-form"
         onSubmit={(e) => {
@@ -169,17 +148,20 @@ export function Join({
         }}
       >
         <label>
-          Код на групата
+          Код за трапезата
           <input
             name="code"
             required
             defaultValue={code}
             autoComplete="off"
+            autoCapitalize="characters"
+            spellCheck={false}
+            placeholder="Въведи кода от поканата"
             maxLength={128}
           />
         </label>
         <Feedback error={join.error} />
-        <button disabled={join.isPending}>Влез в групата</button>
+        <button disabled={join.isPending}>Седни на трапезата</button>
       </form>
     </>
   );
@@ -192,7 +174,7 @@ function Issued({ code, close }: { code: string; close: () => void }) {
     try {
       await navigator.share({
         title: "FortuneBite",
-        text: "Присъедини се към моята група във FortuneBite.",
+        text: "Запазих ти място на трапезата във FortuneBite!",
         url,
       });
     } catch (e) {
@@ -201,10 +183,11 @@ function Issued({ code, close }: { code: string; close: () => void }) {
     }
   }
   return (
-    <Modal title="Код на групата" onClose={close}>
+    <Modal title="Код за трапезата" onClose={close}>
       <div className="stack">
         <p>
-          Кодът се показва само веднъж. Сподели го лично с хората, които каниш.
+          Копирай кода, преди да затвориш този прозорец. После можеш да създадеш
+          нов в настройките.
         </p>
         <div className="row">
           <strong className="text-xl">{code}</strong>
@@ -219,10 +202,10 @@ function Issued({ code, close }: { code: string; close: () => void }) {
             fgColor="#123b32"
             level="M"
             role="img"
-            aria-label="QR код за присъединяване"
+            aria-label="QR код за трапезата"
           />
         </Suspense>
-        <p>Сканирай, влез в профила си и потвърди кода.</p>
+        <p>Гостите могат да сканират кода с телефона си.</p>
         {"share" in navigator && (
           <button className="secondary" onClick={share}>
             <Share2 />
@@ -252,8 +235,8 @@ export function SettingsForm({ group: g }: { group?: Group }) {
     <>
       {!g && (
         <>
-          <Back to="/groups">Моите групи</Back>
-          <h1>Създай група</h1>
+          <Back to="/groups">Моите трапези</Back>
+          <h1>Сложи трапеза</h1>
         </>
       )}
       <form
@@ -263,28 +246,31 @@ export function SettingsForm({ group: g }: { group?: Group }) {
           save.mutate(new FormData(e.currentTarget));
         }}
       >
-        <h2 className="section-title">
-          <UsersRound />
-          {g ? "Данни за групата" : "Основни данни"}
-        </h2>
+        {g && <h2>За трапезата</h2>}
         <label>
-          Име на групата
-          <input name="name" required maxLength={100} defaultValue={g?.name} />
+          Име на трапезата
+          <input
+            name="name"
+            placeholder="Например Коледа у дома"
+            required
+            maxLength={100}
+            defaultValue={g?.name}
+          />
         </label>
         <label>
-          Вид
+          Кого ще поканиш?
           <select name="kind" defaultValue={g?.kind}>
             <Options items={kinds} />
           </select>
         </label>
         <Defaults voice={g?.default_voice_id ?? "lora"} />
-        <p>Можеш да избереш различен глас за всеки повод.</p>
+        <p>За всяка баница можеш да избереш друг глас.</p>
         <Feedback
           error={save.error}
           success={g && save.isSuccess ? "Промените са запазени." : ""}
         />
         <button disabled={save.isPending}>
-          {g ? "Запази настройките" : "Създай"}
+          {g ? "Запази настройките" : "Сложи трапеза"}
         </button>
       </form>
       {save.data?.code && (
@@ -316,10 +302,10 @@ function Inviter({ base }: { base: string }) {
         }}
       >
         <UserPlus />
-        Покани приятел
+        Покани гости
       </button>
       {visible && (
-        <Modal title="Покани приятел" onClose={() => set(false)}>
+        <Modal title="Покани гости" onClose={() => set(false)}>
           <form
             className="stack"
             onSubmit={(e) => {
@@ -371,7 +357,7 @@ function Members({ base, owner }: { base: string; owner: boolean }) {
   );
   return (
     <section className="card stack">
-      <h2>Участници</h2>
+      <h2>Гости</h2>
       <Feedback
         busy={members.isPending}
         error={members.error || change.error}
@@ -395,8 +381,8 @@ function Members({ base, owner }: { base: string; owner: boolean }) {
                 }
               >
                 {m.role === "member"
-                  ? "Дай права на домакин"
-                  : "Върни ролята на късметлия"}
+                  ? "Направи съдомакин"
+                  : "Върни ролята на гост"}
               </button>
             )}
             {owner && m.role !== "owner" && (
@@ -406,16 +392,16 @@ function Members({ base, owner }: { base: string; owner: boolean }) {
                 onClick={() => {
                   if (
                     confirm(
-                      "Да предам ли групата на @" +
+                      "Да предам ли домакинството на @" +
                         m.username +
-                        "? Ти ще останеш домакин, но само новият собственик ще може да ти върне групата.",
+                        "? Ще станеш съдомакин. Само новият домакин ще може да ти го върне.",
                     )
                   )
                     change.mutate({ id: m.id, action: "transfer" });
                 }}
               >
                 <Crown />
-                Прехвърли собствеността
+                Предай домакинството
               </button>
             )}
             {m.role === "member" && (
@@ -423,7 +409,9 @@ function Members({ base, owner }: { base: string; owner: boolean }) {
                 className="quiet"
                 disabled={change.isPending}
                 onClick={() => {
-                  if (confirm("Да премахна ли @" + m.username + " от групата?"))
+                  if (
+                    confirm("Да премахна ли @" + m.username + " от трапезата?")
+                  )
                     change.mutate({ id: m.id, action: "remove" });
                 }}
               >
@@ -448,7 +436,7 @@ function Codes({ base }: { base: string }) {
   const revoke = useAction((id: string) => api(path + "/" + id, "DELETE"));
   return (
     <section className="card stack">
-      <h2>Кодове за достъп</h2>
+      <h2>Кодове за трапезата</h2>
       <form
         className="stack"
         onSubmit={(e) => {
@@ -457,7 +445,7 @@ function Codes({ base }: { base: string }) {
         }}
       >
         <label>
-          Валидност в дни
+          Колко дни да важи кодът?
           <input
             name="days"
             type="number"
@@ -468,7 +456,7 @@ function Codes({ base }: { base: string }) {
           />
         </label>
         <label>
-          Брой използвания
+          Колко пъти може да се използва?
           <input
             name="uses"
             type="number"
@@ -489,8 +477,11 @@ function Codes({ base }: { base: string }) {
           <div className="entry" key={c.id}>
             До {date(c.expires_at)} ·{" "}
             {c.max_uses === null
-              ? "Използван " + c.uses + " пъти"
-              : "Остават " + (c.max_uses - c.uses) + " от " + c.max_uses}
+              ? "Използван " + c.uses + (c.uses === 1 ? " път" : " пъти")
+              : (c.max_uses - c.uses === 1 ? "Остава " : "Остават ") +
+                (c.max_uses - c.uses) +
+                " от " +
+                c.max_uses}
             <button
               className="quiet"
               disabled={revoke.isPending}
@@ -515,16 +506,17 @@ function ArchiveGroup({ group }: { group: Group }) {
     <>
       <button className="secondary" onClick={() => setOpen(true)}>
         <Archive />
-        Архивирай групата
+        Архивирай трапезата
       </button>
       {open && (
-        <Modal title="Архивиране на групата" onClose={() => setOpen(false)}>
+        <Modal title="Архивиране на трапезата" onClose={() => setOpen(false)}>
           <div className="stack">
             <p>
               „{group.name}“ ще се скрие за всички. Поканите и кодовете ще бъдат
-              отменени. Сроковете на поводите продължават да текат.
+              отменени. Началните и крайните часове на празниците остават
+              същите.
             </p>
-            <p>Можеш да върнеш групата от „Моите групи“.</p>
+            <p>Можеш да върнеш трапезата от „Моите трапези“.</p>
             <Feedback error={archive.error} />
             <button
               disabled={archive.isPending}
@@ -552,7 +544,7 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
   if (!g || error)
     return (
       <>
-        <Back to="/groups">Моите групи</Back>
+        <Back to="/groups">Моите трапези</Back>
         <Feedback busy={!error} error={error} />
       </>
     );
@@ -561,7 +553,7 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
     return (
       <>
         <Back to={base}>{g.name}</Back>
-        <h1>Настройки на групата</h1>
+        <h1>Настройки на трапезата</h1>
         <div className="columns">
           <div className="stack">
             <SettingsForm group={g} />
@@ -577,7 +569,7 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
     );
   return (
     <>
-      <Back to="/groups">Моите групи</Back>
+      <Back to="/groups">Моите трапези</Back>
       <div className="page-title">
         <div>
           <h1>{g.name}</h1>
@@ -598,6 +590,7 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
       </div>
       <EventList base={base} host={host} />
       <GroupCounts base={base} />
+      {g.role !== "owner" && <LeaveTable base={base} name={g.name} />}
     </>
   );
 }
@@ -619,18 +612,7 @@ function AudioOverview({ base }: { base: string }) {
             <strong>{audio.pending}</strong> · Неуспешни{" "}
             <strong>{audio.failed}</strong>
           </p>
-          <p>
-            Гласове от GlasLab · {audio.voices}
-            {audio.synced && (
-              <>
-                <br />
-                Обновени на {date(audio.synced)}
-              </>
-            )}
-          </p>
-          {audio.failed > 0 && (
-            <Link to={base}>Отвори повода и опитай отново</Link>
-          )}
+          {audio.failed > 0 && <Link to={base}>Към трапезата</Link>}
         </>
       )}
       <button
@@ -642,5 +624,56 @@ function AudioOverview({ base }: { base: string }) {
         Провери отново
       </button>
     </section>
+  );
+}
+
+function LeaveTable({ base, name }: { base: string; name: string }) {
+  const nav = useNavigate();
+  const [open, setOpen] = useState(false);
+  const leave = useAction(
+    () => api(base + "/membership", "DELETE"),
+    () => nav("/groups", { replace: true }),
+  );
+  const close = () => {
+    if (!leave.isPending) setOpen(false);
+  };
+  return (
+    <>
+      <button
+        className="quiet self-start"
+        onClick={() => {
+          leave.reset();
+          setOpen(true);
+        }}
+      >
+        <LogOut /> Стани от трапезата
+      </button>
+      {open && (
+        <Modal title="Да станеш ли от трапезата?" onClose={close}>
+          <div className="stack">
+            <p>
+              Ще напуснеш „{name}“. Поканите и кодовете ти за тази трапеза ще
+              спрат да важат. Текстовете остават в „Моите късмети“, но няма да
+              можеш да слушаш записите.
+            </p>
+            <p>За да се върнеш, ще ти трябва нов код или нова покана.</p>
+            <Feedback error={leave.error} />
+            <button
+              disabled={leave.isPending}
+              onClick={() => leave.mutate(undefined)}
+            >
+              Стани от трапезата
+            </button>
+            <button
+              className="secondary"
+              disabled={leave.isPending}
+              onClick={close}
+            >
+              Оставам
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }

@@ -184,7 +184,7 @@ def stale(version):
         {
             "code": "version_conflict",
             "version": version,
-            "message": "Има нови промени. Обнови страницата.",
+            "message": "Има промени. Обнови страницата и опитай отново.",
         },
     )
 
@@ -310,7 +310,7 @@ def management(e: UUID, db: DB, user: User):
 def validate_people(db, g, ids):
     if len(set(ids)) != len(ids):
         conflict(
-            "Има повторени участници.",
+            "Избери всеки човек само веднъж.",
             "invalid_participants",
         )
     active = rows(
@@ -322,7 +322,10 @@ def validate_people(db, g, ids):
         ids=ids,
     )
     if len(active) != len(ids):
-        conflict("Избери само активни членове.", "inactive_participant")
+        conflict(
+            "Избери само хора, които са на трапезата.",
+            "inactive_participant",
+        )
 
 
 def set_writers(db, event, u, data):
@@ -330,7 +333,7 @@ def set_writers(db, event, u, data):
         fail(
             422,
             "invalid_writers",
-            "За избрани хора посочи поне един член. За другите режими не изпращай списък.",
+            "Провери кой може да добавя късмети. При „Избрани хора“ посочи поне един човек.",
         )
     validate_people(db, event.group_id, data.writer_ids)
     db.execute(text("DELETE FROM event_writers WHERE event_id=:e"), {"e": event.id})
@@ -360,7 +363,7 @@ def change_writers(e: UUID, data: SetWriters, db: DB, user: User):
     if event.status in ("open", "scheduled") and event.ends_at <= db.scalar(
         text("SELECT clock_timestamp()")
     ):
-        conflict("Тегленето е приключило.")
+        conflict("Баницата вече е прибрана.")
     set_writers(db, event, u, data)
     return changed(db, event, u, "event.writers")
 
@@ -398,7 +401,7 @@ def edit(e: UUID, data: Edit, db: DB, user: User):
                 fail(
                     422,
                     "invalid_offset",
-                    "Часът не съществува в избраната зона. Провери отместването.",
+                    "Часът не съответства на избраната часова зона. Провери датата и часа.",
                 )
     if start and end and start >= end:
         fail(422, "invalid_dates", "Краят трябва да бъде след началото.")
@@ -410,7 +413,7 @@ def edit(e: UUID, data: Edit, db: DB, user: User):
             dict(e=e),
         ):
             conflict(
-                "Тези късмети са събрани без звук. За озвучаване създай нов повод.",
+                "Тези късмети са добавени без звук. За късмети с озвучаване започни нова баница.",
                 "private_text",
             )
         check_voice(db, values["voice_id"])
@@ -455,14 +458,18 @@ def contributions(e: UUID, db: DB, user: User):
 def validate_spoken(value):
     spoken = normalize("NFC", value)
     if re.search(r"\S{101}", spoken):
-        fail(422, "invalid_spoken", "Раздели дългите думи в прочита до 100 знака.")
+        fail(
+            422,
+            "invalid_spoken",
+            "Всяка дума в текста за четене трябва да е до 100 знака.",
+        )
     if re.search(r"[\[\]]", normalize("NFKC", spoken)) or not re.search(
         r"[а-яА-Яa-zA-Z0-9]", spoken
     ):
         fail(
             422,
             "invalid_spoken",
-            "Въведи прочит с букви или цифри, без квадратни скоби.",
+            "Текстът за четене трябва да съдържа букви или цифри и да е без квадратни скоби.",
         )
 
 
@@ -473,7 +480,11 @@ def fortune_fields(db, event, data, exclude=None):
             "changed_audio_mode",
         )
     if event.audio_mode == "text_only" and data.spoken_text:
-        fail(422, "text_only", "Този повод е без звук. Изпрати само текста на късмета.")
+        fail(
+            422,
+            "text_only",
+            "Тази баница е без озвучаване. Добави само текста на късмета.",
+        )
     spoken = data.spoken_text or data.display_text
     if event.audio_mode == "required" or data.spoken_text:
         validate_spoken(spoken)
@@ -497,12 +508,12 @@ def reserve(db, event, size):
         not event.ends_at
         or event.ends_at <= db.scalar(text("SELECT clock_timestamp()"))
     ):
-        conflict("Тегленето е приключило.")
+        conflict("Баницата вече е прибрана.")
     count = db.scalar(
         text("SELECT count(*) FROM fortunes WHERE event_id=:e"), {"e": event.id}
     )
     if count + size > 200:
-        conflict("Можеш да добавиш до 200 късмета за един повод.", "capacity_full")
+        conflict("Една баница побира до 200 късмета.", "capacity_full")
 
 
 def sync_size(db, event):
@@ -611,7 +622,10 @@ def fill(e: UUID, data: Fill, db: DB, user: User):
     ).all()
     if len(added) != free:
         conflict(
-            f"Не достигат {free - len(added)} късмета в каталога.", "catalog_shortage"
+            f"От каталога можеш да добавиш още най-много {len(added)}. Избери по-малък брой."
+            if added
+            else "Няма други късмети в каталога. Напиши свой късмет.",
+            "catalog_shortage",
         )
     return {**finish_addition(db, event, u, "fortune.fill"), "added": free}
 
@@ -624,7 +638,7 @@ def validate_event(db, event):
     if not event.ends_at or event.ends_at <= db.scalar(
         text("SELECT clock_timestamp()")
     ):
-        conflict("Избери бъдещ краен час.", "invalid_end")
+        conflict("Избери краен час, който още не е минал.", "invalid_end")
     if event.audio_mode == "required":
         check_voice(db, event.voice_id)
         for spoken in db.scalars(
@@ -649,7 +663,11 @@ def prepare(e: UUID, data: Action, db: DB, user: User, response: Response):
         try:
             from audio import MODEL_REVISION, enqueue
         except ModuleNotFoundError:
-            fail(503, "audio_unavailable", "Услугата за звук не е достъпна.")
+            fail(
+                503,
+                "audio_unavailable",
+                "В момента не можем да озвучим късметите. Опитай отново по-късно.",
+            )
         db.execute(
             text(
                 "UPDATE events SET status='preparing',model_revision=:model WHERE id=:e"
@@ -687,11 +705,11 @@ def publish(e: UUID, data: Publish, db: DB, user: User):
         from audio import ready
 
         if not ready(db, e):
-            conflict("Изчакай всички записи.", "audio_pending")
+            conflict("Изчакай да озвучим всички късмети.", "audio_pending")
     now = db.scalar(text("SELECT clock_timestamp()"))
     if data.mode == "scheduled":
         if not event.starts_at or event.starts_at <= now:
-            conflict("Избери бъдещ начален час.", "invalid_start")
+            conflict("Избери начален час, който още не е минал.", "invalid_start")
         status = "scheduled"
     else:
         db.execute(

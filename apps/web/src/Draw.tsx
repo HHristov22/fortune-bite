@@ -123,13 +123,10 @@ function Strip({
             ? "@" + r.author_username
             : r.source === "builtin"
               ? "FortuneBite"
-              : "участник"}
+              : "гост"}
         </b>
         {r.audio_url && (
-          <>
-            <Listen key={r.audio_url} url={r.audio_url} label="Чуй късмета" />
-            <p>Синтетичен глас от GlasLab</p>
-          </>
+          <Listen key={r.audio_url} url={r.audio_url} label="Чуй късмета" />
         )}
       </div>
       <div className="paper-roll roll-foot" aria-hidden="true" />
@@ -228,8 +225,10 @@ export function Draw({ base }: { base: string }) {
       )}
       {me.data.failed > 0 && (
         <p>
-          Проблем със звука за {me.data.failed} от късметите. Домакинът може да
-          опита отново.
+          {me.data.failed === 1
+            ? "Един късмет остана без запис."
+            : `${me.data.failed} късмета останаха без запис.`}{" "}
+          Домакинът може да опита отново.
         </p>
       )}
       {can_draw ? (
@@ -241,7 +240,7 @@ export function Draw({ base }: { base: string }) {
             ? "Режем парче…"
             : result
               ? "Още едно парче"
-              : "Грабни парче"}
+              : "Вземи си парче"}
         </button>
       ) : (
         <p>
@@ -291,19 +290,25 @@ export function History() {
   );
   return (
     <>
-      <Back to="/groups">Моите групи</Back>
+      <Back to="/groups">Моите трапези</Back>
       <h1>Моите късмети</h1>
       {event && (
         <Link className="text" to="/history">
-          Виж всички поводи
+          Виж всички мои късмети
         </Link>
       )}
       <p>
-        Текстът остава при теб, докато го премахнеш. Записът е достъпен до 90
-        дни след края на повода при активно членство.
+        Късметите остават тук, докато не ги премахнеш. Ако още си на трапезата,
+        можеш да слушаш записите до 90 дни след празника.
       </p>
       <Feedback busy={history.isPending} error={history.error} />
-      {items?.length === 0 && <p>Тук ще те чака първото ти късметче.</p>}
+      {items?.length === 0 && (
+        <p>
+          {event
+            ? "Нямаш запазени късмети от този празник."
+            : "Вземи си парче и тук ще намериш своя късмет."}
+        </p>
+      )}
       <div className="tiles">
         {items?.map((r) => (
           <article key={r.draw_id} className="stack card">
@@ -318,7 +323,9 @@ export function History() {
               {r.group_name} · {date(r.drawn_at)}
             </p>
             <Strip result={r} />
-            {r.available_until && <p>Звук до {date(r.available_until)}</p>}
+            {r.audio_url && r.available_until && (
+              <p>Можеш да слушаш до {date(r.available_until)}</p>
+            )}
             <button className="quiet" onClick={() => setRemove(r.draw_id)}>
               Премахни от историята
             </button>
@@ -340,8 +347,8 @@ export function History() {
           onClose={() => setRemove(undefined)}
         >
           <p>
-            Текстът и записът ще изчезнат от твоята история. Парчето остава
-            взето. Това действие е необратимо.
+            Късметът ще изчезне от историята ти завинаги. Парчето няма да се
+            върне в тавата.
           </p>
           <Feedback error={forget.error} />
           <div className="row">

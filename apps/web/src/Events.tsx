@@ -19,12 +19,12 @@ const Draft = lazy(() => import("./Draft"));
 
 const labels = {
   draft: "Чернова",
-  collecting: "Събиране на късмети",
-  preparing: "Подготовка на записи",
-  ready: "Готов за публикуване",
-  scheduled: "Насрочен",
-  open: "Баницата е на масата!",
-  closed: "Приключил",
+  collecting: "Събираме късмети",
+  preparing: "Озвучаваме късметите",
+  ready: "Готова за поднасяне",
+  scheduled: "Насрочена",
+  open: "Баницата е на трапезата!",
+  closed: "Празникът приключи",
 };
 export type Celebration = components["schemas"]["Event"];
 type Fortune = components["schemas"]["Fortune"];
@@ -37,12 +37,20 @@ function Schedule({ event: e }: { event: Celebration }) {
       timeStyle: "short",
       timeZone: e.timezone,
     });
+  if (e.status === "closed") {
+    // A host can put the tray away before the scheduled end, even before serving.
+    return e.starts_at && Date.parse(e.starts_at) <= Date.now() ? (
+      <p>Начало · {format(e.starts_at)}</p>
+    ) : null;
+  }
   return (
     <>
       {(e.starts_at || e.ends_at) && (
         <p>
           {e.starts_at && "От " + format(e.starts_at) + " "}
-          {e.ends_at && "до " + format(e.ends_at)} · {e.timezone}
+          {e.ends_at &&
+            (e.starts_at ? "до " : "До ") + format(e.ends_at)} ·{" "}
+          {e.timezone === "Europe/Sofia" ? "българско време" : e.timezone}
         </p>
       )}
     </>
@@ -50,6 +58,8 @@ function Schedule({ event: e }: { event: Celebration }) {
 }
 export function EventList({ base, host }: { base: string; host: boolean }) {
   const events = useData<Celebration[]>(base + "/events", 5000);
+  const current = events.data?.filter((e) => e.status !== "closed");
+  const past = events.data?.filter((e) => e.status === "closed");
   return (
     <>
       <div className="row spread mt-5">
@@ -60,59 +70,80 @@ export function EventList({ base, host }: { base: string; host: boolean }) {
         {host && (
           <Link className="btn secondary" to={base + "/events/new"}>
             <Plus />
-            Нов повод
+            Нова баница
           </Link>
         )}
       </div>
       <Feedback error={events.error} busy={events.isPending} />
-      {events.data?.length === 0 && <p>Все още няма поводи.</p>}
-      {events.data?.map((e) => (
-        <article key={e.id} className="card event-card">
-          {(e.status === "open" || e.status === "scheduled") && (
-            <Pastry total={e.total} remaining={e.remaining} />
-          )}
-          <div className="event-details">
-            <span className={"status-tag " + e.status}>
-              {e.status === "open" && !e.remaining
-                ? e.pending
-                  ? "Подготвяме още парчета"
-                  : e.failed
-                    ? "Изчакваме записи"
-                    : "Останаха само трохи!"
-                : labels[e.status]}
-            </span>
-            <h3>{e.title}</h3>
-            {(e.status === "open" || e.status === "scheduled") && (
-              <b>
-                {e.remaining === 1 ? "Остава" : "Остават"} {e.remaining} от{" "}
-                {e.total}
-              </b>
-            )}
-            <StockNotice event={e} />
-            <Schedule event={e} />
-          </div>
-          <div className="row">
-            {host && (
-              <Link
-                className="btn secondary"
-                to={"/events/" + e.id + "/manage"}
-              >
-                <Settings2 />
-                Управление
-              </Link>
-            )}
-            {e.status !== "draft" && (
-              <Link className="btn" to={"/events/" + e.id}>
-                Отвори
-                <ArrowRight />
-              </Link>
-            )}
-          </div>
-        </article>
+      {current?.length === 0 && (
+        <p>
+          {host
+            ? "Започни с нова баница за следващия празник."
+            : "Чакаме домакина да приготви нова баница."}
+        </p>
+      )}
+      {current?.map((e) => (
+        <EventCard key={e.id} event={e} host={host} />
       ))}
+      {!!past?.length && (
+        <>
+          <h2 className="section-title mt-5">
+            <CalendarDays />
+            Минали празници
+          </h2>
+          {past.map((e) => (
+            <EventCard key={e.id} event={e} host={host} />
+          ))}
+        </>
+      )}
     </>
   );
 }
+
+function EventCard({ event: e, host }: { event: Celebration; host: boolean }) {
+  return (
+    <article className="card event-card">
+      {(e.status === "open" || e.status === "scheduled") && (
+        <Pastry total={e.total} remaining={e.remaining} />
+      )}
+      <div className="event-details">
+        <span className={"status-tag " + e.status}>
+          {e.status === "open" && !e.remaining
+            ? e.pending
+              ? "Подготвяме още парчета"
+              : e.failed
+                ? "Липсват записи"
+                : "Останаха само трохи!"
+            : labels[e.status]}
+        </span>
+        <h3>{e.title}</h3>
+        {(e.status === "open" || e.status === "scheduled") && (
+          <b>
+            {e.remaining === 1 ? "Остава" : "Остават"} {e.remaining} от{" "}
+            {e.total}
+          </b>
+        )}
+        <StockNotice event={e} />
+        <Schedule event={e} />
+      </div>
+      <div className="row">
+        {host && (
+          <Link className="btn secondary" to={"/events/" + e.id + "/manage"}>
+            <Settings2 />
+            Управление
+          </Link>
+        )}
+        {e.status !== "draft" && (
+          <Link className="btn" to={"/events/" + e.id}>
+            Отвори
+            <ArrowRight />
+          </Link>
+        )}
+      </div>
+    </article>
+  );
+}
+
 export function NewEvent() {
   const base = "/groups/" + useParams().groupId;
   const nav = useNavigate();
@@ -122,8 +153,8 @@ export function NewEvent() {
   );
   return (
     <>
-      <Back to={base}>Група</Back>
-      <h1>Нов повод</h1>
+      <Back to={base}>Към трапезата</Back>
+      <h1>Нова баница</h1>
       <form
         className="card stack narrow"
         onSubmit={(e) => {
@@ -132,8 +163,13 @@ export function NewEvent() {
         }}
       >
         <label>
-          Заглавие
-          <input required maxLength={100} name="title" />
+          За какъв повод?
+          <input
+            required
+            maxLength={100}
+            name="title"
+            placeholder="Например Нова година"
+          />
         </label>
         <Feedback error={create.error} />
         <button disabled={create.isPending}>Създай чернова</button>
@@ -145,8 +181,12 @@ function StockNotice({ event: e }: { event: Celebration }) {
   if (e.status !== "open" && e.status !== "scheduled") return null;
   return (
     <>
-      {e.pending > 0 && <p role="status">Подготвят се още {e.pending}.</p>}
-      {e.failed > 0 && <p role="status">Без готов запис · {e.failed}</p>}
+      {e.pending > 0 && (
+        <p role="status">
+          Подготвяме още {e.pending} {e.pending === 1 ? "парче" : "парчета"}.
+        </p>
+      )}
+      {e.failed > 0 && <p role="status">Късмети без запис · {e.failed}</p>}
     </>
   );
 }
@@ -155,7 +195,7 @@ function Counter({ event: e }: { event: Celebration }) {
   return (
     <div className="stack" aria-live="polite">
       <b>Добавени късмети · {e.count}</b>
-      {e.count >= 200 && <p>Достигнат е лимитът от 200 късмета.</p>}
+      {e.count >= 200 && <p>Баницата е пълна. В нея има 200 късмета.</p>}
     </div>
   );
 }
@@ -230,7 +270,7 @@ function AddFortunes({ event: e }: { event: Celebration }) {
                 );
               }}
             >
-              <p>Ще изберем случайни късмети, които липсват в тази баница.</p>
+              <p>Ще изберем случайни късмети без повторения.</p>
               <label>
                 Брой от каталога
                 <input
@@ -315,7 +355,7 @@ function Editor({
         </label>
       )}
       {withAudio && <AudioNotice />}
-      <p>Получателят ще види потребителското ти име.</p>
+      <p>Под късмета ще пише твоето @име.</p>
       <Feedback
         error={save.error}
         success={save.isSuccess ? "Късметът е записан." : ""}
@@ -355,11 +395,16 @@ function Writings({
       <Feedback error={remove.error || recordings.error} />
       {recordings.data && (
         <p role="status">
-          Готови {recordings.data.ready} от {recordings.data.total} записа ·
-          Неуспешни {recordings.data.failed}
+          {recordings.data.total === 1
+            ? recordings.data.ready === 1
+              ? "Записът е готов"
+              : "Записът още не е готов"
+            : `Готови ${recordings.data.ready} от ${recordings.data.total} записа`}
+          {recordings.data.failed > 0 &&
+            ` · Неуспешни записи ${recordings.data.failed}`}
         </p>
       )}
-      {!e.fortunes.length && <p>Все още няма текстове.</p>}
+      {!e.fortunes.length && <p>Все още няма добавени късмети.</p>}
       {e.fortunes.map((f) => (
         <div key={f.id} className="entry">
           <p>{f.display_text}</p>
@@ -372,7 +417,7 @@ function Writings({
               ? "FortuneBite"
               : f.author_username
                 ? "@" + f.author_username
-                : "участник"}
+                : "гост"}
           </b>
           {recordings.data?.items
             .filter((item) => item.fortune_id === f.id)
@@ -425,9 +470,9 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
     e.writer_mode === "self"
       ? e.writing_host_id === userId
         ? "Само аз"
-        : "Избраният домакин"
+        : "Друг домакин"
       : e.writer_mode === "all"
-        ? "Всички в групата"
+        ? "Всички на трапезата"
         : "Избрани хора · " + e.writer_ids.length;
   return (
     <section className="card stack">
@@ -442,12 +487,12 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
       ) : (
         <Counter event={e} />
       )}
-      {published || e.status === "closed" ? (
+      {e.status === "open" || e.status === "closed" ? (
         <p>
-          Опитаха {e.drawn_count} от {e.member_count} в групата
+          Взеха си парче · {e.drawn_count} от {e.member_count}
         </p>
       ) : (
-        <p>В групата · {e.member_count}</p>
+        <p>На трапезата · {e.member_count}</p>
       )}
       {e.status !== "closed" && (
         <>
@@ -477,7 +522,7 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
                 <p>
                   {e.member_count > 200
                     ? "Една баница побира до 200 късмета."
-                    : "Можеш да добавиш по едно парче за всеки в групата."}
+                    : "Допълни баницата, за да има по парче за всеки."}
                 </p>
                 <button
                   className="secondary"
@@ -493,11 +538,16 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
               </>
             )}
             {e.audio_mode === "required" && <AudioNotice />}
+            <p>
+              {e.count
+                ? "След тази стъпка няма да можеш да редактираш късметите. Можеш да добавяш нови и по-късно."
+                : "За да подготвиш баницата, трябва да има поне един късмет."}
+            </p>
             <button
               disabled={!e.count}
               onClick={() => action.mutate({ path: "prepare" })}
             >
-              Заключи и подготви
+              Подготви баницата
             </button>
           </>
         )}
@@ -507,7 +557,7 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
             onClick={() => {
               if (
                 confirm(
-                  "Да спра ли озвучаването? След това можеш да публикуваш без звук.",
+                  "Да спра ли озвучаването? Късметите ще останат само като текст.",
                 )
               )
                 action.mutate({ path: "text-only" });
@@ -523,7 +573,7 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
                 action.mutate({ path: "publish", body: { mode: "now" } })
               }
             >
-              Публикувай сега
+              Поднеси сега
             </button>
             {e.starts_at && (
               <button
@@ -548,7 +598,7 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
                 action.mutate({ path: "collect", body: { confirm: true } });
             }}
           >
-            Отвори отново
+            Отключи късметите
           </button>
         )}
         {["collecting", "ready", "preparing"].includes(e.status) && (
@@ -564,12 +614,12 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
                 });
             }}
           >
-            Промени настройките
+            Върни в чернова
           </button>
         )}
         {["scheduled", "open", "closed"].includes(e.status) && (
           <Link className="btn" to={base}>
-            Моят късмет
+            Към баницата
           </Link>
         )}
         {["scheduled", "open"].includes(e.status) && (
@@ -580,7 +630,7 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
                 action.mutate({ path: "close" });
             }}
           >
-            Приключи
+            Прибери баницата
           </button>
         )}
       </fieldset>
@@ -590,16 +640,12 @@ function Controls({ event: e, userId }: { event: Management; userId: string }) {
 function Heading({ event: e }: { event: Celebration }) {
   return (
     <>
-      <Back to={"/groups/" + e.group_id}>Към групата</Back>
+      <Back to={"/groups/" + e.group_id}>Към трапезата</Back>
       <div className="row spread">
         <h1>{e.title}</h1>
         <span className="badge">
           {e.status === "open" && !e.remaining
-            ? e.pending
-              ? "Подготвяме още парчета"
-              : e.failed
-                ? "Изчакваме записи"
-                : "Тавата е празна"
+            ? "Няма готови парчета"
             : labels[e.status]}
         </span>
       </div>
@@ -646,7 +692,7 @@ export function EventPage() {
         <section className="card stack">
           <Counter event={e} />
           <p>
-            Когато домакинът поднесе баницата, всеки в групата може да си вземе
+            Щом домакинът поднесе баницата, всеки на трапезата може да си вземе
             парче.
           </p>
         </section>
@@ -654,7 +700,7 @@ export function EventPage() {
       {["preparing", "ready"].includes(e.status) && (
         <p className="card" role="status">
           {e.status === "preparing"
-            ? "Подготвяме записите на късметите."
+            ? "Скоро ще можеш да чуеш своя късмет."
             : "Баницата е готова. Чакаме домакина да я поднесе."}
         </p>
       )}

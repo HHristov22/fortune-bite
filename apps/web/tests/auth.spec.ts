@@ -77,9 +77,13 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
   await p.getByLabel("Имейл или потребителско име").fill(username);
   await p.getByLabel("Парола", { exact: true }).fill("abcdefgh");
   await button(p, "Влез").click();
-  await expect(p.getByRole("heading", { name: "Моите групи" })).toBeVisible();
+  await expect(
+    p.getByRole("heading", { name: /^(Хайде на трапезата!|Моите трапези)$/ }),
+  ).toBeVisible();
   await p.reload();
-  await expect(p.getByRole("heading", { name: "Моите групи" })).toBeVisible();
+  await expect(
+    p.getByRole("heading", { name: /^(Хайде на трапезата!|Моите трапези)$/ }),
+  ).toBeVisible();
   const cookies = await p.context().cookies();
   const session = cookies.find((cookie) => cookie.name === "session");
   expect(session?.httpOnly).toBe(true);

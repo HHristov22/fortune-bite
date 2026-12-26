@@ -1,3 +1,4 @@
+import { PageAnalytics } from "./PageAnalytics";
 import { useActivity } from "./useActivity";
 import { History } from "./Draw";
 import { NewEvent, Manage, EventPage } from "./Events";
@@ -147,6 +148,7 @@ function App() {
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}>
     <BrowserRouter>
+      <PageAnalytics />
       <Suspense fallback={<Feedback busy />}>
         <App />
       </Suspense>

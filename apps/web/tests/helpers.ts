@@ -46,7 +46,9 @@ export async function account(p: Page, email: string, names?: string[]) {
   await p.getByLabel("Парола", { exact: true }).fill("abcdefgh");
   if (!names) {
     await button(p, "Влез").click();
-    await expect(p.getByRole("heading", { name: "Моите групи" })).toBeVisible();
+    await expect(
+      p.getByRole("heading", { name: /^(Хайде на трапезата!|Моите трапези)$/ }),
+    ).toBeVisible();
     return currentUser(p);
   }
   await p
@@ -78,6 +80,8 @@ export async function account(p: Page, email: string, names?: string[]) {
     .toMatch(/^\d{6}$/);
   await otp.fill(code);
   await button(p, "Потвърди").click();
-  await expect(p.getByRole("heading", { name: "Моите групи" })).toBeVisible();
+  await expect(
+    p.getByRole("heading", { name: /^(Хайде на трапезата!|Моите трапези)$/ }),
+  ).toBeVisible();
   return currentUser(p);
 }

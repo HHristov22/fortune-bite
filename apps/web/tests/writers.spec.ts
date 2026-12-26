@@ -11,29 +11,29 @@ test("a host can invite just one writer, revoke writing, and reopen to all", asy
   const id = Date.now() + "@example.test";
   await account(host, "baker" + id, ["Христо", "Кирилов", "Христов"]);
   await account(writer, "writer" + id, ["Яна", "Петрова", "Николова"]);
-  await link(host, "Създай група").click();
-  await host.getByLabel("Име на групата").fill("Съседите");
-  await button(host, "Създай").click();
+  await link(host, "Сложи трапеза").click();
+  await host.getByLabel("Име на трапезата").fill("Съседите");
+  await button(host, "Сложи трапеза").click();
   const code = await host.locator("dialog strong").innerText();
   await button(host, "Готово").click();
-  await link(writer, "Влез с код").click();
-  await writer.getByLabel("Код на групата").fill(code);
-  await button(writer, "Влез в групата").click();
+  await link(writer, "Седни на трапезата").click();
+  await writer.getByLabel("Код за трапезата").fill(code);
+  await button(writer, "Седни на трапезата").click();
   await expect(writer.getByRole("heading", { name: "Съседите" })).toBeVisible();
-  await link(host, "Нов повод").click();
-  await host.getByLabel("Заглавие").fill("Нова година");
+  await link(host, "Нова баница").click();
+  await host.getByLabel("За какъв повод?").fill("Нова година");
   await button(host, "Създай чернова").click();
-  await host.getByLabel("Звук").selectOption("text_only");
+  await host.getByLabel("Как да поднесем късметите?").selectOption("text_only");
   const policy = host.getByLabel("Кой добавя късмети?");
   await expect(policy).toHaveValue("self");
   await policy.selectOption("selected");
-  await expect(button(host, "Отвори събирането")).toBeDisabled();
+  await expect(button(host, "Започни да събираш късмети")).toBeDisabled();
   await host
     .locator("fieldset")
     .filter({ has: policy })
     .getByRole("checkbox", { name: /Яна Николова/ })
     .check();
-  await button(host, "Отвори събирането").click();
+  await button(host, "Започни да събираш късмети").click();
   const manage = host.getByRole("button", { name: /Кой добавя/ });
   await expect(manage).toContainText("Избрани хора");
   await expect(button(host, "Добави късмети")).toHaveCount(0);
@@ -54,7 +54,7 @@ test("a host can invite just one writer, revoke writing, and reopen to all", asy
   await host.bringToFront();
   await manage.click();
   await policy.selectOption("self");
-  await button(host, "Запази правата").click();
+  await button(host, "Запази избора").click();
   await expect(button(host, "Добави късмети")).toBeVisible();
   await writer.bringToFront();
   await writer.reload();
@@ -66,8 +66,8 @@ test("a host can invite just one writer, revoke writing, and reopen to all", asy
   await host.bringToFront();
   await manage.click();
   await policy.selectOption("all");
-  await button(host, "Запази правата").click();
-  await expect(manage).toContainText("Всички в групата");
+  await button(host, "Запази избора").click();
+  await expect(manage).toContainText("Всички на трапезата");
   await writer.bringToFront();
   await writer.reload();
   await expect(button(writer, "Добави късмети")).toBeVisible();
@@ -84,40 +84,63 @@ test("a late member can draw without permission to write", async ({
   });
   const id = Date.now() + "@example.test";
   await account(host, "late-host" + id, ["Христо", "Кирилов", "Христов"]);
-  await link(host, "Създай група").click();
-  await host.getByLabel("Име на групата").fill("Край огъня");
-  await button(host, "Създай").click();
+  await link(host, "Сложи трапеза").click();
+  await host.getByLabel("Име на трапезата").fill("Край огъня");
+  await button(host, "Сложи трапеза").click();
   const code = await host.locator("dialog strong").innerText();
   await button(host, "Готово").click();
-  await link(host, "Нов повод").click();
-  await host.getByLabel("Заглавие").fill("Отворена баница");
+  await link(host, "Нова баница").click();
+  await host.getByLabel("За какъв повод?").fill("Отворена баница");
   await button(host, "Създай чернова").click();
-  await host.getByLabel("Звук").selectOption("text_only");
+  await host.getByLabel("Как да поднесем късметите?").selectOption("text_only");
   await expect(host.getByLabel("Кой добавя късмети?")).toHaveValue("self");
   await expect(host.getByText(/Кой тегли/)).toHaveCount(0);
   await expect(host.getByRole("checkbox")).toHaveCount(0);
   const edit = host.waitForRequest(
     (req) => req.method() === "PATCH" && req.url().includes("/api/v1/events/"),
   );
-  await button(host, "Отвори събирането").click();
+  await button(host, "Започни да събираш късмети").click();
   expect((await edit).postDataJSON()).not.toHaveProperty("participant_ids");
   await button(host, "Добави 1 от каталога").click();
   await expect(host.getByText("Добавени късмети · 1")).toBeVisible();
-  await button(host, "Заключи и подготви").click();
-  await button(host, "Публикувай сега").click();
-  await expect(host.getByText("Опитаха 0 от 1 в групата")).toBeVisible();
+  await button(host, "Подготви баницата").click();
+  await button(host, "Поднеси сега").click();
+  await expect(host.getByText("Взеха си парче · 0 от 1")).toBeVisible();
   await guest.bringToFront();
   await account(guest, "late-guest" + id, ["Яна", "Петрова", "Николова"]);
-  await link(guest, "Влез с код").click();
-  await guest.getByLabel("Код на групата").fill(code);
-  await button(guest, "Влез в групата").click();
+  await link(guest, "Седни на трапезата").click();
+  await guest.getByLabel("Код за трапезата").fill(code);
+  await button(guest, "Седни на трапезата").click();
   await link(guest, "Отвори").click();
-  await expect(button(guest, "Грабни парче")).toBeVisible();
+  await expect(button(guest, "Вземи си парче")).toBeVisible();
   await expect(button(guest, "Добави късмети")).toHaveCount(0);
-  await button(guest, "Грабни парче").click();
+  await button(guest, "Вземи си парче").click();
   await expect(guest.locator("blockquote")).toBeVisible();
   await host.bringToFront();
   await host.reload();
-  await expect(host.getByText("Опитаха 1 от 2 в групата")).toBeVisible();
+  await expect(host.getByText("Взеха си парче · 1 от 2")).toBeVisible();
+  host.once("dialog", (dialog) => dialog.accept());
+  await button(host, "Прибери баницата").click();
+  await expect(button(host, "Прибери баницата")).toHaveCount(0);
+  await link(host, "Към трапезата").click();
+  await expect(
+    host.getByRole("heading", { name: "Минали празници" }),
+  ).toBeVisible();
+  await expect(button(host, "Стани от трапезата")).toHaveCount(0);
+  await guest.bringToFront();
+  const fortune = await guest.locator("blockquote").innerText();
+  await link(guest, "Към трапезата").click();
+  await button(guest, "Стани от трапезата").click();
+  await button(guest, "Оставам").click();
+  await button(guest, "Стани от трапезата").click();
+  await guest
+    .getByRole("dialog")
+    .getByRole("button", { name: "Стани от трапезата" })
+    .click();
+  await expect(
+    guest.getByRole("heading", { name: "Хайде на трапезата!" }),
+  ).toBeVisible();
+  await guest.goto("/history");
+  await expect(guest.locator("blockquote")).toHaveText(fortune);
   await Promise.all([host.close(), guest.close()]);
 });

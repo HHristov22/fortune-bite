@@ -116,7 +116,10 @@ async def validation(request, exc):
 @app.exception_handler(IntegrityError)
 async def conflict(request, exc):
     return error(
-        request, 409, "conflict", "Промяната е в конфликт със съществуващ запис."
+        request,
+        409,
+        "conflict",
+        "Не успяхме да запазим промените. Обнови страницата и опитай отново.",
     )
 
 

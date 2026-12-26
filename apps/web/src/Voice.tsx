@@ -1,5 +1,5 @@
 import type { components } from "./api/generated/types";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Volume2, Pause } from "lucide-react";
 import { api, useAction, useData } from "./api";
 import { Feedback } from "./ui";
@@ -75,51 +75,54 @@ export function Listen({ url, label }: { url: string; label: string }) {
   );
 }
 export function VoicePicker({ initial }: { initial: string }) {
+  const id = useId();
   const voices = useData<Voice[]>("/voices");
   const [value, set] = useState(initial);
   const current = voices.data?.find((v) => v.id === value);
   const sample = current?.sample_url;
   return (
-    <>
-      <label>
-        Глас от GlasLab
-        <select
-          name="voice_id"
-          required
-          value={current?.id ?? ""}
-          onChange={(ev) => set(ev.target.value)}
-        >
-          {!current && (
-            <option value="" disabled>
-              Избери глас
-            </option>
-          )}
-          {voices.data?.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {voices.data && !current && (
-        <p role="status">
-          Избраният глас вече не е наличен. Избери друг за новите записи.
-        </p>
+    <div className="voice-picker">
+      <label htmlFor={id}>Кой да чете късметите?</label>
+      <select
+        id={id}
+        name="voice_id"
+        required
+        value={current?.id ?? ""}
+        onChange={(ev) => set(ev.target.value)}
+      >
+        {!current && (
+          <option value="" disabled>
+            Избери глас
+          </option>
+        )}
+        {voices.data?.map((v) => (
+          <option key={v.id} value={v.id}>
+            {v.label}
+          </option>
+        ))}
+      </select>
+      {voices.data?.length === 0 ? (
+        <p role="status">В момента няма гласове за избор.</p>
+      ) : (
+        voices.data &&
+        !current && (
+          <p role="status">Този глас вече не е достъпен. Избери друг.</p>
+        )
       )}
       <Feedback error={voices.error} busy={voices.isPending} />
       {sample ? (
-        <Listen key={sample} url={sample} label="Чуй пример" />
+        <Listen key={sample} url={sample} label={`Чуй ${current.label}`} />
       ) : (
-        current && <p>Все още няма примерен запис за този глас.</p>
+        current && <p>Все още няма примерен запис.</p>
       )}
-    </>
+    </div>
   );
 }
 export function AudioNotice() {
   return (
     <p>
-      За озвучаване изпращаме на GlasLab текста за прочит или самия късмет, ако
-      няма отделен текст. Не включвай лични данни.
+      Външна услуга озвучава късметите със синтетичен глас. Тя получава текста
+      за прочит или самия късмет. Не включвай лични данни.
     </p>
   );
 }
@@ -160,7 +163,7 @@ export function Recording({ item, base }: { item: Item; base: string }) {
     );
   return item.status === "failed" ? (
     <div>
-      <p>Записът не бе създаден.</p>
+      <p>Не успяхме да подготвим записа.</p>
       <Feedback error={retry.error} />
       <button
         type="button"

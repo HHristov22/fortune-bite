@@ -243,7 +243,7 @@ def login_start(
     )
     valid = correct_password(account, data.password.get_secret_value())
     if not account or (account.password_hash and not valid):
-        fail(401, "credentials", "Невалидно име или парола.")
+        fail(401, "credentials", "Провери данните си за вход и опитай отново.")
     active = db.scalar(
         text(
             "SELECT last_active_at > clock_timestamp()-interval '168 hours' FROM users WHERE id=:u"
@@ -276,7 +276,11 @@ def verify(db, request, response, data, purpose):
                 params,
             )
             db.commit()
-        fail(422, "invalid_code", "Кодът е невалиден или е изтекъл.")
+        fail(
+            422,
+            "invalid_code",
+            "Кодът е грешен или вече не важи. Провери го или поискай нов.",
+        )
     db.execute(text("UPDATE otp_challenges SET consumed_at=now() WHERE id=:id"), params)
     if purpose == "register":
         if db.scalar(select(Account.id).where(Account.email == row.email)):
@@ -318,7 +322,11 @@ def verify(db, request, response, data, purpose):
         fail(422, "invalid_code", "Входът е неуспешен. Провери профила си.")
     if purpose == "reset":
         if row.reset_user_id != account.id:
-            fail(422, "invalid_code", "Кодът е невалиден или е изтекъл.")
+            fail(
+                422,
+                "invalid_code",
+                "Кодът е грешен или вече не важи. Провери го или поискай нов.",
+            )
         account.password_hash = hasher.hash(data.password.get_secret_value())
         revoke_everywhere(db, account.id)
     if purpose == "login":
@@ -328,7 +336,11 @@ def verify(db, request, response, data, purpose):
             revoke_everywhere(db, account.id)
         elif not correct_password(account, password):
             db.commit()
-            fail(401, "credentials", "Невалидно име или парола.")
+            fail(
+                401,
+                "credentials",
+                "Провери данните си за вход и опитай отново.",
+            )
     return issue_session(db, request, response, account)
 
 
@@ -372,7 +384,7 @@ def activity(request: Request, response: Response, user: User, db: DB):
         {"s": user["session_id"]},
     )
     if not seen:
-        fail(401, "expired", "Сесията изтече.")
+        fail(401, "expired", "Сесията ти изтече. Влез отново.")
     db.execute(
         text(
             "UPDATE users SET last_active_at=greatest(last_active_at,:seen) WHERE id=:u"
@@ -415,7 +427,7 @@ def change_avatar(data: Avatar, user: User, db: DB) -> Profile:
         .one_or_none()
     )
     if row is None:
-        fail(401, "expired", "Сесията изтече.")
+        fail(401, "expired", "Сесията ти изтече. Влез отново.")
     return Profile.model_validate(row)
 
 
@@ -490,7 +502,7 @@ def delete_account(data: Password, user: User, db: DB, response: Response):
         fail(
             409,
             "group_owner",
-            "Прехвърли групите с други членове. Ако са архивирани, първо ги възстанови. Архивирай групите, в които си сам.",
+            "Ако на твоя трапеза има и други хора, предай домакинството на един от тях. Ако трапезата е архивирана, първо я възстанови. Архивирай трапезите, на които няма никой друг.",
         )
     db.execute(text("DELETE FROM event_writers WHERE user_id=:u"), params)
     db.execute(text("DELETE FROM sessions WHERE user_id=:u"), params)

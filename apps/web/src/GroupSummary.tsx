@@ -23,9 +23,9 @@ export const kinds = {
 };
 const symbols = { family: House, friends: HeartHandshake, community: Globe2 };
 export const roles = {
-  owner: "Главен пекар",
-  admin: "Домакин",
-  member: "Късметлия",
+  owner: "Домакин",
+  admin: "Съдомакин",
+  member: "Гост",
 };
 export function Role({ role }: { role: Group["role"] }) {
   const Symbol = role === "member" ? UserRound : ShieldCheck;
@@ -70,11 +70,11 @@ export function GroupSummary({ group: g }: { group: Group }) {
             <p>
               {event.status === "open"
                 ? event.remaining
-                  ? "Баницата е на масата!"
+                  ? "Баницата е на трапезата!"
                   : event.pending
-                    ? "Подготвяме още парчета."
+                    ? null
                     : event.failed
-                      ? "Записите очакват повторен опит."
+                      ? "Още няма готови записи."
                       : "Останаха само трохи!"
                 : new Date(event.starts_at).toLocaleString("bg-BG", {
                     dateStyle: "medium",
@@ -85,9 +85,14 @@ export function GroupSummary({ group: g }: { group: Group }) {
               {event.remaining === 1 ? "Остава" : "Остават"} {event.remaining}{" "}
               от {event.total}
             </b>
-            {event.pending > 0 && <p>Подготвят се {event.pending}</p>}
+            {event.pending > 0 && (
+              <p>
+                Подготвяме още {event.pending}{" "}
+                {event.pending === 1 ? "парче" : "парчета"}.
+              </p>
+            )}
             {event.failed > 0 && g.role !== "member" && (
-              <p>Неуспешни записи · {event.failed}</p>
+              <p>Късмети без запис · {event.failed}</p>
             )}
           </div>
         </div>
@@ -95,7 +100,7 @@ export function GroupSummary({ group: g }: { group: Group }) {
         <p>Чакаме следващия повод.</p>
       )}
       <div className="summary-footer">
-        Към групата <ArrowRight />
+        Към трапезата <ArrowRight />
       </div>
     </Link>
   );
@@ -136,7 +141,7 @@ export function GroupCounts({ base }: { base: string }) {
         <table>
           <thead>
             <tr>
-              <th scope="col">На масата</th>
+              <th scope="col">Гости</th>
               <th scope="col">Парчета</th>
             </tr>
           </thead>

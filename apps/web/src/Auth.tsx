@@ -190,7 +190,7 @@ export function Auth({ signup }: { signup: boolean }) {
       )}
       {import.meta.env.PROD && service.data?.mail === "test" && (
         <p role="status">
-          Тестов режим. Кодове получава само адресът на собственика на Resend.
+          В тестов режим кодовете се изпращат само до тестовия адрес.
         </p>
       )}
       {recover ? (

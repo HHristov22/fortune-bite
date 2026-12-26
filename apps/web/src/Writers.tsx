@@ -46,7 +46,7 @@ export function useWriters(e: Management, userId: string) {
             </option>
           )}
           <option value="self">Само аз</option>
-          <option value="all">Всички в групата</option>
+          <option value="all">Всички на трапезата</option>
           <option value="selected">Избрани хора</option>
         </select>
       </label>
@@ -55,10 +55,7 @@ export function useWriters(e: Management, userId: string) {
       )}
       {mode === "selected" && members.data && (
         <>
-          <p>
-            Отбележи кой може да добавя късмети. Избери и себе си, ако искаш да
-            пишеш.
-          </p>
+          <p>Ако искаш и ти да добавяш късмети, отбележи и своето име.</p>
           <Choices
             members={members.data ?? []}
             selected={ids}
@@ -67,8 +64,7 @@ export function useWriters(e: Management, userId: string) {
           {!ids.length && <p role="status">Избери поне един човек.</p>}
           {ids.length > 200 && (
             <p role="alert">
-              Избери до 200 автори или разреши на всички в групата да добавят
-              късмети.
+              Избери до 200 души или посочи „Всички на трапезата“.
             </p>
           )}
         </>
@@ -137,7 +133,7 @@ export function ChangeWriters({
     },
   );
   return (
-    <Modal title="Права за добавяне" onClose={close}>
+    <Modal title="Автори на късмети" onClose={close}>
       <div className="stack">
         {field}
         <Feedback error={save.error} />
@@ -145,7 +141,7 @@ export function ChangeWriters({
           disabled={!rules || !valid || save.isPending}
           onClick={() => save.mutate(undefined)}
         >
-          Запази правата
+          Запази избора
         </button>
       </div>
     </Modal>

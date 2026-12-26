@@ -136,7 +136,7 @@ def personal(db, e, user, *, allocate=False):
       AND g.archived_at IS NULL FOR SHARE OF m,u,g"""),
         p,
     ):
-        fail(404, "not_found", "Този повод не е достъпен.")
+        fail(404, "not_found", "Тази баница не е достъпна.")
     now = db.scalar(text("SELECT clock_timestamp()"))
     status = event.status
     deadline = event.purge_after or (
@@ -165,7 +165,7 @@ def personal(db, e, user, *, allocate=False):
         fail(
             404,
             "expired",
-            "Срокът на повода изтече. Късметите ти остават в личната история.",
+            "Празникът приключи. Виж какво ти се падна в „Моите късмети“.",
         )
     results = (
         []
@@ -220,15 +220,15 @@ def draw(e: UUID, body: DrawRequest, response: Response, db: DB, user: User) -> 
     if not state.can_draw:
         db.commit()
         if state.status == "open" and not state.remaining:
-            fail(409, "no_fortunes", "Няма готови късмети.")
-        fail(409, "not_open", "Тегленето не е отворено.")
+            fail(409, "no_fortunes", "В момента няма готови парчета.")
+        fail(409, "not_open", "В момента не можеш да си вземеш парче.")
     ids = db.scalars(
         text(f"""SELECT f.id FROM fortunes f JOIN events e ON e.id=f.event_id
         WHERE f.event_id=:e AND {AVAILABLE}"""),
         params,
     ).all()
     if not ids:
-        fail(409, "no_fortunes", "Няма готови късмети.")
+        fail(409, "no_fortunes", "В момента няма готови парчета.")
     params["f"] = secrets.choice(ids)
     db.execute(
         text(

@@ -152,7 +152,7 @@ def rows(db: Session, statement: str, **params):
 
 
 def missing():
-    fail(404, "not_found", "Не откриваме този ресурс.")
+    fail(404, "not_found", "Не намираме търсеното. Обнови страницата и опитай отново.")
 
 
 def forbidden():
@@ -345,7 +345,7 @@ def draw_counts(g: UUID, db: DB, user: User, event_id: UUID | None = None):
 
 def check_voice(db, voice):
     if not one(db, "SELECT id FROM voices WHERE id=:voice AND active", voice=voice):
-        fail(422, "invalid_voice", "Избери наличен глас.")
+        fail(422, "invalid_voice", "Избери от списъка кой да чете късметите.")
 
 
 @router.post("/groups", status_code=201, response_model=NewGroup)
@@ -428,7 +428,7 @@ def activate(db, g, u):
 
 
 def invalid_code():
-    fail(409, "invalid_code", "Провери кода или поискай нов от домакина.")
+    fail(409, "invalid_code", "Провери кода за трапезата или поискай нов от домакина.")
 
 
 @router.post("/groups/join")
@@ -477,6 +477,43 @@ def members(g: UUID, db: DB, user: User):
     )
 
 
+def deactivate_member(db, g, u):
+    """Keep the membership for historical draws. The caller holds the group lock."""
+    params = {"g": g, "u": u}
+    db.execute(
+        text("""UPDATE memberships SET status='removed',role='member',updated_at=clock_timestamp()
+            WHERE group_id=:g AND user_id=:u"""),
+        params,
+    )
+    db.execute(
+        text("DELETE FROM event_writers WHERE group_id=:g AND user_id=:u"),
+        params,
+    )
+    db.execute(
+        text("""UPDATE invites SET revoked_at=clock_timestamp()
+            WHERE group_id=:g AND created_by=:u AND revoked_at IS NULL"""),
+        params,
+    )
+    db.execute(
+        text("""UPDATE personal_invites SET status='revoked' WHERE group_id=:g
+            AND (invited_by=:u OR user_id=:u) AND status='pending'"""),
+        params,
+    )
+
+
+@router.delete("/groups/{g}/membership", status_code=204)
+def leave_group(g: UUID, db: DB, user: User):
+    u = user["id"]
+    if membership(db, g, u, lock=True) == "owner":
+        fail(
+            409,
+            "group_owner",
+            "Преди да станеш от трапезата, предай домакинството на друг човек.",
+        )
+    deactivate_member(db, g, u)
+    audit(db, g, u, "member.leave")
+
+
 @router.patch("/groups/{g}/members/{u}", status_code=204)
 def change_role(g: UUID, u: UUID, data: RoleChange, db: DB, user: User):
     actor = membership(db, g, user["id"], host=True, lock=True)
@@ -496,30 +533,13 @@ def change_role(g: UUID, u: UUID, data: RoleChange, db: DB, user: User):
     expected = "admin" if data.action == "demote" else "member"
     if target != expected or (data.action != "remove" and actor != "owner"):
         forbidden()
-    db.execute(
-        text("""UPDATE memberships SET status=:status,role=:role,updated_at=clock_timestamp()
-        WHERE group_id=:g AND user_id=:u"""),
-        {
-            "g": g,
-            "u": u,
-            "status": "removed" if data.action == "remove" else "active",
-            "role": "admin" if data.action == "promote" else "member",
-        },
-    )
     if data.action == "remove":
+        deactivate_member(db, g, u)
+    else:
         db.execute(
-            text("DELETE FROM event_writers WHERE group_id=:g AND user_id=:u"),
-            {"g": g, "u": u},
-        )
-        db.execute(
-            text("""UPDATE invites SET revoked_at=clock_timestamp()
-            WHERE group_id=:g AND created_by=:u AND revoked_at IS NULL"""),
-            {"g": g, "u": u},
-        )
-        db.execute(
-            text("""UPDATE personal_invites SET status='revoked' WHERE group_id=:g
-            AND (invited_by=:u OR user_id=:u) AND status='pending'"""),
-            {"g": g, "u": u},
+            text("""UPDATE memberships SET role=:role,updated_at=clock_timestamp()
+                WHERE group_id=:g AND user_id=:u"""),
+            {"g": g, "u": u, "role": "admin" if data.action == "promote" else "member"},
         )
     audit(db, g, user["id"], "member." + data.action)
 
@@ -540,7 +560,7 @@ def invite(g: UUID, data: Recipient, db: DB, user: User):
         g=g,
         u=u,
     )
-    message = "Поканата не беше изпратена. Провери потребителското име."
+    message = "Не успяхме да изпратим поканата. Провери потребителското име и списъка с изпратени покани."
     if not target:
         fail(409, "invite_unavailable", message)
     db.execute(
@@ -615,7 +635,7 @@ def respond(db, i, u, accept):
         u=u,
     )
     if not invitation:
-        fail(409, "invite_closed", "Поканата вече не е активна.")
+        fail(409, "invite_closed", "Тази покана вече не важи.")
     if accept:
         membership(db, g, invitation.invited_by)
         activate(db, g, u)

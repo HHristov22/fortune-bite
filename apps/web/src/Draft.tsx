@@ -50,9 +50,9 @@ export default function Draft({
       }}
     >
       <div className="card stack">
-        <h2>Настройки</h2>
+        <h2>За баницата</h2>
         <label>
-          Заглавие
+          За какъв повод?
           <input name="title" defaultValue={e.title} required maxLength={100} />
         </label>
         <label>
@@ -68,22 +68,22 @@ export default function Draft({
           />
         </label>
         <label>
-          Звук
+          Как да поднесем късметите?
           <select
             name="audio_mode"
             defaultValue={e.audio_mode}
             onChange={(ev) => setWithAudio(ev.target.value === "required")}
           >
             <option value="required" disabled={privateText}>
-              Със запис
+              С текст и глас
             </option>
             <option value="text_only">Само текст</option>
           </select>
         </label>
         {privateText && (
           <p>
-            Ръчно добавените късмети са събрани без звук. За озвучаване създай
-            нов повод.
+            Тези късмети са добавени без озвучаване. За да има запис, започни
+            нова баница.
           </p>
         )}
         {withAudio && (
@@ -98,7 +98,7 @@ export default function Draft({
           </summary>
           <div className="stack mt-3">
             <label>
-              Начало при насрочване
+              Кога да поднесем баницата?
               <input
                 name="starts_at"
                 type="datetime-local"
@@ -124,13 +124,13 @@ export default function Draft({
       </div>
       <div className="card stack">
         {field}
-        <p>Всеки в групата може да тегли, докато има парчета.</p>
+        <p>Всеки на трапезата може да си вземе парче, докато има баница.</p>
         <Feedback
           error={save.error}
           success={save.isSuccess ? "Черновата е запазена." : ""}
         />
         <button name="collect" value="yes" disabled={blocked}>
-          Отвори събирането
+          Започни да събираш късмети
         </button>
         <button className="secondary" disabled={blocked}>
           Запази чернова
