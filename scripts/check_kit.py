@@ -81,7 +81,10 @@ def run():
     require(pilot["expected"]["distinct_draws"] == len(emails)
             and pilot["expected"]["unused_fortunes"] == count - len(emails),
             "Провери очакваните резултати")
-    deployment = json.loads(read("infra/vercel.example.json"))
+    deployment = json.loads(read("vercel.json"))
+    require(deployment == json.loads(read("infra/vercel.example.json")), "Синхронизирай примера с vercel.json")
+    require(deployment.get("git", {}).get("deploymentEnabled") == {"**": False, "main": True},
+            "Само main може да стартира внедряване във Vercel")
     require(deployment["rewrites"][0]["destination"]["service"] == "api", "Първо насочи /api/ към FastAPI")
     require(deployment["services"]["api"]["entrypoint"] == "main:app", "Провери Python входа")
     print(f"Проверени са {len(guides)} документа, {len(voices)} гласа и {len(texts)} вградени късмета.")

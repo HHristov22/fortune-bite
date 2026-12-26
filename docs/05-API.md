@@ -8,7 +8,7 @@
 |---|---|
 | `GET /health` и `GET /ready` | Работещ процес и отделна проверка на връзка с БД и актуална миграция. Втората връща 503 при проблем. |
 | `POST /auth/register` | `first_name`, `middle_name`, `last_name`, `avatar_id` (1–20), `password`. Връща 201 с username и сесия. |
-| `POST /auth/login` | `identifier` (име с или без @) и `password`. Връща 200 с username и сесия или 401. |
+| `POST /auth/login` | `identifier` (име със или без @ или потвърден имейл) и `password`. Двата начина за вход в профил споделят един лимит. Връща 200 със сесия и username, 401 при грешка или 429 при достигнат лимит. |
 | `POST /me/recovery-key` | Текуща парола за профил без имейл. Показва еднократния ключ само при издаване. |
 | `POST /auth/recover` | `identifier`, `recovery_key` и нова `password`. Отменя ключа и старите сесии. |
 | `POST /auth/reset/start`, `POST /auth/reset/verify` | Възстановяване само за съществуващ потвърден адрес. |

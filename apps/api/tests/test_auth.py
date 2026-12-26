@@ -132,6 +132,54 @@ def test_direct_authentication_without_email_or_code(monkeypatch):
         remove_fixture(profile)
 
 
+def test_legacy_login_with_verified_email_or_handle(monkeypatch):
+    from unittest.mock import Mock
+
+    import auth
+
+    mail = Mock(side_effect=AssertionError("Login must not send email"))
+    monkeypatch.setattr(auth, "send_code", mail)
+    monkeypatch.setattr(auth, "configured", lambda: False)
+    _, profile = register_account(legacy=True)
+    email, handle = profile["email"], profile["username"]
+    try:
+        for identifier in (f"  {email.upper()}  ", "@" + handle, handle):
+            visitor = client()
+            signed_in = login(visitor, identifier)
+            assert signed_in.status_code == 200
+            assert signed_in.json() == {"username": handle}
+            assert visitor.get(base + "/me").json() == profile
+        denied = login(client(), email, "wrong-test-password")
+        assert denied.status_code == 401
+        for invalid in ("@" + email, "x\x00" + email, f"{uuid4()}@example.test"):
+            result = login(client(), invalid)
+            assert result.status_code == 401
+            assert (
+                result.json()["error"]["message"] == denied.json()["error"]["message"]
+            )
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE users SET disabled_at=now() WHERE id=:id"), profile
+            )
+        for identifier in (email, handle):
+            assert login(client(), identifier).status_code == 401
+        mail.assert_not_called()
+    finally:
+        remove_fixture(profile)
+
+
+def test_login_rate_limit_is_shared_between_email_and_username():
+    _, profile = register_account(legacy=True)
+    visitor = client()
+    try:
+        for identifier in (profile["email"].upper(), "@" + profile["username"]) * 5:
+            assert login(visitor, identifier, "wrong-test-password").status_code == 401
+        assert login(visitor, profile["username"]).status_code == 429
+        assert login(visitor, profile["email"]).status_code == 429
+    finally:
+        remove_fixture(profile)
+
+
 def test_email_reset_expired_and_locked():
     for expired in [True, False]:
         c, profile = register_account(legacy=True)
@@ -381,7 +429,7 @@ def test_reset_password_scope_and_session_revocation():
         c.post(base + "/me/recovery-key", json={"password": password}).status_code
         == 409
     )
-    assert login(client(), profile["email"]).status_code == 401
+    assert login(client(), profile["email"]).status_code == 200
     email = profile["email"]
     fields = {"email": email}
     visitor = client()

@@ -271,24 +271,38 @@ def correct_password(account, password):
         return False
 
 
-def account_by_handle(db, request, identifier: str, purpose: str) -> Account | None:
-    username = identifier.strip().lower().removeprefix("@")
+def account_for_auth(db, request, identifier: str, purpose: str) -> Account | None:
+    value = identifier.strip().lower()
     limit(db, purpose + "-ip:" + ip(request), 60, 600)
-    limit(db, purpose + "-id:" + username, 10, 600)
-    if not username.isascii() or not username.isalnum():
-        return None
+    if purpose == "password" and "@" in value and not value.startswith("@"):
+        # Only legacy accounts have a verified email. Both login identifiers
+        # must share the same attempt budget, even with mixed case or @ prefixes.
+        try:
+            email = Address(email=value).email
+        except ValueError:
+            limit(db, purpose + "-id:" + value, 10, 600)
+            return None
+        match = Account.email == email
+        # Release this connection before limit() opens its own transaction.
+        with db.begin():
+            username = db.scalar(select(Account.username).where(match))
+        limit(db, purpose + "-id:" + (username or email), 10, 600)
+    else:
+        username = value.removeprefix("@")
+        limit(db, purpose + "-id:" + username, 10, 600)
+        if not username.isascii() or not username.isalnum():
+            return None
+        match = Account.username == username
     return db.scalar(
-        select(Account)
-        .where(Account.username == username, Account.disabled_at.is_(None))
-        .with_for_update()
+        select(Account).where(match, Account.disabled_at.is_(None)).with_for_update()
     )
 
 
 @router.post("/auth/login")
 def login(data: Login, request: Request, response: Response, db: DB) -> Identity:
-    account = account_by_handle(db, request, data.identifier, "password")
+    account = account_for_auth(db, request, data.identifier, "password")
     if not correct_password(account, data.password.get_secret_value()):
-        fail(401, "credentials", "Провери потребителското име и паролата си.")
+        fail(401, "credentials", "Грешно потребителско име, имейл или парола.")
     return issue_session(db, request, response, account)
 
 
@@ -315,7 +329,7 @@ def new_recovery_key(data: Password, user: User, db: DB) -> RecoveryKey:
 
 @router.post("/auth/recover")
 def recover(data: Recover, request: Request, response: Response, db: DB) -> Identity:
-    account = account_by_handle(db, request, data.identifier, "recover")
+    account = account_for_auth(db, request, data.identifier, "recover")
     expected = (
         account.recovery_key_digest if account and account.email is None else None
     )

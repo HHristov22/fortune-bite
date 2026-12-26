@@ -22,7 +22,7 @@ const schema = z.object({
   identifier: z
     .string()
     .trim()
-    .min(1, "Въведи потребителското си име.")
+    .min(1, "Въведи потребителско име или имейл.")
     .optional(),
   password: z
     .string()
@@ -31,6 +31,10 @@ const schema = z.object({
       "Използвай поне 8 знака.",
     ),
 });
+const emailInput = (value?: string) => {
+  const trimmed = value?.trim() ?? "";
+  return trimmed.indexOf("@") > 0 ? trimmed : "";
+};
 type Challenge = components["schemas"]["Challenge"];
 export function Auth({
   signup,
@@ -149,6 +153,7 @@ export function Auth({
       </div>
       {legacy ? (
         <Recovery
+          initial={getValues("identifier")}
           back={() => {
             setLegacy(false);
             setRecover(false);
@@ -183,14 +188,16 @@ export function Auth({
                 ))
               ) : (
                 <label>
-                  Потребителско име
+                  Потребителско име или имейл
                   <input
                     required
                     autoComplete="username"
                     autoCapitalize="none"
                     spellCheck={false}
                     {...register("identifier")}
-                    placeholder="@име"
+                    placeholder="@hrh2212 или name@example.com"
+                    autoCorrect="off"
+                    maxLength={254}
                   />
                   {errors.identifier && (
                     <span className="error" role="alert">
@@ -217,6 +224,7 @@ export function Auth({
                   disabled={isSubmitting}
                   onClick={() => {
                     setError(undefined);
+                    setLegacy(Boolean(emailInput(getValues("identifier"))));
                     setRecover(true);
                   }}
                 >
@@ -340,8 +348,8 @@ function KeyRecovery({
   );
 }
 
-function Recovery({ back }: { back: () => void }) {
-  const [address, setAddress] = useState("");
+function Recovery({ back, initial }: { back: () => void; initial?: string }) {
+  const [address, setAddress] = useState(() => emailInput(initial));
   const [challenge, setChallenge] = useState<Challenge>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error>();

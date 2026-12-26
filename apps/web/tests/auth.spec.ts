@@ -73,7 +73,9 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
   expect(await account(p, username.slice(1))).toEqual(username);
   await logout(p);
   await link(p, "Вход").click();
-  await p.getByLabel("Потребителско име").fill(username);
+  await p
+    .getByLabel("Потребителско име или имейл", { exact: true })
+    .fill(username);
   await p.getByLabel("Парола", { exact: true }).fill("abcdefgh");
   await button(p, "Влез").click();
   await expect(
@@ -118,7 +120,9 @@ test("recover password, sign out everywhere and close account", async ({
   await button(p, "Готово").click();
   await logout(p);
   await link(p, "Вход").click();
-  await p.getByLabel("Потребителско име").fill(username);
+  await p
+    .getByLabel("Потребителско име или имейл", { exact: true })
+    .fill(username);
   await button(p, "Забравена парола?").click();
   await p.getByLabel("Ключ за възстановяване").fill(key);
   const replacement = "abcdefgh9";
@@ -128,7 +132,9 @@ test("recover password, sign out everywhere and close account", async ({
   await link(p, "Моят профил").click();
   await button(p, "Изход от всички устройства").click();
   await link(p, "Вход").click();
-  await p.getByLabel("Потребителско име").fill(username);
+  await p
+    .getByLabel("Потребителско име или имейл", { exact: true })
+    .fill(username);
   await p.getByLabel("Парола", { exact: true }).fill(replacement);
   await button(p, "Влез").click();
   await menu(p);
@@ -137,4 +143,23 @@ test("recover password, sign out everywhere and close account", async ({
   await p.getByLabel("Текуща парола").fill(replacement);
   await button(p, "Изтрий окончателно").click();
   await expect(link(p, "Вход")).toBeVisible();
+});
+
+test("email sign-in stays on the same form after a rejected password", async ({
+  page,
+}) => {
+  await page.goto("/login");
+  const field = page.getByLabel("Потребителско име или имейл", { exact: true });
+  await field.fill("nobody@example.test");
+  await page.getByLabel("Парола", { exact: true }).fill("abcdefgh");
+  const result = page.waitForResponse((r) => r.url().endsWith("/auth/login"));
+  await button(page, "Влез").click();
+  expect((await result).status()).toBe(401);
+  await expect(field).toHaveValue("nobody@example.test");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByLabel("Код от имейла")).toHaveCount(0);
+  await button(page, "Забравена парола?").click();
+  await expect(page.getByLabel("Имейл", { exact: true })).toHaveValue(
+    "nobody@example.test",
+  );
 });

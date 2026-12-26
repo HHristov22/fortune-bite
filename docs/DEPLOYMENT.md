@@ -20,21 +20,13 @@ APP_ORIGIN=http://localhost:5391 npx --yes vercel@69.8.0 dev --local --listen 12
 
 В друг терминал изпълни `python3 scripts/verify_routes.py http://localhost:5391`. При Services заявките към /api/ запазват префикса. SPA пренаписването обхваща само страниците на React. Общо правило за всички пътища връщаше HTML вместо JS в локалния CLI. Не насочвай всички пътища към index.html.
 
-## Preview
+## Само през GitHub от main
 
-1. За Preview използвай непроизводствен клон. Използвай проекта fortune-bite с корен ./ и [Vercel Services](https://vercel.com/docs/services). Остави услугите web и api в един проект. За Production използвай main само за одобрени промени. В Deployments провери Git източника, клона и SHA, после сравни с git rev-parse HEAD. Ръчно качване от папка без .git не показва връзка към commit. Провери Deployment Protection.
-2. Използвай [Neon](https://neon.com/docs/guides/vercel-managed-integration) в европейски регион и по възможност Functions във fra1. Избери отделна празна база за Preview. Забрани наследяване на реални лични данни. Свържи с Preview без допълнителен префикс. Използвай отделни ключове, поща, частен bucket и worker за всяка среда.
-3. В Settings → Environment Variables попълни [променливите](ENVIRONMENT.md). За APP_ORIGIN използвай точния HTTPS адрес на защитената Preview версия или постоянен адрес за клона. След промяна на настройките създай ново внедряване. Не разчитай на стари build артефакти. Провери наличност на двете имена на Neon променливите, без да ги печаташ.
-4. В изолиран доверен процес за миграции зареди от мениджър на тайни APP_ENV=preview и адресите на същия Neon проект и клон. Потвърди идентификатора на клона в Neon Console и че имаш архив. Не използвай директния адрес за HTTP трафик. От apps/api изпълни
+Vercel следи `HHristov22/fortune-bite` с Production Branch `main`. [Git правилото](https://vercel.com/docs/project-configuration/git-configuration#git.deploymentenabled) в коренния `vercel.json` изключва `**` и разрешава само `main`. При съвпадение на двете правила разрешението има предимство. Имена с наклонени черти също се покриват. Синхронизирай старите клонове с тази конфигурация преди публикуване.
 
-```bash
-uv sync --locked
-uv run alembic upgrade head
-uv run alembic current
-uv run python -m catalog
-```
+Другите клонове минават през CI без автоматичен Preview. Тестовете ползват временен PostgreSQL. Не публикувай от CLI, Dashboard, deploy hooks или отделна CI стъпка. Git правилото не отнема административните права за ръчно внедряване. За промяна на вече публикуван код използвай нов одобрен commit в `main`.
 
-5. Провери head 0013, 210 активни късмета, /api/v1/ready и /api/v1/health. При защитено внедряване изпълни проверките от автентикиран браузър. Не изключвай защитата заради скрипта. Провери директно /groups и /login, статични JS/CSS ресурси и JSON 404 на /api/v1/unknown. Прегледай заглавките Secure, HttpOnly, SameSite и no-store. Изпълни пилота с разрешени тестови адреси и [частния worker](AUDIO.md). Измери първа заявка след пауза на Neon, p95 при натоварване, възраст на опашката и поведение без GlasLab.
+В Deployments сравни източника, клона и SHA с GitHub. Провери /, /login, /register, /groups, статичните ресурси, JSON от /api/v1/ready и /api/v1/health и JSON 404 на непознат API път. При миграция провери отделно Alembic и каталога. Не изпълнявай тестове със запис в Production.
 
 ## Production и връщане назад
 

@@ -414,7 +414,7 @@ body:has(.workspace dialog[open]) {
 }
 .table-art img {
   width: 100%;
-  transform: scale(1.13);
+  height: auto;
   filter: drop-shadow(0 4px 2px #4c38161c);
 }
 .table-choice strong {

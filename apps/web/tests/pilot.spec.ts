@@ -325,7 +325,9 @@ test("join after sign-in, archive, restore and invite as a member", async ({
   await guest.bringToFront();
   await guest.goto("/groups/join#" + code);
   await expect(guest).toHaveURL(/\/login$/);
-  await guest.getByLabel("Потребителско име").fill(handle);
+  await guest
+    .getByLabel("Потребителско име или имейл", { exact: true })
+    .fill(handle);
   await guest.getByLabel("Парола", { exact: true }).fill("abcdefgh");
   await button(guest, "Влез").click();
   await expect(guest.getByLabel("Код за трапезата")).toHaveValue(code);

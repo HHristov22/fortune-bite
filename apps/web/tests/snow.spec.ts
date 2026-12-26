@@ -29,7 +29,9 @@ test("snow responds to pointer, dialog navigation and reduced motion", async ({
   await button(page, "Създай акаунт").click();
   await expect(page.getByText("Избери аватар.")).toBeVisible();
 });
-test("tilt opt-in and reversal on touch devices", async ({ browser }) => {
+test("tilt starts automatically on touch devices and reverses direction", async ({
+  browser,
+}) => {
   const page = await browser.newPage({
     hasTouch: true,
     viewport: { width: 390, height: 844 },
@@ -37,7 +39,7 @@ test("tilt opt-in and reversal on touch devices", async ({ browser }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, "DeviceOrientationEvent", {
       configurable: true,
-      value: { requestPermission: async () => "granted" },
+      value: class {},
     });
   });
   await page.goto("/");
@@ -50,9 +52,8 @@ test("tilt opt-in and reversal on touch devices", async ({ browser }) => {
         ),
       gamma,
     );
-  const toggle = button(page, "Накланяй за вятър");
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(snow).toBeVisible();
+  await expect(button(page, "Накланяй за вятър")).toHaveCount(0);
   await expect
     .poll(async () => {
       await tilt(30);
@@ -64,7 +65,59 @@ test("tilt opt-in and reversal on touch devices", async ({ browser }) => {
   await expect
     .poll(async () => Number(await snow.getAttribute("data-wind")))
     .toBeLessThan(-0.2);
-  await toggle.click();
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(snow).toHaveAttribute("data-source", "calm");
   await page.close();
 });
+
+for (const answer of ["granted", "denied"]) {
+  test(
+    "tilt permission is requested once on the first gesture: " + answer,
+    async ({ browser }) => {
+      const page = await browser.newPage({
+        hasTouch: true,
+        viewport: { width: 390, height: 844 },
+      });
+      await page.addInitScript((answer) => {
+        Object.defineProperty(window, "DeviceOrientationEvent", {
+          configurable: true,
+          value: {
+            requestPermission: async () => {
+              const el = document.documentElement;
+              el.dataset.permissions = String(
+                Number(el.dataset.permissions ?? 0) + 1,
+              );
+              return answer;
+            },
+          },
+        });
+      }, answer);
+      await page.goto("/");
+      const snow = page.locator("canvas.flakes");
+      await expect(snow).toHaveAttribute("data-motion", "active");
+      await expect(page.locator("html")).not.toHaveAttribute(
+        "data-permissions",
+        "1",
+      );
+      await page.touchscreen.tap(22, 120);
+      await page.touchscreen.tap(22, 120);
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-permissions",
+        "1",
+      );
+      await expect(page.locator(".tilt-setting")).toHaveCount(0);
+      if (answer === "granted") {
+        await page.evaluate(() =>
+          window.dispatchEvent(
+            Object.assign(new Event("deviceorientation"), {
+              gamma: 24,
+              beta: 0,
+            }),
+          ),
+        );
+        await expect(snow).toHaveAttribute("data-source", "tilt");
+      } else await expect(snow).toHaveAttribute("data-source", "calm");
+      await page.close();
+    },
+  );
+}

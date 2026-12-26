@@ -1,12 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Snowflake } from "lucide-react";
 
 const motionQuery = "(prefers-reduced-motion: reduce)";
 const clamp = (value: number) => Math.max(-1, Math.min(1, value));
 const turn = 2 * Math.PI;
-type SensorPermission =
-  "ask" | "pending" | "granted" | "denied" | "off" | "automatic";
-
 function orientationAPI() {
   return window.DeviceOrientationEvent as
     | (typeof DeviceOrientationEvent & {
@@ -39,11 +35,7 @@ function crystal() {
   return shape;
 }
 
-function startSnow(
-  canvas: HTMLCanvasElement,
-  reduced: boolean,
-  tiltEnabled: boolean,
-) {
+function startSnow(canvas: HTMLCanvasElement, reduced: boolean) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const shape = crystal();
@@ -148,6 +140,17 @@ function startSnow(
     source = "pointer";
     goal = clamp((2 * (event.clientX - rect.left)) / rect.width - 1);
   };
+  const sensor = touchDevice() ? orientationAPI() : undefined;
+  let receivedTilt = false;
+  const enableTilt = async () => {
+    if (receivedTilt || !sensor?.requestPermission) return;
+    // Some mobile browsers require transient user activation for this call.
+    try {
+      await sensor.requestPermission();
+    } catch {
+      // Keep ordinary snowfall when the browser blocks sensor access.
+    }
+  };
   const tilt = (event: DeviceOrientationEvent) => {
     if (event.gamma === null && event.beta === null) return;
     const angle =
@@ -156,6 +159,7 @@ function startSnow(
       (event.gamma ?? 0) * Math.cos(angle) +
       (event.beta ?? 0) * Math.sin(angle);
     if (!Number.isFinite(horizontal)) return;
+    receivedTilt = true;
     source = "tilt";
     goal = clamp(horizontal / 32);
   };
@@ -164,8 +168,14 @@ function startSnow(
   window.addEventListener("pointermove", move, { passive: true });
   document.documentElement.addEventListener("pointerleave", calm);
   window.addEventListener("blur", calm);
-  if (tiltEnabled)
+  if (sensor) {
     window.addEventListener("deviceorientation", tilt, { passive: true });
+    if (sensor.requestPermission)
+      window.addEventListener("click", enableTilt, {
+        once: true,
+        capture: true,
+      });
+  }
   return () => {
     observer.disconnect();
     cancelAnimationFrame(frame);
@@ -173,71 +183,26 @@ function startSnow(
     window.removeEventListener("pointermove", move);
     document.documentElement.removeEventListener("pointerleave", calm);
     window.removeEventListener("blur", calm);
+    window.removeEventListener("click", enableTilt, true);
     window.removeEventListener("deviceorientation", tilt);
   };
 }
 export function Snowfall() {
   const ref = useRef<HTMLCanvasElement>(null);
   const [reduced, setReduced] = useState(() => matchMedia(motionQuery).matches);
-  const [permission, setPermission] = useState<SensorPermission>(() =>
-    touchDevice() && orientationAPI()?.requestPermission ? "ask" : "automatic",
-  );
-  const enabled =
-    touchDevice() && (permission === "automatic" || permission === "granted");
   useEffect(() => {
     const preference = matchMedia(motionQuery);
     const update = () => setReduced(preference.matches);
     preference.addEventListener("change", update);
     return () => preference.removeEventListener("change", update);
   }, []);
-  useEffect(
-    () => startSnow(ref.current!, reduced, enabled),
-    [reduced, enabled],
-  );
-  async function toggle() {
-    if (permission === "granted") {
-      setPermission("off");
-      return;
-    }
-    if (permission === "off") {
-      setPermission("granted");
-      return;
-    }
-    setPermission("pending");
-    try {
-      const answer = await orientationAPI()?.requestPermission?.();
-      setPermission(answer === "granted" ? "granted" : "denied");
-    } catch {
-      setPermission("denied");
-    }
-  }
+  useEffect(() => startSnow(ref.current!, reduced), [reduced]);
   return (
-    <>
-      <canvas
-        className="flakes"
-        aria-hidden="true"
-        ref={ref}
-        data-motion={reduced ? "reduced" : "active"}
-      />
-      {!reduced && permission !== "automatic" && (
-        <div className="tilt-setting">
-          {permission === "denied" ? (
-            <p role="status">Няма достъп до датчика за наклон.</p>
-          ) : (
-            <button
-              type="button"
-              className="quiet"
-              aria-label="Накланяй за вятър"
-              aria-pressed={enabled}
-              disabled={permission === "pending"}
-              onClick={toggle}
-            >
-              <Snowflake aria-hidden="true" />
-              Накланяй за вятър
-            </button>
-          )}
-        </div>
-      )}
-    </>
+    <canvas
+      className="flakes"
+      aria-hidden="true"
+      ref={ref}
+      data-motion={reduced ? "reduced" : "active"}
+    />
   );
 }

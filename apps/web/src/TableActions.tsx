@@ -1,4 +1,4 @@
-import tableSeat from "./table-seat.png";
+import tableSeat from "./table-seat.svg";
 import { ArrowRight, KeyRound, Plus } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Banitsa } from "./Banitsa";

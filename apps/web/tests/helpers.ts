@@ -47,7 +47,9 @@ export async function account(p: Page, identity: string | string[]) {
     p.locator('input[type=email], input[autocomplete="one-time-code"]'),
   ).toHaveCount(0);
   if (typeof identity === "string")
-    await p.getByLabel("Потребителско име").fill(identity);
+    await p
+      .getByLabel("Потребителско име или имейл", { exact: true })
+      .fill(identity);
   await p.getByLabel("Парола", { exact: true }).fill("abcdefgh");
   if (!names) {
     await button(p, "Влез").click();

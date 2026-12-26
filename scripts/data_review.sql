@@ -37,6 +37,8 @@ UNION ALL SELECT 'past_purge_deadline', count(*) FROM events
 WHERE status IN ('scheduled','open','closed') AND coalesce(purge_after,ends_at+interval '2160 hours')<=now()
 UNION ALL SELECT 'failed_jobs', count(*) FROM jobs WHERE status='failed'
 UNION ALL SELECT 'objects_waiting_over_24h', count(*) FROM retired_objects WHERE queued_at<now()-interval '24 hours'
+UNION ALL SELECT 'partial_maintenance_failure', count(*) FROM maintenance_runs
+WHERE task='daily' AND summary->'failed'<>'[]'::jsonb
 UNION ALL SELECT 'missing_or_stale_maintenance', count(*) FROM (SELECT 1) v
 WHERE NOT EXISTS (SELECT FROM maintenance_runs WHERE task='daily' AND completed_at>now()-interval '36 hours')
 ORDER BY metric;
