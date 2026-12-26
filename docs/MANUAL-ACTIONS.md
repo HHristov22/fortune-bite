@@ -13,3 +13,13 @@
 За други получатели отвори [Domains](https://resend.com/domains) и избери Add Domain. Въведи свой домейн или поддомейн за поща. Добави точно показаните SPF и DKIM записи при DNS доставчика и потвърди със съответната проверка в Resend. Изчакай Verified. [Указания за проверка на домейн](https://resend.com/docs/dashboard/domains/introduction).
 
 В [Environment Variables](https://vercel.com/hristo-hristovs-projects/fortune-bite/settings/environment-variables) за Production смени MAIL_FROM с адрес от потвърдения домейн. Провери обхвата на съществуващия ключ. Внедри нова версия с обновените променливи. Провери [статуса](https://fortune-bite.vercel.app/api/v1/status), след това пробна регистрация на втори разрешен адрес. Само доставен и приет код доказва доставката.
+
+## Gmail при липса на собствен домейн
+
+Публичният поддомейн fortunebite.qzz.io няма потвърдена регистрация. [DigitalPlat](https://domain.digitalplat.org/acceptable-use-policy/) забранява автоматичните регистрации. Дори при регистрация потвърждението в Resend остава отделна проверка.
+
+1. Използвай отделен [Gmail профил](https://accounts.google.com/signup) за FortuneBite. Активирай [потвърждаване в две стъпки](https://myaccount.google.com/signinoptions/two-step-verification). В [App passwords](https://myaccount.google.com/apppasswords) създай парола за FortuneBite. [Google може да ограничи тази възможност](https://support.google.com/mail/answer/185833?hl=en).
+2. Съхрани адреса в GMAIL_USER и 16-знаковата парола за приложение в GMAIL_APP_PASSWORD като Sensitive само в [Production](https://vercel.com/hristo-hristovs-projects/fortune-bite/settings/environment-variables). Не използвай основната парола. Не споделяй стойностите в чат, снимки, логове или Git.
+3. След проверка на входа през TLS избери MAIL_BACKEND=gmail и внедри отново. Приложението използва smtp.gmail.com на порт 465, с проверка на сертификата. Старите Resend настройки могат да останат за ръчно връщане. При грешка няма автоматично изпращане през втори доставчик.
+4. Провери /api/v1/ready и /api/v1/status. Статус configured показва налични настройки. Само получен и приет код при регистрация доказва доставка. При отказ провери ограниченията на Google и дали паролата за приложение е валидна. За връщане избери MAIL_BACKEND=resend и внедри отново.
+5. При смяна на подателя отмени ненужните пароли за приложение в Google и премахни вече неизползваните стойности във Vercel. Ограничи достъпа до пощенската кутия и следи изпратената поща за копия на кодове и адреси.

@@ -9,7 +9,8 @@
 | Neon | DATABASE_URL, DATABASE_URL_UNPOOLED | TLS с sslmode=require или verify-full. Pooled адрес за API, директен само за Alembic. |
 | Защита | OTP_PEPPER, INVITE_PEPPER | Два независими случайни ключа от поне 32 байта за всяка среда |
 | Локална поща | MAIL_BACKEND, SMTP_HOST, SMTP_PORT, SMTP_FROM | mailpit, локален SMTP на 1025 |
-| Облачна поща | MAIL_BACKEND, MAIL_FROM, RESEND_API_KEY, PREVIEW_RECIPIENTS | resend, проверен подател, ограничен ключ за изпращане. За Preview добави само разрешени адреси с малки букви, разделени със запетая без интервали. |
+| Resend | MAIL_BACKEND, MAIL_FROM, RESEND_API_KEY, PREVIEW_RECIPIENTS | resend, проверен подател, ограничен ключ за изпращане. За Preview добави само разрешени адреси с малки букви, разделени със запетая без интервали. |
+| Gmail за пилота | MAIL_BACKEND, GMAIL_USER, GMAIL_APP_PASSWORD, PREVIEW_RECIPIENTS | gmail, отделен адрес @gmail.com и защитена парола за приложение. Само за разрешените адреси в Preview. |
 | Аудио | STORAGE_BACKEND, AUDIO_DIR | local и частна директория от apps/api в разработка. В облака s3. |
 | Поддръжка | CRON_SECRET | Самостоятелна тайна от поне 32 случайни байта за Production. |
 | Частни обекти | AWS_ENDPOINT_URL_S3 или S3_ENDPOINT_URL, AWS_REGION, S3_BUCKET, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY | HTTPS, различни роли за четене и запис. При временни ключове добави AWS_SESSION_TOKEN. |

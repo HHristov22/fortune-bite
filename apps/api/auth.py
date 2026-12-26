@@ -3,7 +3,6 @@ import logging
 import secrets
 import smtplib
 from datetime import timedelta
-from email.message import EmailMessage
 from uuid import UUID, uuid4
 
 import httpx
@@ -16,6 +15,7 @@ from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from core import DB, User, configured, digest, engine, env, fail, limit, local, prefix
+from mail_delivery import deliver
 from models import Account, LoginSession
 from username import UsernameUnavailable, normalize_name, reserve_username
 
@@ -107,30 +107,7 @@ def send_code(email, code, purpose):
     if purpose == "reset":
         subject = "FortuneBite • Нова парола"
         body = f"Кодът за нова парола е {code}. Важи 10 минути. Ако не си поискал промяна, пренебрегни този имейл и не споделяй кода."
-    if local and env["MAIL_BACKEND"] == "mailpit":
-        msg = EmailMessage()
-        msg["From"], msg["To"], msg["Subject"] = env["SMTP_FROM"], email, subject
-        msg.set_content(body)
-        with smtplib.SMTP(env["SMTP_HOST"], int(env["SMTP_PORT"]), timeout=5) as smtp:
-            smtp.send_message(msg)
-    elif not local and env["MAIL_BACKEND"] == "resend":
-        if env.get("APP_ENV") != "production" and email not in env.get(
-            "PREVIEW_RECIPIENTS", ""
-        ).split(","):
-            return
-        httpx.post(
-            "https://api.resend.com/emails",
-            headers={"Authorization": "Bearer " + env["RESEND_API_KEY"]},
-            json={
-                "from": env["MAIL_FROM"],
-                "to": [email],
-                "subject": subject,
-                "text": body,
-            },
-            timeout=6,
-        ).raise_for_status()
-    else:
-        raise RuntimeError("mail backend")
+    deliver(email, subject, body, local=local)
 
 
 def signature(cid, purpose, code):

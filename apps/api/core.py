@@ -11,6 +11,8 @@ from sqlalchemy import URL, NullPool, create_engine, make_url, text
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import Session
 
+from mail_delivery import cloud_mail_ready
+
 env = os.environ
 cloud = bool(env.get("VERCEL")) and env.get("VERCEL_ENV") != "development"
 if not cloud and env.get("APP_ENV", "development") == "development":
@@ -163,12 +165,10 @@ def configured(*, require_mail=True):
         env.get("APP_ENV") in {"preview", "production"}
         and env.get("VERCEL_ENV", env["APP_ENV"]) == env["APP_ENV"]
         and origin.startswith("https://")
-        and env.get("MAIL_BACKEND") == "resend"
+        and env.get("MAIL_BACKEND") in {"resend", "gmail"}
         and env.get("STORAGE_BACKEND") == "s3"
         and bool(env.get("S3_BUCKET"))
-        and (
-            not require_mail or all(env.get(k) for k in ("RESEND_API_KEY", "MAIL_FROM"))
-        )
+        and (not require_mail or cloud_mail_ready())
         and (env["APP_ENV"] != "preview" or bool(env.get("PREVIEW_RECIPIENTS")))
     )
 

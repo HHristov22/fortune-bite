@@ -28,7 +28,8 @@ Vercel Services е в бета. Ако има несъвместимост с к
 | `DATABASE_URL_UNPOOLED` | Директен адрес за Alembic. Използвай го само в процеса за миграция, с проверена база. |
 | `APP_ENV`, `APP_ORIGIN` | Среда и точен публичен произход с HTTPS. Използвай реалния Preview URL за конкретното внедряване. |
 | `OTP_PEPPER`, `INVITE_PEPPER` | Различни сървърни тайни за всяка среда. Създай отделни от локалните. |
-| `MAIL_BACKEND`, `RESEND_API_KEY`, `MAIL_FROM` | За облачния доставчик на поща. Провери реалните имена след интеграцията. |
+| `MAIL_BACKEND`, `RESEND_API_KEY`, `MAIL_FROM` | При MAIL_BACKEND=resend. |
+| `GMAIL_USER`, `GMAIL_APP_PASSWORD` | При MAIL_BACKEND=gmail. Използвай само защитени настройки на сървъра. |
 | `STORAGE_BACKEND`, `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET` | От M5 за частни записи, с отделни ограничени идентификационни данни за четене и запис. |
 | GlasLab | GLASLAB_URL за worker и Compose. По подразбиране се използва публичният API. Виж [настройките](AUDIO.md). |
 
