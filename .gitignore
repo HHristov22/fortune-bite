@@ -24,7 +24,6 @@ uploads/
 *.onnx
 *.pt
 *.safetensors
-services/tts/model/
 __pycache__/
 *.py[cod]
 .venv/

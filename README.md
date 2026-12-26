@@ -38,7 +38,7 @@ scripts/client.sh
 (cd apps/web && npm test && npm run build && npx playwright install && npm run e2e)
 ```
 
-Без подготвен звук избери „Само текст“ в черновата. За реалните гласове следвай [старта на worker и TTS](docs/AUDIO.md).
+Без подготвен звук избери „Само текст“ в черновата. За реалните гласове следвай [старта на worker и GlasLab](docs/AUDIO.md).
 
 ## Карта на проекта
 
@@ -46,8 +46,8 @@ scripts/client.sh
 - [Тестове](docs/TESTING.md) · [внедряване и архиви](docs/DEPLOYMENT.md) · [ръчни действия](docs/MANUAL-ACTIONS.md)
 - [Напредък](PROGRESS.md) · [ограничения](docs/KNOWN-ISSUES.md) · [промени](CHANGELOG.md)
 
-За спиране прекрати процесите с Ctrl+C и изпълни `docker compose -f compose.yaml -f services/tts/worker.compose.yaml --profile voice down`. Данните в именувания том на PostgreSQL остават.
+За спиране прекрати процесите с Ctrl+C и изпълни `docker compose --profile voice down`. Данните в именувания том на PostgreSQL остават.
 
 ## Гласове
 
-FortuneBite използва пълния bgmtts3 с `SMALL=0` в API, worker и TTS. В настройките на група избери Мила, Борис или Алекс и натисни „Чуй пример“. Подробности в [каталога на гласовете](docs/06-VOICE.md).
+FortuneBite използва [GlasLab FastAPI](docs/06-VOICE.md). В настройките на група избери Лора, Вера, Сияна, Явор, Ники или Иво и натисни „Чуй пример“.

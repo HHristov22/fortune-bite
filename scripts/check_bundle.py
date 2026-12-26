@@ -5,7 +5,7 @@ import json
 root = Path(__file__).resolve().parents[1]
 dist = root / "apps/web/dist"
 assert (dist / "index.html").is_file()
-protected = {b"postgresql://", b"postgresql+psycopg://", b"RESEND_API_KEY", b"OTP_PEPPER", b"TTS_API_KEY"}
+protected = {b"postgresql://", b"postgresql+psycopg://", b"RESEND_API_KEY", b"OTP_PEPPER", b"GLASLAB_URL"}
 for line in (root / ".env").read_text().splitlines():
     key, _, value = line.partition("=")
     if key.endswith(("PASSWORD","PEPPER","API_KEY","SECRET_ACCESS_KEY")) and value:

@@ -1,7 +1,6 @@
-"""Private CPU worker. Launch with python -m audio_worker run."""
+"""GlasLab FastAPI worker. Launch with python -m audio_worker run."""
 
 import argparse
-import io
 import json
 import os
 import random
@@ -9,7 +8,6 @@ import re
 import subprocess
 import time
 import unicodedata
-import wave
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -20,58 +18,9 @@ import audio_store as store
 from audio import MODEL_REVISION, fingerprint, invalidate, ready, sample_key, versions
 from core import engine
 
-SAMPLE = "Честит празник! Очакват те здраве и много поводи за усмивка."
-MAX_WAV = 24000 * 2 * 180 + 4096
-
 
 def log(action, **fields):
     print(json.dumps({"action": action, **fields}), flush=True)
-
-
-def encode(data):
-    with wave.open(io.BytesIO(data), "rb") as wav:
-        frames = wav.getnframes()
-        if (
-            wav.getnchannels(),
-            wav.getframerate(),
-            wav.getsampwidth(),
-            wav.getcomptype(),
-        ) != (1, 24000, 2, "NONE") or not 240 <= frames <= 24000 * 180:
-            raise ValueError("Invalid PCM format")
-        pcm = wav.readframes(frames)
-        if len(pcm) != frames * 2 or not any(pcm):
-            raise ValueError("Invalid PCM data")
-    mp3 = subprocess.run(
-        [
-            "ffmpeg",
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-f",
-            "s16le",
-            "-ar",
-            "24000",
-            "-ac",
-            "1",
-            "-i",
-            "pipe:0",
-            "-vn",
-            "-c:a",
-            "libmp3lame",
-            "-b:a",
-            "96k",
-            "-f",
-            "mp3",
-            "pipe:1",
-        ],
-        input=pcm,
-        capture_output=True,
-        check=True,
-        timeout=20,
-    ).stdout
-    if len(mp3) < 100 or not mp3.startswith((b"ID3", b"\xff")):
-        raise ValueError("Invalid MP3")
-    return mp3, round(frames / 24)
 
 
 class Failure(Exception):
@@ -82,47 +31,85 @@ class Failure(Exception):
         super().__init__(code)
 
 
-def synthesize(row):
-    if row["model_revision"] != MODEL_REVISION:
-        raise Failure("model_mismatch", True)
-    payload = {
-        "text": unicodedata.normalize("NFC", row["spoken_text"]),
-        "voice": row["voice_id"],
-        "speed": float(row["speed"]),
-        "melody": float(row["melody"]),
-    }
+def validate_mp3(data):
+    # Decode a bounded stream to verify duration and reject empty audio.
+    result = subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-xerror",
+            "-f",
+            "mp3",
+            "-i",
+            "pipe:0",
+            "-t",
+            "181",
+            "-ar",
+            "24000",
+            "-ac",
+            "1",
+            "-f",
+            "s16le",
+            "pipe:1",
+        ],
+        input=data,
+        capture_output=True,
+        timeout=15,
+    )
+    pcm = result.stdout
+    if result.returncode or not 480 <= len(pcm) <= 180 * 48000 or not any(pcm):
+        raise Failure("invalid_audio")
+    return bytes(data), round(len(pcm) / 48)
+
+
+def fetch_mp3(path, payload=None):
+    base = os.environ["GLASLAB_URL"].rstrip("/")
     with httpx.stream(
-        "POST",
-        os.environ["TTS_BASE_URL"].rstrip("/") + "/v1/tts",
+        "GET" if payload is None else "POST",
+        base + path,
         json=payload,
-        headers={"X-API-Key": os.environ["TTS_API_KEY"]},
-        timeout=httpx.Timeout(60, connect=3),
+        timeout=httpx.Timeout(85, connect=5),
         trust_env=False,
     ) as response:
         if response.status_code != 200:
+            status = response.status_code
             retry = response.headers.get("retry-after", "")
+            delay = min(int(retry), 3600) if retry.isdecimal() and len(retry) < 8 else 0
             raise Failure(
-                f"tts_{response.status_code}",
-                response.status_code in (401, 403, 422),
-                min(int(retry), 3600) if retry.isdecimal() and len(retry) < 8 else 0,
+                f"glaslab_{status}",
+                400 <= status < 500 and status not in (408, 425, 429),
+                delay or (60 if status == 429 else 0),
             )
-        if response.headers.get("x-model-revision") != MODEL_REVISION:
-            raise Failure("model_mismatch", True)
-        if response.headers.get("content-type") != "audio/wav":
+        if response.headers.get("content-type", "").split(";")[0] != "audio/mpeg":
             raise Failure("invalid_audio")
         data = bytearray()
         for block in response.iter_bytes(65536):
             data.extend(block)
-            if len(data) > MAX_WAV:
-                raise Failure("oversize")
-    return encode(data)
+            if len(data) > store.MAX_BYTES:
+                raise Failure("oversize", True)
+    return validate_mp3(data)
 
 
-def sample_audio(row):
-    # The model accepts a single synthesis at once, including while creating samples.
+def synthesize(row):
+    if row["model_revision"] != MODEL_REVISION:
+        raise Failure("model_mismatch", True)
+    return fetch_mp3(
+        "/v1/speech",
+        {
+            "text": unicodedata.normalize("NFC", row["spoken_text"]),
+            "voice": row["voice_id"],
+            "speed": float(row["speed"]),
+            "format": "mp3",
+        },
+    )
+
+
+def sample_audio(voice):
     for pause in (2, 8, 30, None):
         try:
-            return synthesize(row)
+            return fetch_mp3(f"/v1/voices/{voice}/sample")
         except (Failure, httpx.TransportError) as error:
             if pause is None or (isinstance(error, Failure) and error.permanent):
                 raise
@@ -136,15 +123,7 @@ def samples():
         ).all()
     for voice in voices:
         start = time.monotonic()
-        mp3, ms = sample_audio(
-            {
-                "model_revision": MODEL_REVISION,
-                "voice_id": voice,
-                "speed": 1,
-                "melody": 1,
-                "spoken_text": SAMPLE,
-            }
-        )
+        mp3, ms = sample_audio(voice)
         store.put(sample_key(voice), mp3)
         log("sample", voice=voice, ms=ms, seconds=round(time.monotonic() - start, 3))
 
@@ -290,6 +269,8 @@ def once():
         seconds=round(time.monotonic() - start, 3),
         error=error.code if error else None,
     )
+    if error and error.code == "glaslab_429":
+        time.sleep(error.delay)
     return True
 
 

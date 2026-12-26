@@ -81,7 +81,7 @@ export function VoicePicker({ initial }: { initial: string }) {
   return (
     <>
       <label>
-        Глас
+        Глас от GlasLab
         <select
           name="voice_id"
           required
@@ -104,6 +104,15 @@ export function VoicePicker({ initial }: { initial: string }) {
     </>
   );
 }
+export function AudioNotice() {
+  return (
+    <p>
+      За озвучаване изпращаме на GlasLab текста за прочит или самия късмет, ако
+      няма отделен текст. Не включвай лични данни.
+    </p>
+  );
+}
+
 export function usePreparation(base: string, enabled: boolean, poll: boolean) {
   return useData<Preparation>(
     base + "/preparation",

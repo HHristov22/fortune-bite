@@ -1,10 +1,7 @@
-"""Event audio orchestration and authenticated byte serving. No model or FFmpeg here."""
+"""Event audio orchestration and authenticated byte serving. Synthesis is delegated to GlasLab."""
 
-import hashlib
-import json
 import os
 import re
-import unicodedata
 from uuid import UUID
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -13,31 +10,11 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 
 import audio_store as store
+from audio_identity import MODEL_REVISION, PROFILE, fingerprint
 from core import DB, User, fail
 
 router = APIRouter()
-MODEL_REVISION = "0aaccbe5fecad26040336184acaf0697d750bde0" + (
-    "-small" if os.getenv("SMALL", "0") == "1" else "-full"
-)
-PROFILE = "mp3-96k-mono-v1"
 STORAGE_ERRORS = (OSError, BotoCoreError, ClientError, RuntimeError, KeyError)
-
-
-def fingerprint(row):
-    values = [
-        str(row["event_id"]),
-        str(row["fortune_id"]),
-        row["content_version"],
-        unicodedata.normalize("NFC", row["spoken_text"]),
-        row["voice_id"],
-        row["model_revision"],
-        format(row["speed"], ".2f"),
-        format(row["melody"], ".2f"),
-        PROFILE,
-    ]
-    return hashlib.sha256(
-        json.dumps(values, separators=(",", ":")).encode()
-    ).hexdigest()
 
 
 def versions(db, e, fortune_id=None):

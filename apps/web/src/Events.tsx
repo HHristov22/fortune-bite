@@ -1,5 +1,5 @@
 import type { components } from "./api/generated/types";
-import { usePreparation, Recording } from "./Voice";
+import { AudioNotice, usePreparation, Recording } from "./Voice";
 import { Draw } from "./Draw";
 import { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -160,12 +160,12 @@ function Editor({
   base,
   item,
   onDone,
-  disabled,
+  withAudio,
 }: {
   base: string;
   item?: Fortune;
   onDone?: () => void;
-  disabled?: boolean;
+  withAudio: boolean;
 }) {
   const [display, set] = useState(item?.display_text ?? "");
   const [spoken, say] = useState(
@@ -216,12 +216,13 @@ function Editor({
           onChange={(e) => say(e.target.value)}
         />
       </label>
+      {withAudio && <AudioNotice />}
       <p>Получателят ще види потребителското ти име.</p>
       <Feedback
         error={save.error}
         success={save.isSuccess ? "Късметът е записан." : ""}
       />
-      <button disabled={disabled || save.isPending || !display.trim()}>
+      <button disabled={save.isPending || !display.trim()}>
         {item ? "Запази промените" : "Добави късмет"}
       </button>
     </form>
@@ -291,7 +292,12 @@ function Writings({ event: e, userId }: { event: Management; userId: string }) {
       ))}
       {edit && (
         <Modal title="Редактирай късмета" onClose={() => set(undefined)}>
-          <Editor base={base} item={edit} onDone={() => set(undefined)} />
+          <Editor
+            withAudio={e.audio_mode === "required"}
+            base={base}
+            item={edit}
+            onDone={() => set(undefined)}
+          />
         </Modal>
       )}
     </section>
@@ -331,7 +337,11 @@ function Controls({ event: e }: { event: Management }) {
       )}
       {adding && canWrite && (
         <Modal title="Нов късмет" onClose={() => setAdding(false)}>
-          <Editor base={base} onDone={() => setAdding(false)} />
+          <Editor
+            withAudio={e.audio_mode === "required"}
+            base={base}
+            onDone={() => setAdding(false)}
+          />
         </Modal>
       )}
       {published && e.total === 200 && (
@@ -388,6 +398,7 @@ function Controls({ event: e }: { event: Management }) {
                 )}
               </>
             )}
+            {e.audio_mode === "required" && <AudioNotice />}
             <button
               disabled={left > 0}
               onClick={() => action.mutate({ path: "prepare" })}

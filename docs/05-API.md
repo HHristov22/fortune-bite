@@ -45,7 +45,7 @@
   "kind": "family",
   "default_target_count": 12,
   "default_source_mode": "mixed",
-  "default_voice_id": "woman2"
+  "default_voice_id": "lora"
 }
 ```
 

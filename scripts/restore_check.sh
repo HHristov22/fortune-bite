@@ -17,7 +17,7 @@ SELECT count(*) AS total_draws FROM draws;
 DO $$
 BEGIN
  IF (SELECT count(*) FROM builtin_fortunes WHERE active) <> 210 OR
-    NOT EXISTS (SELECT FROM alembic_version WHERE version_num='0005') OR
+    NOT EXISTS (SELECT FROM alembic_version WHERE version_num='0006') OR
     EXISTS (SELECT FROM users WHERE avatar_id IS NULL OR avatar_id NOT BETWEEN 1 AND 20) OR
     EXISTS (SELECT FROM draws GROUP BY event_id,fortune_id HAVING count(*)>1) THEN
     RAISE EXCEPTION 'Invalid restore';

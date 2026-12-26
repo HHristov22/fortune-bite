@@ -1,5 +1,6 @@
 """Event configuration, contribution and publication. All writes serialize on the event."""
 
+import re
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 from unicodedata import normalize
@@ -415,8 +416,12 @@ def contributions(e: UUID, db: DB, user: User):
 
 
 def validate_spoken(value):
-    spoken = normalize("NFKC", value)
-    if "[" in spoken or "]" in spoken or not any(c.isalnum() for c in spoken):
+    spoken = normalize("NFC", value)
+    if re.search(r"\S{101}", spoken):
+        fail(422, "invalid_spoken", "Раздели дългите думи в прочита до 100 знака.")
+    if re.search(r"[\[\]]", normalize("NFKC", spoken)) or not re.search(
+        r"[а-яА-Яa-zA-Z0-9]", spoken
+    ):
         fail(
             422,
             "invalid_spoken",

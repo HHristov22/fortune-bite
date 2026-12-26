@@ -23,10 +23,7 @@
 
 ## Глас и инфраструктура
 
-- [Демо на bgmtts3](https://huggingface.co/spaces/monydochev/bgmtts3-demo)
-- [Модел, гласове и синтез](https://huggingface.co/monydochev/bgmtts3)
-- [Фиксирана ревизия на модела](https://huggingface.co/monydochev/bgmtts3/tree/0aaccbe5fecad26040336184acaf0697d750bde0)
-- [MIT лиценз на модела](https://huggingface.co/monydochev/bgmtts3/blob/main/LICENSE)
+- [GlasLab FastAPI](https://github.com/HHristov22/glaslab/blob/main/docs/api.md)
 - [Docker Compose • профили](https://docs.docker.com/compose/how-tos/profiles/)
 - [Mailpit • локална поща](https://mailpit.axllent.org/docs/install/docker/)
 

@@ -16,7 +16,7 @@ from core import DB, User, fail, limit
 from stock import STOCK_SQL
 
 router = APIRouter(tags=["groups"])
-Voice = Literal["woman", "woman2", "woman3", "man", "man2", "man3"]
+Voice = Literal["yavor", "niki", "ivo", "lora", "vera", "siyana"]
 Mode = Literal["manual", "builtin", "mixed"]
 Kind = Literal["family", "friends", "community"]
 Role = Literal["owner", "admin", "member"]
@@ -39,7 +39,7 @@ class Settings(Input):
     kind: Kind = "family"
     default_target_count: Target = 12
     default_source_mode: Mode = "mixed"
-    default_voice_id: Voice = "woman2"
+    default_voice_id: Voice = "lora"
 
 
 class EditSettings(Input):

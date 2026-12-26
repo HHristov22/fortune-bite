@@ -9,16 +9,15 @@ scripts/outage_check.sh
 scripts/restore_check.sh
 scripts/client.sh
 (cd apps/api && uv run ruff check . && uv run ruff format --check . && uv run pytest -qs)
-(cd services/tts && ../../apps/api/.venv/bin/python -m unittest test_api)
 (cd apps/web && npm run check && npm test && npm run build)
 python3 scripts/check_bundle.py
 python3 scripts/verify_routes.py http://localhost:5189
 ```
 
-За пълното аудио покритие стартирай [частния модел и работника](AUDIO.md) и инсталирай FFmpeg на машината за тестовете. RustFS ползва временен контейнер на локален порт 19867.
+За пълното аудио покритие стартирай [GlasLab и работника](AUDIO.md) и инсталирай FFmpeg на машината за тестовете. RustFS ползва временен контейнер на локален порт 19867.
 
 ```bash
-(cd apps/api && REAL_TTS=1 TEST_S3_DOCKER=1 uv run pytest -qs)
+(cd apps/api && REAL_GLASLAB=1 TEST_S3_DOCKER=1 uv run pytest -qs)
 (cd apps/web && npx playwright install && E2E_VOICE=1 npm run e2e)
 ```
 
@@ -27,7 +26,7 @@ python3 scripts/verify_routes.py http://localhost:5189
 ## Сценарий за приемане
 
 1. В три отделни контекста регистрирай Мария, Христо и Яна от [пилота](../reference/pilot.json) с различни нови адреси в example.test. Чети кодовете от Mailpit. Използвай действителните имена от сървъра.
-2. Мария създава „Христови“ със смесен режим, 4 текста и Мила. Христо влиза с еднократно показания код и кани Яна по точното ѝ @име. Яна приема.
+2. Мария създава „Христови“ със смесен режим, 4 текста и Лора. Христо влиза с еднократно показания код и кани Яна по точното ѝ @име. Яна приема.
 3. Мария създава „Нова година“, избира тримата и бъдещ край. Мария прави Христо администратор. Двамата пишат по един текст. Яна е гост и няма достъп до формата за добавяне. Мария допълва от каталога до 4, подготвя записите и публикува.
 4. Всеки тегли по един късмет. Провери три различни текста, автор, прослушване, повторение, презареждане, лична история и вход в друг контекст. Домакинът вижда 3 от 3 без свързване на резултати с получатели.
 

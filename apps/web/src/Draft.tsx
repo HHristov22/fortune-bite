@@ -2,12 +2,14 @@ import { Person } from "./Avatar";
 import { useState } from "react";
 import { api, useAction, useData } from "./api";
 import { Feedback } from "./ui";
+import { AudioNotice } from "./Voice";
 import { Defaults } from "./Defaults";
 import type { Member } from "./Groups";
 import type { Celebration, Management } from "./Events";
 import { instant, local } from "./time";
 export default function Draft({ event: e }: { event: Management }) {
   const members = useData<Member[]>("/groups/" + e.group_id + "/members");
+  const [withAudio, setWithAudio] = useState(e.audio_mode === "required");
   const [selected, set] = useState(e.participant_ids);
   const save = useAction(async (f: FormData) => {
     const zone = String(f.get("timezone"));
@@ -52,11 +54,16 @@ export default function Draft({ event: e }: { event: Management }) {
         />
         <label>
           Звук
-          <select name="audio_mode" defaultValue={e.audio_mode}>
+          <select
+            name="audio_mode"
+            defaultValue={e.audio_mode}
+            onChange={(ev) => setWithAudio(ev.target.value === "required")}
+          >
             <option value="required">Със запис</option>
             <option value="text_only">Само текст</option>
           </select>
         </label>
+        {withAudio && <AudioNotice />}
         <label>
           Часова зона
           <input

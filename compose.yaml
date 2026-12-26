@@ -22,20 +22,29 @@ services:
     ports:
       - "127.0.0.1:${SMTP_PORT:-1025}:1025"
       - "127.0.0.1:8025:8025"
-  tts:
+  worker:
     profiles: ["voice"]
-    build: ./services/tts
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile.worker
     environment:
-      TTS_API_KEY: ${TTS_API_KEY:?Run python3 scripts/init_env.py first}
-      SMALL: ${SMALL:-0}
-    ports:
-      - "127.0.0.1:7860:7860"
+      APP_ENV: development
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-fortune_bite}
+      POSTGRES_DB: ${POSTGRES_DB:-fortune_bite}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/init_env.py}
+      GLASLAB_URL: ${GLASLAB_DOCKER_URL:-http://host.docker.internal:8765}
+      STORAGE_BACKEND: local
+      AUDIO_DIR: ./private/audio
+    depends_on:
+      db:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./apps/api/private/audio:/opt/fortune/apps/api/private/audio
     security_opt:
       - no-new-privileges:true
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/health',timeout=3).close()"]
-      interval: 30s
-      timeout: 5s
-      retries: 4
 volumes:
   dbdata:

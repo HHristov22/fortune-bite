@@ -210,9 +210,12 @@ def test_named_voice_selection():
         host = clients["maria"]
         voices = host.get("/voices").json()
         assert {v["id"]: v["label"] for v in voices} == {
-            "woman2": "Мила",
-            "man2": "Борис",
-            "man3": "Алекс",
+            "yavor": "Явор",
+            "niki": "Ники",
+            "ivo": "Иво",
+            "lora": "Лора",
+            "vera": "Вера",
+            "siyana": "Сияна",
         }
         assert host.get("/voices/woman/sample").status_code == 404
         assert (

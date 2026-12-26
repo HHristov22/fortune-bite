@@ -868,7 +868,7 @@ export interface components {
              * Voice Id
              * @enum {string}
              */
-            voice_id: "woman" | "woman2" | "woman3" | "man" | "man2" | "man3";
+            voice_id: "yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana";
             /**
              * Audio Mode
              * @enum {string}
@@ -924,7 +924,7 @@ export interface components {
             /** Source Mode */
             source_mode?: ("manual" | "builtin" | "mixed") | null;
             /** Voice Id */
-            voice_id?: ("woman" | "woman2" | "woman3" | "man" | "man2" | "man3") | null;
+            voice_id?: ("yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana") | null;
             /** Timezone */
             timezone?: string | null;
             /** Starts At */
@@ -945,7 +945,7 @@ export interface components {
             /** Default Source Mode */
             default_source_mode?: ("manual" | "builtin" | "mixed") | null;
             /** Default Voice Id */
-            default_voice_id?: ("woman" | "woman2" | "woman3" | "man" | "man2" | "man3") | null;
+            default_voice_id?: ("yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana") | null;
         };
         /** Event */
         Event: {
@@ -985,7 +985,7 @@ export interface components {
              * Voice Id
              * @enum {string}
              */
-            voice_id: "woman" | "woman2" | "woman3" | "man" | "man2" | "man3";
+            voice_id: "yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana";
             /**
              * Audio Mode
              * @enum {string}
@@ -1045,7 +1045,7 @@ export interface components {
              * Voice Id
              * @enum {string}
              */
-            voice_id: "woman" | "woman2" | "woman3" | "man" | "man2" | "man3";
+            voice_id: "yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana";
             /**
              * Audio Mode
              * @enum {string}
@@ -1108,10 +1108,10 @@ export interface components {
             default_source_mode: "manual" | "builtin" | "mixed";
             /**
              * Default Voice Id
-             * @default woman2
+             * @default lora
              * @enum {string}
              */
-            default_voice_id: "woman" | "woman2" | "woman3" | "man" | "man2" | "man3";
+            default_voice_id: "yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana";
             nearest_event: components["schemas"]["NearestEvent"] | null;
             /**
              * Id
@@ -1287,7 +1287,7 @@ export interface components {
              * Voice Id
              * @enum {string}
              */
-            voice_id: "woman" | "woman2" | "woman3" | "man" | "man2" | "man3";
+            voice_id: "yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana";
             /**
              * Audio Mode
              * @enum {string}
@@ -1391,10 +1391,10 @@ export interface components {
             default_source_mode: "manual" | "builtin" | "mixed";
             /**
              * Default Voice Id
-             * @default woman2
+             * @default lora
              * @enum {string}
              */
-            default_voice_id: "woman" | "woman2" | "woman3" | "man" | "man2" | "man3";
+            default_voice_id: "yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana";
             nearest_event: components["schemas"]["NearestEvent"] | null;
             /**
              * Id
@@ -1584,10 +1584,10 @@ export interface components {
             default_source_mode: "manual" | "builtin" | "mixed";
             /**
              * Default Voice Id
-             * @default woman2
+             * @default lora
              * @enum {string}
              */
-            default_voice_id: "woman" | "woman2" | "woman3" | "man" | "man2" | "man3";
+            default_voice_id: "yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana";
         };
         /** ValidationError */
         ValidationError: {

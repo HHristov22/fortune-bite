@@ -1,5 +1,5 @@
 {
-  "group": {"name":"Христови","kind":"family","default_target_count":4,"default_source_mode":"mixed","default_voice_id":"woman2"},
+  "group": {"name":"Христови","kind":"family","default_target_count":4,"default_source_mode":"mixed","default_voice_id":"lora"},
   "members": [
     {"first_name":"Мария","middle_name":"Петрова","last_name":"Христова","email":"maria@example.test","username":"mph0012","role":"owner","join":"creator"},
     {"first_name":"Христо","middle_name":"Кирилов","last_name":"Христов","email":"hristo@example.test","username":"hkh2212","role":"member","join":"code"},

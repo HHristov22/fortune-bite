@@ -36,7 +36,6 @@ jobs:
           uv run python -m catalog
           uv run python -m catalog
           uv run pytest -q -s
-          (cd ../../services/tts && ../../apps/api/.venv/bin/python -m unittest test_api)
       - name: Client contract
         run: |
           npm ci --prefix packages/api-client

@@ -1,5 +1,4 @@
 """Offline checks for the project brief. Does not connect to a database."""
-import ast
 import json
 import re
 import sys
@@ -25,7 +24,7 @@ def run():
         "README.md", "AGENTS.md", "PROGRESS.md", "prompts/00-START.md",
         "prompts/01-CONTINUE.md", "prompts/02-ALL.md", "reference/schema.sql",
         "reference/username.py", "reference/test_username.py", "reference/builtin.bg.json", "reference/check.sql", "reference/pilot.json", "infra/README.md",
-        "services/tts/api.py", "services/tts/test_api.py", "services/tts/Dockerfile",
+        "apps/api/audio_worker.py", "apps/api/tests/test_audio.py", "apps/api/Dockerfile.worker",
         "scripts/init_env.py", ".env.example", ".gitignore", "compose.yaml",
     ]:
         require((ROOT / path).is_file(), f"Липсва {path}")
@@ -35,7 +34,7 @@ def run():
     if errors:
         return
     guides = docs + sorted((ROOT / "prompts").glob("*.md")) + sorted(ROOT.glob("*.md"))
-    guides += [p for p in (ROOT / "infra/README.md", ROOT / "services/tts/README.md",
+    guides += [p for p in (ROOT / "infra/README.md",
                             ROOT / "apps/web/README.md", ROOT / "apps/api/README.md",
                             ROOT / "packages/api-client/README.md") if p.is_file()]
     for path in guides:
@@ -53,12 +52,9 @@ def run():
                      "REFERENCES fortunes (event_id, id)"):
         require(fragment in ddl.split("CREATE TABLE draws (")[-1].split(");")[0],
                 f"Провери draws и {fragment}")
-    voices = set(re.findall(r"\('(\w+)', '(?:Жена|Мъж) [123]'\)", ddl))
-    tree = ast.parse(read("services/tts/api.py"))
-    voice_node = next(n.value for n in tree.body if isinstance(n, ast.Assign)
-                      and getattr(n.targets[0], "id", None) == "Voice")
-    require(len(voices) == 6 and voices == set(ast.literal_eval(voice_node.slice)),
-            "Гласовете на услугата и базата се различават")
+    voices = {"lora", "vera", "siyana", "yavor", "niki", "ivo"}
+    require(all(f"'{v}'" in read("apps/api/migrations/versions/glaslab.sql") for v in voices),
+            "Провери гласовете на GlasLab")
     pilot = json.loads(read("reference/pilot.json"))
     event = pilot["event"]
     require(pilot["group"]["default_voice_id"] in voices, "Непознат глас")

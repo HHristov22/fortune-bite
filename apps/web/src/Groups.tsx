@@ -198,7 +198,7 @@ export function SettingsForm({ group: g }: { group?: Group }) {
         <Defaults
           count={g?.default_target_count ?? 12}
           mode={g?.default_source_mode ?? "mixed"}
-          voice={g?.default_voice_id ?? "woman2"}
+          voice={g?.default_voice_id ?? "lora"}
         />
         <p>Можеш да промениш тези настройки за всеки повод.</p>
         <Feedback

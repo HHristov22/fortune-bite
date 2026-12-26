@@ -8,9 +8,9 @@ flowchart LR
  API --> Mail[Mailpit или Resend]
  API <--> DB[(PostgreSQL 17 / Neon)]
  DB <--> Worker[Python worker]
- Worker --> TTS[bgmtts3 + ONNX CPU]
- TTS -->|WAV| Worker
- Worker -->|FFmpeg MP3| Storage[Частни файлове / S3]
+ Worker --> TTS[GlasLab FastAPI]
+ TTS -->|MP3| Worker
+ Worker -->|Проверен MP3| Storage[Частни файлове / S3]
  Storage -->|Range| API
 ```
 

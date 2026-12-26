@@ -120,7 +120,7 @@ function Strip({
         {r.audio_url && (
           <>
             <Listen key={r.audio_url} url={r.audio_url} label="Чуй късмета" />
-            <p>Синтетичен глас</p>
+            <p>Синтетичен глас от GlasLab</p>
           </>
         )}
       </div>

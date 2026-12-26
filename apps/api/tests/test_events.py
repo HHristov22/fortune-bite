@@ -94,10 +94,12 @@ def test_mixed_and_visibility(party):
     clients, ids, group, path = party
     host, member, friend = clients["maria"], clients["hristo"], clients["yana"]
     check(
-        host.patch(group, json={"default_target_count": 10, "default_voice_id": "man3"})
+        host.patch(
+            group, json={"default_target_count": 10, "default_voice_id": "yavor"}
+        )
     )
     details = check(host.get(path + "/manage"))
-    assert details["target_count"] == 4 and details["voice_id"] == "woman2"
+    assert details["target_count"] == 4 and details["voice_id"] == "lora"
     assert member.get(path + "/contributions/me").status_code == 404
     assert (
         host.patch(
@@ -388,3 +390,11 @@ def test_expired_tray_cannot_be_extended(party):
         )
     assert write(host, path, "Лято!").status_code == 409
     assert action(host, path, "fill-builtin").status_code == 409
+
+
+def test_glaslab_input_limits(party):
+    host = start(party, audio_mode="required")
+    path = party[-1]
+    for invalid in ("а" * 101, "你好", "[тест]"):
+        assert write(host, path, invalid).status_code == 422
+    assert write(host, path, "а" * 100 + " здраве!").is_success

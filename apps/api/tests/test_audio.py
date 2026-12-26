@@ -1,12 +1,11 @@
 """Private queue tests against a temporary PostgreSQL schema and actual FFmpeg."""
 
-import io
 import os
 import subprocess
-import wave
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
@@ -21,19 +20,71 @@ import draws
 import events
 
 
-def wav(signal):
-    buffer = io.BytesIO()
-    with wave.open(buffer, "wb") as w:
-        w.setparams((1, 2, 24000, 0, "NONE", ""))
-        w.writeframes(signal)
-    return buffer.getvalue()
+def recording(signal):
+    return subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "s16le",
+            "-ar",
+            "24000",
+            "-ac",
+            "1",
+            "-i",
+            "pipe:0",
+            "-f",
+            "mp3",
+            "pipe:1",
+        ],
+        input=signal,
+        capture_output=True,
+        check=True,
+    ).stdout
 
 
 def test_checked_conversion():
-    with pytest.raises(ValueError):
-        worker.encode(wav(bytes(2400)))
-    data, ms = worker.encode(wav(b"\x00\x40\x00\xc0" * 1200))
-    assert ms == 100 and data.startswith(b"ID3")
+    with pytest.raises(worker.Failure):
+        worker.validate_mp3(b"ID3invalid")
+    data = recording(b"\x00\x40\x00\xc0" * 1200)
+    saved, ms = worker.validate_mp3(data)
+    assert saved == data and 100 <= ms < 200
+
+
+@pytest.mark.parametrize(
+    "status,permanent,delay",
+    [(422, True, 0), (429, False, 31), (503, False, 0), (200, False, 0)],
+)
+def test_glaslab_contract(monkeypatch, status, permanent, delay):
+    from contextlib import contextmanager
+
+    @contextmanager
+    def response(method, url, **kwargs):
+        assert method == "POST" and url == "http://localhost:8765/v1/speech"
+        assert kwargs["json"] == {
+            "text": "Успех!",
+            "voice": "niki",
+            "format": "mp3",
+            "speed": 1,
+        }
+        yield httpx.Response(
+            status, headers={"retry-after": str(delay), "content-type": "text/html"}
+        )
+
+    monkeypatch.setenv("GLASLAB_URL", "http://localhost:8765/")
+    monkeypatch.setattr(worker.httpx, "stream", response)
+    with pytest.raises(worker.Failure) as exc:
+        worker.synthesize(
+            dict(
+                model_revision=audio.MODEL_REVISION,
+                voice_id="niki",
+                speed=1,
+                spoken_text="Успех!",
+            )
+        )
+    assert (exc.value.permanent, exc.value.delay) == (permanent, delay)
+    assert exc.value.code == ("invalid_audio" if status == 200 else f"glaslab_{status}")
 
 
 @pytest.fixture
@@ -51,7 +102,7 @@ def queue(monkeypatch, tmp_path):
     monkeypatch.setattr(worker, "engine", engine)
     try:
         with engine.begin() as conn:
-            for migration in ("initial.sql", "multiple.sql"):
+            for migration in ("initial.sql", "multiple.sql", "glaslab.sql"):
                 conn.exec_driver_sql(
                     (
                         Path(__file__).parents[1] / "migrations/versions" / migration
@@ -61,14 +112,14 @@ def queue(monkeypatch, tmp_path):
                 insert into users(email,first_name,middle_name,last_name,username) values
                 ('owner@example.test','A','B','C','abc0001'),('member@example.test','D','E','F','def0002');
                 insert into groups(name,default_voice_id,default_target_count,default_source_mode)
-                values ('Тест','woman',1,'manual');
+                values ('Тест','lora',1,'manual');
                 insert into memberships(group_id,user_id,role)
                 select g.id,u.id,case when u.username='abc0001' then 'owner' else 'member' end
                 from groups g cross join users u;
             """)
             event = conn.scalar(
                 text("""insert into events(group_id,created_by,title,target_count,source_mode,voice_id,model_revision,status)
-                select group_id,user_id,'Празник',1,'manual','woman',:rev,'preparing'
+                select group_id,user_id,'Празник',1,'manual','lora',:rev,'preparing'
                 from memberships where role='owner' returning id"""),
                 {"rev": audio.MODEL_REVISION},
             )
@@ -111,13 +162,13 @@ def test_workers_and_crash(queue):
         current = worker.claim(conn)
         assert current["attempts"] == 1 and current["token"] != stale["token"]
         assert not worker.finish(conn, stale, "old.mp3", 100)
-        worker.finish(conn, current, error=worker.Failure("tts_429", delay=40))
+        worker.finish(conn, current, error=worker.Failure("glaslab_429", delay=40))
         assert conn.scalar(
             text("select run_after>now()+interval '39 seconds' from jobs")
         )
         conn.exec_driver_sql("update jobs set run_after=now()")
         job = worker.claim(conn)
-        worker.finish(conn, job, error=worker.Failure("tts_401", True))
+        worker.finish(conn, job, error=worker.Failure("glaslab_401", True))
         assert conn.scalar(text("select status from jobs")) == "failed"
     path = f"/events/{event}/fortunes/{job['fortune_id']}/retry"
     assert client.post(path, json={}, headers={"actor": "member"}).status_code == 404
@@ -126,7 +177,7 @@ def test_workers_and_crash(queue):
     with engine.begin() as conn:
         old = worker.claim(conn)
         audio.invalidate(conn, event)
-        conn.exec_driver_sql("update events set voice_id='man3'")
+        conn.exec_driver_sql("update events set voice_id='yavor'")
         assert not audio.enqueue(conn, event)
         new = worker.claim(conn)
         assert old["fingerprint"] != new["fingerprint"]
@@ -146,7 +197,8 @@ def test_workers_and_crash(queue):
         pytest.param(
             True,
             marks=pytest.mark.skipif(
-                os.getenv("REAL_TTS") != "1", reason="Enable Docker and set REAL_TTS=1"
+                os.getenv("REAL_GLASLAB") != "1",
+                reason="Start GlasLab and set REAL_GLASLAB=1",
             ),
         ),
     ],
@@ -157,7 +209,7 @@ def test_playback_and_recovery(queue, monkeypatch, real):
         monkeypatch.setattr(
             worker,
             "synthesize",
-            lambda row: worker.encode(wav(b"\x00\x40\x00\xc0" * 1200)),
+            lambda row: worker.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
         )
     with engine.begin() as conn:
         conn.exec_driver_sql(
@@ -172,7 +224,9 @@ def test_playback_and_recovery(queue, monkeypatch, real):
     url = detail["items"][0]["preview_url"].removeprefix("/api/v1")
     assert client.get(url, headers={"actor": "member"}).status_code == 404
     expected = client.get(url)
-    assert expected.status_code == 200 and expected.content.startswith(b"ID3")
+    assert expected.status_code == 200 and expected.content.startswith(
+        (b"ID3", b"\xff")
+    )
     with engine.begin() as conn:
         assert audio.enqueue(conn, event)
     published = client.post(
@@ -180,7 +234,7 @@ def test_playback_and_recovery(queue, monkeypatch, real):
         json={"expected_version": detail["version"], "mode": "now"},
     )
     assert published.status_code == 200, published.text
-    monkeypatch.setenv("TTS_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("GLASLAB_URL", "http://127.0.0.1:1")
     draw = client.post(f"/events/{event}/draw", json={})
     assert draw.status_code == 201
     path = draw.json()["audio_url"].removeprefix("/api/v1")
@@ -211,19 +265,19 @@ def test_playback_and_recovery(queue, monkeypatch, real):
         assert conn.scalar(text("select count(*) from draws")) == 1
 
 
-@pytest.mark.skipif(os.getenv("REAL_TTS") != "1", reason="Requires private Docker TTS")
+@pytest.mark.skipif(os.getenv("REAL_GLASLAB") != "1", reason="Requires GlasLab API")
 def test_six_samples(queue):
     _, _, client = queue
     assert all(v["sample_url"] is None for v in client.get("/voices").json())
     worker.samples()
     voices = client.get("/voices").json()
     assert {v["id"] for v in voices} == {
-        "man",
-        "man2",
-        "man3",
-        "woman",
-        "woman2",
-        "woman3",
+        "niki",
+        "ivo",
+        "yavor",
+        "lora",
+        "vera",
+        "siyana",
     }
     recordings = set()
     for voice in voices:
@@ -238,7 +292,9 @@ def test_six_samples(queue):
 def test_purge_after_automatic_close(queue, monkeypatch):
     engine, event, client = queue
     monkeypatch.setattr(
-        worker, "synthesize", lambda row: worker.encode(wav(b"\x00\x40\x00\xc0" * 1200))
+        worker,
+        "synthesize",
+        lambda row: worker.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
     )
     assert worker.once()
     with engine.begin() as conn:
@@ -277,8 +333,8 @@ def test_live_append_preserves_recordings_and_lease(queue, monkeypatch):
     engine, event, client = queue
 
     def synth(row):
-        return worker.encode(
-            wav(
+        return worker.validate_mp3(
+            recording(
                 b"\x00\x40\x00\xc0"
                 * (1200 if row["spoken_text"] == "Радост!" else 2400)
             )
@@ -368,7 +424,9 @@ def test_live_append_preserves_recordings_and_lease(queue, monkeypatch):
 def test_scheduled_append_does_not_open_event(queue, monkeypatch):
     engine, event, client = queue
     monkeypatch.setattr(
-        worker, "synthesize", lambda row: worker.encode(wav(b"\x00\x40\x00\xc0" * 1200))
+        worker,
+        "synthesize",
+        lambda row: worker.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
     )
     assert worker.once()
     with engine.begin() as conn:

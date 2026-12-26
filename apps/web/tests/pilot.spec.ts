@@ -15,6 +15,15 @@ test("three independent members", async ({ browser }) => {
   await link(m, "Създай група").click();
   await m.getByLabel("Име на групата").fill("Христови");
   await m.getByLabel("Брой късмети").fill("4");
+  const voice = m.getByLabel("Глас от GlasLab");
+  await expect(voice).toHaveValue("lora");
+  await expect(voice.getByRole("option")).toHaveCount(6);
+  for (const name of ["Иво", "Лора", "Ники", "Сияна", "Вера", "Явор"]) {
+    await expect(voice.getByRole("option", { name, exact: true })).toHaveCount(
+      1,
+    );
+  }
+  await voice.selectOption("yavor");
   if (audio) {
     await button(m, "Чуй пример").click();
     await expect(button(m, "Пауза")).toBeVisible();
@@ -48,7 +57,13 @@ test("three independent members", async ({ browser }) => {
   await link(m, "Нов повод").click();
   await m.getByLabel("Заглавие").fill("Нова година");
   await button(m, "Създай чернова").click();
-  if (!audio) await m.getByLabel("Звук").selectOption("text_only");
+  await expect(voice).toHaveValue("yavor");
+  const notice = m.getByText(/За озвучаване изпращаме на GlasLab/);
+  await expect(notice).toBeVisible();
+  if (!audio) {
+    await m.getByLabel("Звук").selectOption("text_only");
+    await expect(notice).toHaveCount(0);
+  }
   await m
     .getByLabel("Докога сервираме?")
     .fill(new Date(Date.now() + 86400000).toISOString().slice(0, 16));
@@ -205,7 +220,7 @@ test("three independent members", async ({ browser }) => {
   await y.goto("/groups/new");
   await y.getByLabel("Име на групата").fill("Приятели");
   await y.getByLabel("Вид").selectOption("friends");
-  await expect(y.getByLabel("Глас")).toHaveValue("woman2");
+  await expect(y.getByLabel("Глас")).toHaveValue("lora");
   await snap(y, "new-group");
   await button(y, "Създай").click();
   const otherCode = await y
