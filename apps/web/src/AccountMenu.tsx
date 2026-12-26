@@ -9,6 +9,7 @@ import {
   LogOut,
   X,
 } from "lucide-react";
+import { PasswordField } from "./PasswordField";
 import { Logo } from "./Logo";
 import { Avatar, AvatarPicker } from "./Avatar";
 import { api, client, useAction, useData } from "./api";
@@ -182,6 +183,86 @@ export function ProfilePage({ me }: { me: Profile }) {
           <p>Приятелите ти могат да те поканят с това име.</p>
         </div>
       </section>
+      <Security />
     </>
+  );
+}
+
+function Security() {
+  const [deleting, setDeleting] = useState(false);
+  const end = () => window.dispatchEvent(new Event("session-ended"));
+  const logout = useAction(() => api("/auth/logout-all", "POST"), end);
+  const remove = useAction(
+    (password: string) => api("/me", "DELETE", { password }),
+    end,
+  );
+  return (
+    <section className="card stack profile-card">
+      <h2>Сигурност</h2>
+      <p>Сесията на всяко устройство изтича след 7 дни без активност.</p>
+      <button
+        className="secondary self-start"
+        type="button"
+        disabled={logout.isPending}
+        onClick={() => logout.mutate(undefined)}
+      >
+        <LogOut />
+        Изход от всички устройства
+      </button>
+      <Feedback error={logout.error} />
+      <div className="entry">
+        <button
+          type="button"
+          className="quiet text-red-800"
+          disabled={logout.isPending}
+          onClick={() => {
+            remove.reset();
+            setDeleting(true);
+          }}
+        >
+          Изтрий акаунта
+        </button>
+      </div>
+      {deleting && (
+        <Modal
+          title="Изтриване на акаунта"
+          onClose={() => {
+            if (!remove.isPending) setDeleting(false);
+          }}
+        >
+          <form
+            className="stack"
+            onSubmit={(ev) => {
+              ev.preventDefault();
+              remove.mutate(
+                String(new FormData(ev.currentTarget).get("password")),
+              );
+            }}
+          >
+            <p>
+              Ще загубиш профила, личната си история и достъпа до групите.
+              Късметите, които си написал, ще останат без подпис. Действието е
+              необратимо.
+            </p>
+            <p>Ако притежаваш групи, първо ги прехвърли или архивирай.</p>
+            <PasswordField
+              name="password"
+              label="Текуща парола"
+              autoComplete="current-password"
+            />
+            <Feedback error={remove.error} />
+            <button disabled={remove.isPending}>Изтрий окончателно</button>
+            <button
+              className="quiet"
+              type="button"
+              disabled={remove.isPending}
+              onClick={() => setDeleting(false)}
+            >
+              Отказ
+            </button>
+          </form>
+        </Modal>
+      )}
+    </section>
   );
 }

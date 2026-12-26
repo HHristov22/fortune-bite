@@ -1,11 +1,12 @@
 import type { components } from "./api/generated/types";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { ArrowRight, Eye, EyeOff, MailCheck, X } from "lucide-react";
+import { ArrowRight, MailCheck, X } from "lucide-react";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { api, ApiError, client } from "./api";
+import { PasswordField } from "./PasswordField";
 import { Feedback } from "./ui";
 import { Winter } from "./Winter";
 import { Snowfall } from "./Snowfall";
@@ -79,7 +80,7 @@ export function Auth({ signup }: { signup: boolean }) {
   const [challenge, setChallenge] = useState<Challenge>();
   const [wait, setWait] = useState(0);
   const [error, setError] = useState<Error>();
-  const [visible, setVisible] = useState(false);
+  const [recover, setRecover] = useState(false);
   const [otp, setOtp] = useState("");
   const [avatarId, setAvatarId] = useState<number>();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -88,11 +89,13 @@ export function Auth({ signup }: { signup: boolean }) {
   const { state } = useLocation();
   const trigger = state?.trigger;
   const fromHome = trigger === "login" || trigger === "register";
-  const title = challenge
-    ? "Провери пощата си"
-    : signup
-      ? "Създай акаунт"
-      : "Вход";
+  const title = recover
+    ? "Забравена парола"
+    : challenge
+      ? "Провери пощата си"
+      : signup
+        ? "Създай акаунт"
+        : "Вход";
   function dismiss() {
     if (fromHome) nav(-1);
     else nav("/", { replace: true });
@@ -113,7 +116,7 @@ export function Auth({ signup }: { signup: boolean }) {
     popup
       .querySelector<HTMLInputElement>("input")
       ?.focus({ preventScroll: true });
-  }, [challenge]);
+  }, [challenge, recover]);
   function beginRequest() {
     request.current?.abort();
     request.current = new AbortController();
@@ -157,7 +160,7 @@ export function Auth({ signup }: { signup: boolean }) {
         nav("/groups", { replace: true });
         return;
       }
-      setVisible(false);
+
       setChallenge(next);
       setWait(next.retry_after);
       setOtp("");
@@ -220,161 +223,285 @@ export function Auth({ signup }: { signup: boolean }) {
           <X />
         </button>
       </div>
-      <form className="stack card" onSubmit={submit}>
-        {challenge ? (
-          <>
-            <p>
-              Въведи шестцифрения код от имейла за <b>{getValues("email")}</b>.
-              Той важи {Math.ceil(challenge.expires_in / 60)} минути.
-            </p>
-            <label>
-              Код от имейла
-              <input
-                autoFocus
-                autoComplete="one-time-code"
-                inputMode="numeric"
-                pattern="[0-9]{6}"
-                maxLength={6}
-                required
-                value={otp}
-                onChange={(e) => setOtp(e.target.value)}
-              />
-            </label>
-          </>
-        ) : (
-          <>
-            <p>
-              {signup
-                ? "Ще ти изпратим код за потвърждение на имейла."
-                : "След 7 дни без активност ще поискаме и код по имейл."}
-            </p>
-            <fieldset className="auth-inputs" disabled={isSubmitting}>
-              <div className="auth-fields">
-                {fields
-                  .filter(([k]) => signup || k === "email")
-                  .map(([key, label, auto]) => (
-                    <label key={key}>
-                      {signup ? label : "Имейл или потребителско име"}
-                      <input
-                        {...register(key)}
-                        required
-                        autoComplete={signup ? auto : "username"}
-                        type={signup && key === "email" ? "email" : "text"}
-                        aria-invalid={Boolean(errors[key])}
-                      />
-                      {errors[key] && (
-                        <span className="error" role="alert">
-                          {errors[key].message}
-                        </span>
-                      )}
-                    </label>
-                  ))}
-                <div className="auth-password">
-                  <label htmlFor="password">Парола</label>
-                  <div className="password-field">
-                    <input
-                      id="password"
-                      type={visible ? "text" : "password"}
-                      autoComplete={
-                        signup ? "new-password" : "current-password"
-                      }
-                      required
-                      {...register("password")}
-                      aria-invalid={Boolean(errors.password)}
-                      aria-describedby="password-hint"
-                    />
+      {recover ? (
+        <Recovery
+          email={getValues("email") || ""}
+          back={() => setRecover(false)}
+        />
+      ) : (
+        <form className="stack card" onSubmit={submit}>
+          {challenge ? (
+            <>
+              <p>
+                Въведи шестцифрения код от имейла за <b>{getValues("email")}</b>
+                . Той важи {Math.ceil(challenge.expires_in / 60)} минути.
+              </p>
+              <label>
+                Код от имейла
+                <input
+                  autoFocus
+                  autoComplete="one-time-code"
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  required
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value)}
+                />
+              </label>
+            </>
+          ) : (
+            <>
+              <p>
+                {signup
+                  ? "Ще ти изпратим код за потвърждение на имейла."
+                  : "След 7 дни без активност ще поискаме и код по имейл."}
+              </p>
+              <fieldset className="auth-inputs" disabled={isSubmitting}>
+                <div className="auth-fields">
+                  {fields
+                    .filter(([k]) => signup || k === "email")
+                    .map(([key, label, auto]) => (
+                      <label key={key}>
+                        {signup ? label : "Имейл или потребителско име"}
+                        <input
+                          {...register(key)}
+                          required
+                          autoComplete={signup ? auto : "username"}
+                          type={signup && key === "email" ? "email" : "text"}
+                          aria-invalid={Boolean(errors[key])}
+                        />
+                        {errors[key] && (
+                          <span className="error" role="alert">
+                            {errors[key].message}
+                          </span>
+                        )}
+                      </label>
+                    ))}
+                  <PasswordField
+                    {...register("password")}
+                    autoComplete={signup ? "new-password" : "current-password"}
+                    error={errors.password?.message}
+                    aria-describedby={signup ? "password-hint" : undefined}
+                  />
+                  {signup ? (
+                    <p id="password-hint">Поне 8 знака.</p>
+                  ) : (
                     <button
+                      className="quiet justify-self-end"
                       type="button"
-                      className="quiet"
-                      aria-label={
-                        visible ? "Скрий паролата" : "Покажи паролата"
-                      }
-                      aria-controls="password"
-                      onClick={() => setVisible((v) => !v)}
+                      disabled={isSubmitting}
+                      onClick={() => {
+                        setError(undefined);
+                        setRecover(true);
+                      }}
                     >
-                      {visible ? (
-                        <EyeOff aria-hidden="true" />
-                      ) : (
-                        <Eye aria-hidden="true" />
-                      )}
+                      Забравена парола?
                     </button>
-                  </div>
-                  {errors.password && (
-                    <span className="error" role="alert">
-                      {errors.password.message}
-                    </span>
                   )}
                 </div>
-                <p id="password-hint">
-                  {signup
-                    ? "Избери парола с поне 8 знака."
-                    : "Ако профилът ти още няма парола, въведи нова с поне 8 знака и я потвърди с код по имейл."}
-                </p>
-              </div>
-              {signup && (
-                <AvatarPicker
-                  value={avatarId}
-                  onChange={(id: number) => {
-                    setAvatarId(id);
-                    setError(undefined);
-                  }}
-                />
-              )}
-            </fieldset>
-          </>
-        )}
-        <Feedback error={error} />
-        {signup &&
-          challenge &&
-          error instanceof ApiError &&
-          error.status === 409 && (
-            <Link className="btn secondary" to="/login" state={state} replace>
-              Вход
+                {signup && (
+                  <AvatarPicker
+                    value={avatarId}
+                    onChange={(id: number) => {
+                      setAvatarId(id);
+                      setError(undefined);
+                    }}
+                  />
+                )}
+              </fieldset>
+            </>
+          )}
+          <Feedback error={error} />
+          {signup &&
+            challenge &&
+            error instanceof ApiError &&
+            error.status === 409 && (
+              <Link className="btn secondary" to="/login" state={state} replace>
+                Вход
+              </Link>
+            )}
+          <button disabled={isSubmitting}>
+            {isSubmitting
+              ? "Момент…"
+              : challenge
+                ? "Потвърди"
+                : signup
+                  ? "Изпрати код"
+                  : "Влез"}{" "}
+            <ArrowRight />
+          </button>
+          {challenge ? (
+            <div className="row spread">
+              <button
+                type="button"
+                className="quiet"
+                disabled={isSubmitting}
+                onClick={() => {
+                  setChallenge(undefined);
+                  setError(undefined);
+                }}
+              >
+                Промени данните
+              </button>
+              <button
+                type="button"
+                className="quiet"
+                onClick={handleSubmit(send)}
+                disabled={wait > 0 || isSubmitting}
+              >
+                Изпрати отново {wait > 0 && "(" + wait + ")"}
+              </button>
+            </div>
+          ) : (
+            <Link
+              className="link mx-auto"
+              to={signup ? "/login" : "/register"}
+              state={state}
+              replace
+            >
+              {signup ? "Вход" : "Създай акаунт"}
             </Link>
           )}
-        <button disabled={isSubmitting}>
-          {isSubmitting
-            ? "Момент…"
-            : challenge
-              ? "Потвърди"
-              : signup
-                ? "Изпрати код"
-                : "Влез"}{" "}
-          <ArrowRight />
-        </button>
-        {challenge ? (
-          <div className="row spread">
-            <button
-              type="button"
-              className="quiet"
-              disabled={isSubmitting}
-              onClick={() => {
-                setChallenge(undefined);
-                setError(undefined);
-              }}
-            >
-              Промени данните
-            </button>
-            <button
-              type="button"
-              className="quiet"
-              onClick={handleSubmit(send)}
-              disabled={wait > 0 || isSubmitting}
-            >
-              Изпрати отново {wait > 0 && "(" + wait + ")"}
-            </button>
-          </div>
-        ) : (
-          <Link
-            className="link mx-auto"
-            to={signup ? "/login" : "/register"}
-            state={state}
-            replace
-          >
-            {signup ? "Вход" : "Създай акаунт"}
-          </Link>
-        )}
-      </form>
+        </form>
+      )}
     </dialog>
+  );
+}
+
+function Recovery({ email, back }: { email: string; back: () => void }) {
+  const [address, setAddress] = useState(
+    email.includes("@") && !email.startsWith("@") ? email : "",
+  );
+  const [challenge, setChallenge] = useState<Challenge>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Error>();
+  const [wait, setWait] = useState(0);
+  const request = useRef<AbortController | null>(null);
+  const nav = useNavigate();
+  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    if (!wait) return;
+    const timer = setTimeout(() => setWait(wait - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [wait]);
+  async function submit(data?: FormData) {
+    if (busy) return;
+    setError(undefined);
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    try {
+      if (!data || !challenge) {
+        const next = await api<Challenge>(
+          "/auth/reset/start",
+          "POST",
+          { email: address.trim() },
+          controller.signal,
+        );
+        setChallenge(next);
+        setWait(next.retry_after);
+      } else {
+        const password = String(data.get("password"));
+        if (Array.from(password).length < 8)
+          throw new Error("Паролата трябва да съдържа поне 8 знака.");
+        await api(
+          "/auth/reset/verify",
+          "POST",
+          {
+            challenge_id: challenge.challenge_id,
+            code: data.get("code"),
+            password,
+          },
+          controller.signal,
+        );
+        await client.invalidateQueries({ queryKey: ["/me"] });
+        nav("/groups", { replace: true });
+      }
+    } catch (e) {
+      setError(e as Error);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form
+      className="stack card"
+      onSubmit={(ev) => {
+        ev.preventDefault();
+        void submit(new FormData(ev.currentTarget));
+      }}
+    >
+      {!challenge ? (
+        <>
+          <p>Въведи имейла, с който си се регистрирал.</p>
+          <label>
+            Имейл
+            <input
+              type="email"
+              autoComplete="email"
+              value={address}
+              required
+              onChange={(ev) => setAddress(ev.target.value)}
+            />
+          </label>
+        </>
+      ) : (
+        <>
+          <p>
+            Ако има профил с адрес <strong>{address}</strong>, ще получиш код.
+            Той важи {Math.ceil(challenge.expires_in / 60)} минути.
+          </p>
+          <label key={challenge.challenge_id}>
+            Код от имейла
+            <input
+              autoFocus
+              autoComplete="one-time-code"
+              name="code"
+              inputMode="numeric"
+              pattern="[0-9]{6}"
+              maxLength={6}
+              required
+            />
+          </label>
+          <PasswordField
+            label="Нова парола"
+            name="password"
+            autoComplete="new-password"
+            aria-describedby="password-hint"
+          />
+          <p id="password-hint">
+            Поне 8 знака. След смяната ще излезеш от другите устройства.
+          </p>
+        </>
+      )}
+      <Feedback error={error} />
+      <button disabled={busy}>
+        {busy ? "Момент…" : challenge ? "Запази и влез" : "Изпрати код"}
+      </button>
+      {challenge && (
+        <button
+          className="quiet"
+          type="button"
+          disabled={busy || wait > 0}
+          onClick={() => void submit()}
+        >
+          Изпрати отново {wait > 0 && "(" + wait + ")"}
+        </button>
+      )}
+      <button
+        className="quiet"
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          if (challenge) {
+            setChallenge(undefined);
+            setError(undefined);
+          } else back();
+        }}
+      >
+        {challenge ? "Промени имейла" : "Обратно към входа"}
+      </button>
+    </form>
   );
 }

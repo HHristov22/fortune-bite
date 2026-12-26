@@ -335,3 +335,200 @@ def test_avatar_required_at_signup_and_protected_profile_change():
     finally:
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM users WHERE email=:e"), {"e": email})
+
+
+def register_account():
+    email = f"{uuid4()}@example.test"
+    c = client()
+    assert (
+        c.post(
+            base + "/auth/register/verify", json={**names, **challenge(c, email)}
+        ).status_code
+        == 201
+    )
+    c.headers["X-CSRF-Token"] = c.cookies["csrf"]
+    return c, c.get(base + "/me").json()
+
+
+def test_reset_password_scope_and_session_revocation():
+    c, profile = register_account()
+    email = profile["email"]
+    fields = {"email": email}
+    visitor = client()
+    try:
+        reset = base + "/auth/reset"
+        missing = visitor.post(
+            reset + "/start", json={"email": f"{uuid4()}@example.test"}
+        )
+        assert missing.status_code == 202
+        unknown = {
+            "challenge_id": missing.json()["challenge_id"],
+            "code": "000000",
+            "password": password,
+        }
+        assert visitor.post(reset + "/verify", json=unknown).status_code == 422
+        req = visitor.post(reset + "/start", json=fields)
+        assert req.status_code == 202
+        assert visitor.post(reset + "/start", json=fields).status_code == 429
+        messages = httpx.get(
+            "http://127.0.0.1:8025/api/v1/messages", trust_env=False
+        ).json()["messages"]
+        message = next(
+            m
+            for m in messages
+            if m["To"][0]["Address"] == email and "Нова парола" in m["Subject"]
+        )
+        code = re.search(r"\b[0-9]{6}\b", message["Snippet"])[0]
+        body = {
+            "challenge_id": req.json()["challenge_id"],
+            "code": code,
+            "password": "reset!12",
+        }
+        assert visitor.post(base + "/auth/login/verify", json=body).status_code == 422
+        assert (
+            visitor.post(
+                reset + "/verify", json={**body, "password": "short"}
+            ).status_code
+            == 422
+        )
+        assert visitor.post(reset + "/verify", json=body).status_code == 200
+        assert visitor.get(base + "/me").json() == profile
+        assert c.get(base + "/me").status_code == 401
+        assert client().post(reset + "/verify", json=body).status_code == 422
+        login = base + "/auth/login/start"
+        assert (
+            client()
+            .post(login, json={"identifier": email, "password": password})
+            .status_code
+            == 401
+        )
+        second = client()
+        assert (
+            second.post(
+                login, json={"identifier": email, "password": body["password"]}
+            ).status_code
+            == 200
+        )
+        assert visitor.post(base + "/auth/logout-all").status_code == 403
+        assert (
+            visitor.post(
+                base + "/auth/logout-all",
+                headers={"X-CSRF-Token": visitor.cookies["csrf"]},
+            ).status_code
+            == 204
+        )
+        for session in [visitor, second]:
+            assert session.get(base + "/me").status_code == 401
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM users WHERE email=:email"), fields)
+
+
+def test_delete_account_ownership_and_author_privacy():
+    c, profile = register_account()
+    u = {"u": profile["id"], "email": profile["email"]}
+    copy = client()
+    copy.cookies.update(c.cookies)
+    db_group = """INSERT INTO groups(name,default_voice_id,default_source_mode,default_target_count)
+    VALUES ('Тест','lora','mixed',1) RETURNING id"""
+    try:
+        with engine.begin() as conn:
+            u["g"] = conn.scalar(text(db_group))
+            conn.execute(
+                text(
+                    "INSERT INTO memberships(group_id,user_id,role) VALUES (:g,:u,'owner')"
+                ),
+                u,
+            )
+            u["e"] = conn.scalar(
+                text("""
+                INSERT INTO events(group_id,created_by,title,target_count,source_mode,voice_id,model_revision)
+                VALUES(:g,:u,'Тест',1,'mixed','lora','unprepared') RETURNING id
+            """),
+                u,
+            )
+            conn.execute(
+                text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
+                VALUES(:e,:g,:u,'Успех','Успех','успех')"""),
+                u,
+            )
+
+            conn.execute(
+                text(
+                    "INSERT INTO event_participants(event_id,group_id,user_id) VALUES (:e,:g,:u)"
+                ),
+                u,
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO draws(event_id,user_id,fortune_id) SELECT :e,:u,id FROM fortunes WHERE event_id=:e"
+                ),
+                u,
+            )
+            assert conn.scalar(
+                text("SELECT 1 FROM personal_fortunes WHERE recipient_id=:u"), u
+            )
+
+        def remove(session, pwd=password):
+            return session.request("DELETE", base + "/me", json={"password": pwd})
+
+        assert remove(copy).status_code == 403
+        assert remove(c, "bad-password").status_code == 403
+        assert remove(c).status_code == 409
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE groups SET archived_at=now() WHERE id=:g"), u)
+        assert remove(c).status_code == 204
+        assert copy.get(base + "/me").status_code == 401
+        with engine.begin() as conn:
+            assert conn.scalar(
+                text("""SELECT disabled_at IS NOT NULL AND password_hash IS NULL
+              AND last_active_at IS NULL AND username='deleted-'||id::text
+              AND first_name='Изтрит' AND email<>:email FROM users WHERE id=:u"""),
+                u,
+            )
+            assert (
+                conn.scalar(text("SELECT status FROM memberships WHERE user_id=:u"), u)
+                == "removed"
+            )
+            assert conn.scalar(
+                text("SELECT author_username IS NULL FROM fortunes WHERE event_id=:e"),
+                u,
+            )
+            assert not conn.scalar(
+                text("SELECT 1 FROM personal_fortunes WHERE recipient_id=:u"), u
+            )
+            assert not conn.scalar(text("SELECT 1 FROM sessions WHERE user_id=:u"), u)
+            assert not conn.scalar(
+                text("SELECT 1 FROM otp_challenges WHERE email=:email"), u
+            )
+    finally:
+        with engine.begin() as conn:
+            if "g" in u:
+                conn.execute(text("DELETE FROM events WHERE group_id=:g"), u)
+                conn.execute(text("DELETE FROM memberships WHERE group_id=:g"), u)
+                conn.execute(text("DELETE FROM groups WHERE id=:g"), u)
+            conn.execute(text("DELETE FROM users WHERE id=:u"), u)
+
+
+def test_recovery_mail_error_remains_private_and_revokes_code(monkeypatch):
+    import auth
+
+    c, profile = register_account()
+
+    def offline(*args):
+        raise OSError("mail offline")
+
+    monkeypatch.setattr(auth, "send_code", offline)
+    try:
+        response = client().post(
+            base + "/auth/reset/start", json={"email": profile["email"]}
+        )
+        assert response.status_code == 202
+        with engine.connect() as conn:
+            assert conn.scalar(
+                text("SELECT revoked_at IS NOT NULL FROM otp_challenges WHERE id=:id"),
+                {"id": response.json()["challenge_id"]},
+            )
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM users WHERE id=:id"), {"id": profile["id"]})

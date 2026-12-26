@@ -1,9 +1,10 @@
 import type { components } from "./api/generated/types";
 import { Listen } from "./Voice";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError, client, useAction, useData } from "./api";
-import { Back, Feedback } from "./ui";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { Back, Feedback, Modal } from "./ui";
 import { Banitsa } from "./Banitsa";
 import "./draw.css";
 
@@ -116,7 +117,14 @@ function Strip({
           />
         </svg>
         <blockquote>{r.display_text}</blockquote>
-        <b>От {r.author_username ? "@" + r.author_username : "FortuneBite"}</b>
+        <b>
+          От{" "}
+          {r.author_username
+            ? "@" + r.author_username
+            : r.source === "builtin"
+              ? "FortuneBite"
+              : "участник"}
+        </b>
         {r.audio_url && (
           <>
             <Listen key={r.audio_url} url={r.audio_url} label="Чуй късмета" />
@@ -133,10 +141,37 @@ export function Draw({ base }: { base: string }) {
   const path = base + "/me";
   const me = useData<Personal>(path, 10000);
   // Keep the action key through an uncertain network response.
+  const user = client.getQueryData<{ id: string }>(["/me"]);
+  const storageKey = "draw:" + user?.id + ":" + base;
   const pending = useRef<string | null>(null);
+  function clearPending() {
+    pending.current = null;
+    try {
+      sessionStorage.removeItem(storageKey);
+    } catch {
+      /* storage disabled */
+    }
+  }
+  useEffect(() => {
+    try {
+      pending.current = sessionStorage.getItem(storageKey);
+      if (
+        pending.current &&
+        me.data?.results.some((r) => r.request_id === pending.current)
+      )
+        clearPending();
+    } catch {
+      /* in-memory fallback */
+    }
+  }, [storageKey, me.data]);
   const draw = useAction(
     async () => {
       const request_id = (pending.current ??= crypto.randomUUID());
+      try {
+        sessionStorage.setItem(storageKey, request_id);
+      } catch {
+        /* in-memory fallback */
+      }
       try {
         return await api<Result>(base + "/draw", "POST", { request_id });
       } catch (error) {
@@ -145,14 +180,14 @@ export function Draw({ base }: { base: string }) {
           error.status > 0 &&
           error.status < 500
         ) {
-          pending.current = null;
+          clearPending();
           throw error;
         }
         return await api<Result>(base + "/draw", "POST", { request_id });
       }
     },
     (result) => {
-      pending.current = null;
+      clearPending();
       client.setQueryData<Personal>([path], (old) => {
         if (!old || old.results.some((r) => r.draw_id === result.draw_id))
           return old;
@@ -185,6 +220,18 @@ export function Draw({ base }: { base: string }) {
           {remaining} от {total}
         </strong>
       </div>
+      {me.data.pending > 0 && (
+        <p role="status">
+          Подготвяме още {me.data.pending}{" "}
+          {me.data.pending === 1 ? "парче" : "парчета"}.
+        </p>
+      )}
+      {me.data.failed > 0 && (
+        <p>
+          Проблем със звука за {me.data.failed} от късметите. Домакинът може да
+          опита отново.
+        </p>
+      )}
       {can_draw ? (
         <button
           disabled={draw.isPending || me.isFetching}
@@ -199,7 +246,9 @@ export function Draw({ base }: { base: string }) {
       ) : (
         <p>
           {status === "open"
-            ? "Останаха само трохи!"
+            ? me.data.pending || me.data.failed
+              ? "Изчакай следващото парче."
+              : "Останаха само трохи!"
             : status === "scheduled"
               ? "Баницата още е във фурната."
               : "Прибрахме тавата."}
@@ -222,8 +271,24 @@ export function Draw({ base }: { base: string }) {
 export function History() {
   const [params] = useSearchParams();
   const event = params.get("event");
-  const history = useData<Previous[]>("/history");
-  const items = history.data?.filter((r) => !event || r.event_id === event);
+  const [remove, setRemove] = useState<string>();
+  const history = useInfiniteQuery({
+    queryKey: ["/history", event],
+    initialPageParam: "",
+    queryFn: ({ pageParam, signal }) => {
+      const params = new URLSearchParams({ limit: "20" });
+      if (event) params.set("event", event);
+      if (pageParam) params.set("before", pageParam);
+      return api<Previous[]>("/history?" + params, "GET", undefined, signal);
+    },
+    getNextPageParam: (last) =>
+      last.length === 20 ? last[last.length - 1].draw_id : undefined,
+  });
+  const items = history.data?.pages.flat();
+  const forget = useAction(
+    (id: string) => api("/history/" + id, "DELETE"),
+    () => setRemove(undefined),
+  );
   return (
     <>
       <Back to="/groups">Моите групи</Back>
@@ -233,23 +298,65 @@ export function History() {
           Виж всички поводи
         </Link>
       )}
-      <p>Само ти виждаш своите резултати до 90 дни след края на повода.</p>
+      <p>
+        Текстът остава при теб, докато го премахнеш. Записът е достъпен до 90
+        дни след края на повода при активно членство.
+      </p>
       <Feedback busy={history.isPending} error={history.error} />
       {items?.length === 0 && <p>Тук ще те чака първото ти късметче.</p>}
       <div className="tiles">
         {items?.map((r) => (
           <article key={r.draw_id} className="stack card">
             <h2>
-              <Link to={"/events/" + r.event_id}>{r.title}</Link>
+              {r.accessible ? (
+                <Link to={"/events/" + r.event_id}>{r.title}</Link>
+              ) : (
+                r.title
+              )}
             </h2>
             <p>
               {r.group_name} · {date(r.drawn_at)}
             </p>
             <Strip result={r} />
-            <p>Достъпен до {date(r.available_until)}</p>
+            {r.available_until && <p>Звук до {date(r.available_until)}</p>}
+            <button className="quiet" onClick={() => setRemove(r.draw_id)}>
+              Премахни от историята
+            </button>
           </article>
         ))}
       </div>
+      {history.hasNextPage && (
+        <button
+          className="secondary"
+          disabled={history.isFetching}
+          onClick={() => void history.fetchNextPage()}
+        >
+          Още късмети
+        </button>
+      )}
+      {remove && (
+        <Modal
+          title="Да премахна ли късмета?"
+          onClose={() => setRemove(undefined)}
+        >
+          <p>
+            Текстът и записът ще изчезнат от твоята история. Парчето остава
+            взето. Това действие е необратимо.
+          </p>
+          <Feedback error={forget.error} />
+          <div className="row">
+            <button className="secondary" onClick={() => setRemove(undefined)}>
+              Отказ
+            </button>
+            <button
+              disabled={forget.isPending}
+              onClick={() => forget.mutate(remove)}
+            >
+              Премахни
+            </button>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }

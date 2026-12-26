@@ -360,7 +360,7 @@ def mine(e: UUID, request: Request, db: DB, user: User, draw_id: UUID | None = N
         select d.fortune_id from draws d join events e on e.id=d.event_id
         join memberships m on m.group_id=e.group_id and m.user_id=d.user_id
         join groups g on g.id=e.group_id
-        where d.event_id=:e and d.user_id=:u and m.status='active' and g.archived_at is null
+        where d.event_id=:e and d.hidden_at is null and d.user_id=:u and m.status='active' and g.archived_at is null
           and (cast(:draw_id as uuid) is null or d.id=:draw_id)
           and e.audio_mode='required' and e.status in ('open','closed','scheduled')
           and coalesce(e.purge_after,e.ends_at+interval '2160 hours','infinity')>clock_timestamp()

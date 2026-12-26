@@ -200,7 +200,7 @@ def test_concurrent_draws():
                 {"e": e},
             )
         assert c.get(url + "/me", headers=headers[0]).status_code == 404
-        assert len(c.get(base + "/history", headers=headers[0]).json()) == 1
+        assert len(c.get(base + "/history", headers=headers[0]).json()) == 2
         with engine.begin() as conn:
             conn.execute(
                 text("UPDATE memberships SET status='removed' WHERE user_id=:u"),
@@ -246,3 +246,35 @@ def test_intentional_repeat_and_private_results():
         assert not c.get(url + "/me", headers=headers[0]).json()["can_draw"]
         assert c.post(url + "/draw", headers=headers[0], json={}).status_code == 409
         assert c.post(url + "/draw", headers=headers[0], json=keys[1]).json() == two
+
+
+def test_private_history_after_removal_and_purge():
+    with (
+        fixture() as (events, headers, ids),
+        server() as base,
+        httpx.Client(trust_env=False) as c,
+    ):
+        e = events[0]
+        url = f"{base}/events/{e}"
+        key = {"request_id": str(uuid4())}
+        result = c.post(url + "/draw", headers=headers[1], json=key).json()
+        item = base + "/history/" + result["draw_id"]
+        assert c.delete(item, headers=headers[0]).status_code == 404
+        assert c.delete(item, headers=headers[1]).status_code == 204
+        assert c.post(url + "/draw", headers=headers[1], json=key).status_code == 409
+        assert c.get(url + "/me", headers=headers[1]).json()["remaining"] == 99
+        assert c.get(url + "/me", headers=headers[1]).json()["results"] == []
+        another = c.post(
+            url + "/draw", headers=headers[1], json={"request_id": str(uuid4())}
+        ).json()
+        with engine.begin() as conn:
+            conn.execute(
+                text("update memberships set status='removed' where user_id=:u"),
+                dict(u=ids[1]),
+            )
+        assert not c.get(base + "/history", headers=headers[1]).json()[0]["accessible"]
+        with engine.begin() as conn:
+            conn.execute(text("delete from events where id=:e"), dict(e=e))
+        saved = c.get(base + "/history", headers=headers[1]).json()
+        assert len(saved) == 1 and saved[0]["display_text"] == another["display_text"]
+        assert not saved[0]["audio_url"]

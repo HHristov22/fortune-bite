@@ -3,7 +3,7 @@ import { History } from "./Draw";
 import { NewEvent, Manage, EventPage } from "./Events";
 import { Dashboard, Inbox, Join, SettingsForm, GroupPage } from "./Groups";
 import { createRoot } from "react-dom/client";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   BrowserRouter,
   Routes,
@@ -30,6 +30,12 @@ function endSession() {
 }
 function App() {
   const { pathname } = useLocation();
+  // Keep the invitation in memory only, including during sign in or registration.
+  const [invitation, setInvitation] = useState(() =>
+    pathname === "/groups/join" && /^#[A-Z2-9]{10}$/.test(location.hash)
+      ? location.hash.slice(1)
+      : "",
+  );
 
   const {
     data: me,
@@ -86,6 +92,7 @@ function App() {
           <Route path="login" element={<Auth key="login" signup={false} />} />
           <Route path="register" element={<Auth key="register" signup />} />
         </Route>
+        <Route path="/groups/join" element={<Navigate to="/login" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     );
@@ -99,9 +106,23 @@ function App() {
       />
       <main key={pathname} className="content stack" tabIndex={-1}>
         <Routes>
-          <Route path="/groups" element={<Dashboard />} />
+          <Route
+            path="/groups"
+            element={
+              invitation ? (
+                <Navigate to="/groups/join" replace />
+              ) : (
+                <Dashboard />
+              )
+            }
+          />
           <Route path="/groups/new" element={<SettingsForm />} />
-          <Route path="/groups/join" element={<Join />} />
+          <Route
+            path="/groups/join"
+            element={
+              <Join invitation={invitation} clearInvitation={setInvitation} />
+            }
+          />
           <Route path="/groups/:groupId" element={<GroupPage />} />
           <Route
             path="/groups/:groupId/manage"

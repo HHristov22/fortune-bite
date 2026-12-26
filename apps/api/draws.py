@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 
@@ -21,6 +21,7 @@ class DrawRequest(BaseModel):
 
 
 class Result(BaseModel):
+    request_id: UUID | None = None
     draw_id: UUID
     event_id: UUID
     display_text: str
@@ -33,7 +34,8 @@ class Result(BaseModel):
 class History(Result):
     title: str
     group_name: str
-    available_until: datetime
+    available_until: datetime | None
+    accessible: bool
 
 
 class Personal(BaseModel):
@@ -44,6 +46,8 @@ class Personal(BaseModel):
     ends_at: datetime | None
     available_until: datetime | None
     can_draw: bool
+    pending: int
+    failed: int
     total: int
     remaining: int
     results: list[Result]
@@ -51,37 +55,76 @@ class Personal(BaseModel):
 
 
 RESULT_SQL = """
-SELECT d.id AS draw_id,d.event_id,f.display_text,f.author_username,d.drawn_at,
+SELECT d.request_id,d.id AS draw_id,d.event_id,f.display_text,f.author_username,d.drawn_at,
 CASE WHEN f.builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source,
 CASE WHEN e.audio_mode='required' THEN '/api/v1/events/' || e.id || '/me/audio?draw_id=' || d.id END AS audio_url,
 e.title,g.name AS group_name,COALESCE(e.purge_after,e.ends_at+interval '2160 hours') AS available_until
 FROM draws d JOIN fortunes f ON f.event_id=d.event_id AND f.id=d.fortune_id
 JOIN events e ON e.id=d.event_id JOIN groups g ON e.group_id=g.id
 JOIN memberships m ON m.group_id=g.id AND m.user_id=d.user_id
-WHERE d.user_id=:u AND m.status='active' AND g.archived_at IS NULL
+WHERE d.user_id=:u AND d.hidden_at IS NULL AND m.status='active' AND g.archived_at IS NULL
 """
 
 
 @router.get("/history")
-def history(db: DB, user: User) -> list[History]:
-    return [
-        History.model_validate(r)
-        for r in db.execute(
-            text(
-                RESULT_SQL
-                + """
-    AND coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp()
-    ORDER BY d.drawn_at DESC"""
-            ),
-            {"u": user["id"]},
-        ).mappings()
-    ]
+def history(
+    db: DB,
+    user: User,
+    event: UUID | None = None,
+    before: UUID | None = None,
+    limit: int = Query(40, ge=1, le=100),
+) -> list[History]:
+    # An operational draw is optional. Only link back while access still exists.
+    return (
+        db.execute(
+            text("""
+    SELECT p.draw_id,p.event_id,p.display_text,p.source,p.drawn_at,a.username AS author_username,
+      p.event_title AS title,p.group_name,
+      (g.id IS NOT NULL AND m.user_id IS NOT NULL AND d.id IS NOT NULL) AS accessible,
+      CASE WHEN g.id IS NOT NULL AND m.user_id IS NOT NULL AND d.id IS NOT NULL AND e.audio_mode='required'
+         THEN '/api/v1/events/' || e.id || '/me/audio?draw_id=' || d.id END AS audio_url,
+      CASE WHEN g.id IS NOT NULL AND m.user_id IS NOT NULL AND d.id IS NOT NULL AND e.audio_mode='required'
+         THEN coalesce(e.purge_after,e.ends_at+interval '2160 hours') END AS available_until
+    FROM personal_fortunes p
+    LEFT JOIN users a ON a.id=p.author_id AND a.disabled_at IS NULL
+    LEFT JOIN draws d ON d.id=p.draw_id AND d.hidden_at IS NULL
+    LEFT JOIN events e ON e.id=d.event_id AND coalesce(e.purge_after,e.ends_at+interval '2160 hours')>now()
+    LEFT JOIN groups g ON g.id=e.group_id AND g.archived_at IS NULL
+    LEFT JOIN memberships m ON m.group_id=g.id AND m.user_id=p.recipient_id AND m.status='active'
+    WHERE p.recipient_id=:u AND (CAST(:event AS uuid) IS NULL OR p.event_id=:event)
+      AND (CAST(:before AS uuid) IS NULL OR (p.drawn_at,p.draw_id)<(
+          SELECT drawn_at,draw_id FROM personal_fortunes WHERE draw_id=:before AND recipient_id=:u))
+    ORDER BY p.drawn_at DESC,p.draw_id DESC LIMIT :limit
+    """),
+            dict(u=user["id"], event=event, before=before, limit=limit),
+        )
+        .mappings()
+        .all()
+    )
 
 
-def personal(db, e, user):
+@router.delete("/history/{draw_id}", status_code=204)
+def remove_history(draw_id: UUID, db: DB, user: User):
+    p = dict(u=user["id"], d=draw_id)
+    db.execute(text("UPDATE draws SET hidden_at=now() WHERE id=:d AND user_id=:u"), p)
+    if not db.scalar(
+        text(
+            "DELETE FROM personal_fortunes WHERE draw_id=:d AND recipient_id=:u RETURNING draw_id"
+        ),
+        p,
+    ):
+        fail(404, "not_found", "Няма такъв късмет.")
+
+
+def personal(db, e, user, *, allocate=False):
     p = {"e": e, "u": user["id"]}
     event = (
-        db.execute(text("SELECT * FROM events WHERE id=:e FOR UPDATE"), p)
+        db.execute(
+            text(
+                "SELECT * FROM events WHERE id=:e" + (" FOR UPDATE" if allocate else "")
+            ),
+            p,
+        )
         .mappings()
         .first()
     )
@@ -102,23 +145,34 @@ def personal(db, e, user):
     if status in ("scheduled", "open"):
         if event.ends_at and now >= event.ends_at:
             status = "closed"
-            db.execute(
-                text("""UPDATE events SET status='closed',closed_at=ends_at,
+            if allocate:
+                db.execute(
+                    text("""UPDATE events SET status='closed',closed_at=ends_at,
             purge_after=ends_at+interval '2160 hours',version=version+1 WHERE id=:e"""),
-                p,
-            )
+                    p,
+                )
         elif status == "scheduled" and now >= event.starts_at:
             status = "open"
-            db.execute(
-                text("UPDATE events SET status='open',version=version+1 WHERE id=:e"), p
-            )
+            if allocate:
+                db.execute(
+                    text(
+                        "UPDATE events SET status='open',version=version+1 WHERE id=:e"
+                    ),
+                    p,
+                )
     if deadline and deadline <= now and status == "closed":
         db.commit()
         fail(404, "expired", "Срокът на историята изтече.")
     results = (
-        db.execute(text(RESULT_SQL + " AND d.event_id=:e ORDER BY d.drawn_at DESC"), p)
-        .mappings()
-        .all()
+        []
+        if allocate
+        else (
+            db.execute(
+                text(RESULT_SQL + " AND d.event_id=:e ORDER BY d.drawn_at DESC"), p
+            )
+            .mappings()
+            .all()
+        )
     )
     counts = stock(db, e)
     return Personal(
@@ -145,13 +199,20 @@ def mine(e: UUID, db: DB, user: User) -> Personal:
 
 @router.post("/events/{e}/draw", responses={201: {"model": Result}})
 def draw(e: UUID, body: DrawRequest, response: Response, db: DB, user: User) -> Result:
-    state = personal(db, e, user)
+    state = personal(db, e, user, allocate=True)
     params = {"e": e, "u": user["id"], "r": body.request_id}
     query = text(RESULT_SQL + " AND d.event_id=:e AND d.request_id=:r")
     existing = db.execute(query, params).mappings().first()
     if existing:
         db.commit()
         return Result.model_validate(existing)
+    if db.scalar(
+        text(
+            "SELECT 1 FROM draws WHERE user_id=:u AND event_id=:e AND request_id=:r AND hidden_at IS NOT NULL"
+        ),
+        params,
+    ):
+        fail(409, "removed", "Този късмет е премахнат от историята.")
     if not state.can_draw:
         db.commit()
         if state.status == "open" and not state.remaining:

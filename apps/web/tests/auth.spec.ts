@@ -101,3 +101,49 @@ for (const route of ["/login", "/register"]) {
     await expect(field).toHaveValue("abcdefgh");
   });
 }
+
+test("recover password, sign out everywhere and close account", async ({
+  page: p,
+}) => {
+  const email = "recover" + Date.now() + "@example.test";
+  await account(p, email, ["Христо", "Кирилов", "Христов"]);
+  await logout(p);
+  await link(p, "Вход").click();
+  await p.getByLabel("Имейл или потребителско име").fill(email);
+  await button(p, "Забравена парола?").click();
+  await expect(p.getByLabel("Имейл", { exact: true })).toHaveValue(email);
+  await button(p, "Изпрати код").click();
+  await expect(p.getByLabel("Код от имейла")).toBeVisible();
+  let code = "";
+  await expect
+    .poll(async () => {
+      const messages = await (
+        await p.request.get("http://127.0.0.1:8025/api/v1/search", {
+          params: { query: "to:" + email },
+        })
+      ).json();
+      const reset = messages.messages.find((m: { Subject: string }) =>
+        m.Subject.includes("Нова парола"),
+      );
+      code = reset?.Snippet.match(/\b\d{6}\b/)?.[0] ?? "";
+      return code;
+    })
+    .toMatch(/^\d{6}$/);
+  await p.getByLabel("Код от имейла").fill(code);
+  const replacement = "abcdefgh9";
+  await p.getByLabel("Нова парола", { exact: true }).fill(replacement);
+  await button(p, "Запази и влез").click();
+  await menu(p);
+  await link(p, "Моят профил").click();
+  await button(p, "Изход от всички устройства").click();
+  await link(p, "Вход").click();
+  await p.getByLabel("Имейл или потребителско име").fill(email);
+  await p.getByLabel("Парола", { exact: true }).fill(replacement);
+  await button(p, "Влез").click();
+  await menu(p);
+  await link(p, "Моят профил").click();
+  await button(p, "Изтрий акаунта").click();
+  await p.getByLabel("Текуща парола").fill(replacement);
+  await button(p, "Изтрий окончателно").click();
+  await expect(link(p, "Вход")).toBeVisible();
+});

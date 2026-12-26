@@ -105,7 +105,13 @@ def queue(monkeypatch, tmp_path):
     monkeypatch.setattr(worker, "engine", engine)
     try:
         with engine.begin() as conn:
-            for migration in ("initial.sql", "multiple.sql", "glaslab.sql"):
+            for migration in (
+                "initial.sql",
+                "multiple.sql",
+                "glaslab.sql",
+                "occasion.sql",
+                "history.sql",
+            ):
                 conn.exec_driver_sql(
                     (
                         Path(__file__).parents[1] / "migrations/versions" / migration

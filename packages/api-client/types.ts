@@ -38,6 +38,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/reset/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset Start */
+        post: operations["reset_start_api_v1_auth_reset_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/reset/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset Verify */
+        post: operations["reset_verify_api_v1_auth_reset_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/register/start": {
         parameters: {
             query?: never;
@@ -134,7 +168,8 @@ export interface paths {
         get: operations["profile_api_v1_me_get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Account */
+        delete: operations["delete_account_api_v1_me_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -174,6 +209,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/logout-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Logout All */
+        post: operations["logout_all_api_v1_auth_logout_all_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/groups": {
         parameters: {
             query?: never;
@@ -186,6 +238,57 @@ export interface paths {
         put?: never;
         /** Create Group */
         post: operations["create_group_api_v1_groups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/archived": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Archived Groups */
+        get: operations["archived_groups_api_v1_groups_archived_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/{g}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive */
+        post: operations["archive_api_v1_groups__g__archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/{g}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore */
+        post: operations["restore_api_v1_groups__g__restore_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -434,6 +537,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events/{e}/writers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change Writers */
+        put: operations["change_writers_api_v1_events__e__writers_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events/{e}": {
         parameters: {
             query?: never;
@@ -554,6 +674,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events/{e}/text-only": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Text Only */
+        post: operations["text_only_api_v1_events__e__text_only_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events/{e}/publish": {
         parameters: {
             query?: never;
@@ -600,6 +737,23 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/history/{draw_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove History */
+        delete: operations["remove_history_api_v1_history__draw_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -750,6 +904,26 @@ export interface components {
             /** Expected Version */
             expected_version: number;
         };
+        /** Address */
+        Address: {
+            /** Email */
+            email: string;
+        };
+        /** ArchivedGroup */
+        ArchivedGroup: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Archived At
+             * Format: date-time
+             */
+            archived_at: string;
+        };
         /** Avatar */
         Avatar: {
             /** Avatar Id */
@@ -864,11 +1038,8 @@ export interface components {
             ends_at: string | null;
             /** Timezone */
             timezone: string;
-            /**
-             * Voice Id
-             * @enum {string}
-             */
-            voice_id: "yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana";
+            /** Voice Id */
+            voice_id: string;
             /**
              * Audio Mode
              * @enum {string}
@@ -882,6 +1053,12 @@ export interface components {
             total: number;
             /** Remaining */
             remaining: number;
+            /** Pending */
+            pending: number;
+            /** Failed */
+            failed: number;
+            /** Can Write */
+            can_write: boolean;
             /** Fortunes */
             fortunes: components["schemas"]["Fortune"][];
             /** Can Add */
@@ -919,12 +1096,9 @@ export interface components {
             title?: string | null;
             /** Participant Ids */
             participant_ids?: string[] | null;
-            /** Target Count */
-            target_count?: number | null;
-            /** Source Mode */
-            source_mode?: ("manual" | "builtin" | "mixed") | null;
+            writers?: components["schemas"]["Writers"] | null;
             /** Voice Id */
-            voice_id?: ("yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana") | null;
+            voice_id?: string | null;
             /** Timezone */
             timezone?: string | null;
             /** Starts At */
@@ -945,7 +1119,7 @@ export interface components {
             /** Default Source Mode */
             default_source_mode?: ("manual" | "builtin" | "mixed") | null;
             /** Default Voice Id */
-            default_voice_id?: ("yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana") | null;
+            default_voice_id?: string | null;
         };
         /** Event */
         Event: {
@@ -981,11 +1155,8 @@ export interface components {
             ends_at: string | null;
             /** Timezone */
             timezone: string;
-            /**
-             * Voice Id
-             * @enum {string}
-             */
-            voice_id: "yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana";
+            /** Voice Id */
+            voice_id: string;
             /**
              * Audio Mode
              * @enum {string}
@@ -999,6 +1170,12 @@ export interface components {
             total: number;
             /** Remaining */
             remaining: number;
+            /** Pending */
+            pending: number;
+            /** Failed */
+            failed: number;
+            /** Can Write */
+            can_write: boolean;
         };
         /** Fill */
         Fill: {
@@ -1041,11 +1218,8 @@ export interface components {
             ends_at: string | null;
             /** Timezone */
             timezone: string;
-            /**
-             * Voice Id
-             * @enum {string}
-             */
-            voice_id: "yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana";
+            /** Voice Id */
+            voice_id: string;
             /**
              * Audio Mode
              * @enum {string}
@@ -1059,6 +1233,12 @@ export interface components {
             total: number;
             /** Remaining */
             remaining: number;
+            /** Pending */
+            pending: number;
+            /** Failed */
+            failed: number;
+            /** Can Write */
+            can_write: boolean;
             /** Added */
             added: number;
         };
@@ -1109,9 +1289,8 @@ export interface components {
             /**
              * Default Voice Id
              * @default lora
-             * @enum {string}
              */
-            default_voice_id: "yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana";
+            default_voice_id: string;
             nearest_event: components["schemas"]["NearestEvent"] | null;
             /**
              * Id
@@ -1133,6 +1312,8 @@ export interface components {
         };
         /** History */
         History: {
+            /** Request Id */
+            request_id?: string | null;
             /**
              * Draw Id
              * Format: uuid
@@ -1163,11 +1344,10 @@ export interface components {
             title: string;
             /** Group Name */
             group_name: string;
-            /**
-             * Available Until
-             * Format: date-time
-             */
-            available_until: string;
+            /** Available Until */
+            available_until: string | null;
+            /** Accessible */
+            accessible: boolean;
         };
         /** Identity */
         Identity: {
@@ -1283,11 +1463,8 @@ export interface components {
             ends_at: string | null;
             /** Timezone */
             timezone: string;
-            /**
-             * Voice Id
-             * @enum {string}
-             */
-            voice_id: "yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana";
+            /** Voice Id */
+            voice_id: string;
             /**
              * Audio Mode
              * @enum {string}
@@ -1301,6 +1478,24 @@ export interface components {
             total: number;
             /** Remaining */
             remaining: number;
+            /** Pending */
+            pending: number;
+            /** Failed */
+            failed: number;
+            /** Can Write */
+            can_write: boolean;
+            /**
+             * Writer Mode
+             * @enum {string}
+             */
+            writer_mode: "self" | "all" | "selected";
+            /**
+             * Writing Host Id
+             * Format: uuid
+             */
+            writing_host_id: string;
+            /** Writer Ids */
+            writer_ids: string[];
             /** Participant Ids */
             participant_ids: string[];
             /** Fortunes */
@@ -1352,6 +1547,10 @@ export interface components {
             total: number;
             /** Remaining */
             remaining: number;
+            /** Pending */
+            pending: number;
+            /** Failed */
+            failed: number;
         };
         /** NewCode */
         NewCode: {
@@ -1392,9 +1591,8 @@ export interface components {
             /**
              * Default Voice Id
              * @default lora
-             * @enum {string}
              */
-            default_voice_id: "yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana";
+            default_voice_id: string;
             nearest_event: components["schemas"]["NearestEvent"] | null;
             /**
              * Id
@@ -1426,6 +1624,14 @@ export interface components {
              */
             expires_at: string;
         };
+        /** Password */
+        Password: {
+            /**
+             * Password
+             * Format: password
+             */
+            password: string;
+        };
         /** Personal */
         Personal: {
             /** Title */
@@ -1442,6 +1648,10 @@ export interface components {
             available_until: string | null;
             /** Can Draw */
             can_draw: boolean;
+            /** Pending */
+            pending: number;
+            /** Failed */
+            failed: number;
             /** Total */
             total: number;
             /** Remaining */
@@ -1515,6 +1725,8 @@ export interface components {
         };
         /** Result */
         Result: {
+            /** Request Id */
+            request_id?: string | null;
             /**
              * Draw Id
              * Format: uuid
@@ -1559,7 +1771,19 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "promote" | "demote" | "remove";
+            action: "promote" | "demote" | "remove" | "transfer";
+        };
+        /** SetWriters */
+        SetWriters: {
+            /**
+             * Writer Mode
+             * @enum {string}
+             */
+            writer_mode: "self" | "all" | "selected";
+            /** Writer Ids */
+            writer_ids?: string[];
+            /** Expected Version */
+            expected_version: number;
         };
         /** Settings */
         Settings: {
@@ -1585,9 +1809,8 @@ export interface components {
             /**
              * Default Voice Id
              * @default lora
-             * @enum {string}
              */
-            default_voice_id: "yavor" | "niki" | "ivo" | "lora" | "vera" | "siyana";
+            default_voice_id: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -1632,6 +1855,16 @@ export interface components {
             display_text: string;
             /** Spoken Text */
             spoken_text?: string | null;
+        };
+        /** Writers */
+        Writers: {
+            /**
+             * Writer Mode
+             * @enum {string}
+             */
+            writer_mode: "self" | "all" | "selected";
+            /** Writer Ids */
+            writer_ids?: string[];
         };
     };
     responses: never;
@@ -1678,6 +1911,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    reset_start_api_v1_auth_reset_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Address"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Challenge"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_verify_api_v1_auth_reset_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Verify"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Identity"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -1861,6 +2160,37 @@ export interface operations {
             };
         };
     };
+    delete_account_api_v1_me_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Password"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     change_avatar_api_v1_me_avatar_patch: {
         parameters: {
             query?: never;
@@ -1895,6 +2225,24 @@ export interface operations {
         };
     };
     logout_api_v1_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    logout_all_api_v1_auth_logout_all_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -1953,6 +2301,84 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["NewGroup"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archived_groups_api_v1_groups_archived_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchivedGroup"][];
+                };
+            };
+        };
+    };
+    archive_api_v1_groups__g__archive_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                g: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_api_v1_groups__g__restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                g: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -2033,7 +2459,9 @@ export interface operations {
     };
     draw_counts_api_v1_groups__g__counts_get: {
         parameters: {
-            query?: never;
+            query?: {
+                event_id?: string | null;
+            };
             header?: never;
             path: {
                 g: string;
@@ -2529,6 +2957,41 @@ export interface operations {
             };
         };
     };
+    change_writers_api_v1_events__e__writers_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetWriters"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     edit_api_v1_events__e__patch: {
         parameters: {
             query?: never;
@@ -2814,6 +3277,41 @@ export interface operations {
             };
         };
     };
+    text_only_api_v1_events__e__text_only_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Action"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     publish_api_v1_events__e__publish_post: {
         parameters: {
             query?: never;
@@ -2886,7 +3384,11 @@ export interface operations {
     };
     history_api_v1_history_get: {
         parameters: {
-            query?: never;
+            query?: {
+                event?: string | null;
+                before?: string | null;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2900,6 +3402,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["History"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_history_api_v1_history__draw_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draw_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
