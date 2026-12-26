@@ -14,13 +14,20 @@ fi
 npm ci --no-audit --no-fund
 # Keep Vite and the browser on localhost. Forward only API and Mailpit inside this container.
 node - <<'NODE' &
-const net = require("node:net");
+const http = require("node:http");
 for (const port of [8000,8025]) {
-  net.createServer(socket => {
-    const target = net.connect(port, "host.docker.internal");
-    target.on("error", () => socket.destroy());
-    socket.on("error", () => target.destroy());
-    target.pipe(socket).pipe(target);
+  http.createServer((req,res) => {
+    const target = http.request({
+      hostname: "host.docker.internal", port, method: req.method,
+      path: req.url, headers: {...req.headers, connection: "close"}, agent: false,
+    }, upstream => {
+      res.writeHead(upstream.statusCode, upstream.headers);
+      upstream.pipe(res);
+    });
+    target.setTimeout(15000, () => target.destroy());
+    target.on("error", () => res.destroy());
+    res.on("close", () => target.destroy());
+    req.pipe(target);
   }).listen(port, "127.0.0.1");
 }
 NODE

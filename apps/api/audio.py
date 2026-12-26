@@ -342,6 +342,7 @@ def playback(db, e, f, request):
                         {"e": e},
                     )
                     db.commit()
+                    request.state.repair_audio = True
 
             return serve(request, row.object_key, repair)
     fail(404, "audio_missing", "Няма готов запис.")

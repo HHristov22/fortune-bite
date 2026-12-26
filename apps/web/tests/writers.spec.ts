@@ -37,6 +37,7 @@ test("a host can invite just one writer, revoke writing, and reopen to all", asy
   const manage = host.getByRole("button", { name: /Кой добавя/ });
   await expect(manage).toContainText("Избрани хора");
   await expect(button(host, "Добави късмети")).toHaveCount(0);
+  await writer.bringToFront();
   await writer.reload();
   await link(writer, "Отвори").click();
   await button(writer, "Добави късмети").click();
@@ -50,20 +51,24 @@ test("a host can invite just one writer, revoke writing, and reopen to all", asy
   await expect(host.getByText("Смях и слънце!", { exact: true })).toBeVisible({
     timeout: 8000,
   });
+  await host.bringToFront();
   await manage.click();
   await policy.selectOption("self");
   await button(host, "Запази правата").click();
   await expect(button(host, "Добави късмети")).toBeVisible();
+  await writer.bringToFront();
   await writer.reload();
   await expect(
     writer.getByText("Смях и слънце!", { exact: true }),
   ).toBeVisible();
   await expect(button(writer, "Добави късмети")).toHaveCount(0);
   await expect(button(writer, "Редактирай")).toHaveCount(0);
+  await host.bringToFront();
   await manage.click();
   await policy.selectOption("all");
   await button(host, "Запази правата").click();
   await expect(manage).toContainText("Всички в групата");
+  await writer.bringToFront();
   await writer.reload();
   await expect(button(writer, "Добави късмети")).toBeVisible();
   await writer.close();

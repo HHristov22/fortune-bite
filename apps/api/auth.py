@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 
-from core import DB, User, digest, engine, env, fail, limit, local, prefix
+from core import DB, User, configured, digest, engine, env, fail, limit, local, prefix
 from models import Account, LoginSession
 from username import UsernameUnavailable, normalize_name, reserve_username
 
@@ -160,6 +160,12 @@ def deliver_reset(email, code, cid):
 
 
 def start(db, request, email, purpose, background: BackgroundTasks | None = None):
+    if not configured():
+        fail(
+            503,
+            "mail_unavailable",
+            "Изпращането на кодове по имейл временно не е достъпно.",
+        )
     limit(db, "start:" + ip(request), 60, 600)
     limit(db, "email:" + email, 10, 3600)
     limit(db, purpose + ":" + email, 1, 60)

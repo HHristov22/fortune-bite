@@ -125,11 +125,24 @@ export function AudioNotice() {
 }
 
 export function usePreparation(base: string, enabled: boolean, poll: boolean) {
-  return useData<Preparation>(
+  const progress = useData<Preparation>(
     base + "/preparation",
     poll ? 3000 : undefined,
     enabled,
   );
+  const pending = progress.data?.items.some(
+    (item) => item.status === "pending",
+  );
+  useEffect(() => {
+    if (!import.meta.env.PROD || !enabled || !poll || !pending) return;
+    const wake = () => {
+      if (!document.hidden)
+        void api(base + "/process", "POST").catch(() => undefined);
+    };
+    const handle = window.setInterval(wake, 15000);
+    return () => window.clearInterval(handle);
+  }, [enabled, poll, pending, base]);
+  return progress;
 }
 export function Recording({ item, base }: { item: Item; base: string }) {
   const retry = useAction(() =>

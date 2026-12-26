@@ -105,6 +105,9 @@ def test_private_invitations_and_roles(family):
     assert target.get(path).status_code == 404
     assert "code" not in owner.get(path).json()
     assert member.post("/groups/join", json={"code": group["code"]}).status_code == 200
+    assert owner.get(path + "/audio-status").json()["ready"] == 0
+    assert member.get(path + "/audio-status").status_code == 403
+    assert target.get(path + "/audio-status").status_code == 404
     assert member.get(path + "/members").status_code == 403
     assert member.patch(path, json={"name": "Чужда"}).status_code == 403
 

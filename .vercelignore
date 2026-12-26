@@ -11,3 +11,5 @@ services/**
 reference/**
 docs/**
 prompts/**
+
+**/test-results-*/**

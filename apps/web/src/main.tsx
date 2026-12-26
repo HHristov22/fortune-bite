@@ -3,7 +3,7 @@ import { History } from "./Draw";
 import { NewEvent, Manage, EventPage } from "./Events";
 import { Dashboard, Inbox, Join, SettingsForm, GroupPage } from "./Groups";
 import { createRoot } from "react-dom/client";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   BrowserRouter,
   Routes,
@@ -14,7 +14,7 @@ import {
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 
 import { api, ApiError, client, useAction } from "./api";
-import { Auth, Home } from "./Auth";
+import { Home } from "./Home";
 import { Feedback } from "./ui";
 import { AccountMenu, ProfilePage } from "./AccountMenu";
 import "@fontsource-variable/bitter";
@@ -22,6 +22,7 @@ import "@fontsource-variable/manrope";
 import "./styles.css";
 import "./workspace.css";
 import type { components } from "./api/generated/types";
+const Auth = lazy(() => import("./Auth").then((m) => ({ default: m.Auth })));
 type Profile = components["schemas"]["Profile"];
 
 function endSession() {
@@ -146,7 +147,9 @@ function App() {
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}>
     <BrowserRouter>
-      <App />
+      <Suspense fallback={<Feedback busy />}>
+        <App />
+      </Suspense>
     </BrowserRouter>
   </QueryClientProvider>,
 );

@@ -4,12 +4,17 @@
 
 FortuneBite използва директно [GlasLab FastAPI](https://github.com/HHristov22/glaslab/blob/main/docs/api.md) в Cloud Run. Провери каталога с `curl -fsS https://glaslab-840583036406.europe-west1.run.app/v1/voices`. За озвучаване текстът за прочит се изпраща извън машината. При „Само текст“ няма заявка за синтез. Съществуващите готови записи се запазват. Нужни са PostgreSQL, uv и FFmpeg за проверка на MP3.
 
+В Production FastAPI стартира ограничени порции след запис и при проследяване на подготовката. Vercel Cron изпълнява /api/v1/maintenance всеки ден по график 03:00 UTC. Проверява каталога, обновява мострите, подновява опашката и почиства. При затворен екран и голям повод останалите задачи може да изчакат следващото изпълнение. В настройките на групата домакините виждат броя готови, чакащи и неуспешни записи.
+
+## Самостоятелна проверка извън Production
+
 Преди обновяване спри стария worker и архивирай базата и частните обекти. От корена изпълни следното.
 
 ```bash
 cd apps/api
 uv sync --locked
 uv run alembic upgrade head
+uv run python -m audio_worker sync
 uv run python -m audio_worker samples
 uv run python -m audio_worker run
 ```

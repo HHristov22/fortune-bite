@@ -150,7 +150,7 @@ def protect(request: Request):
             fail(403, "csrf", "Презареди страницата и опитай отново.")
 
 
-def configured():
+def configured(*, require_mail=True):
     if (
         not origin
         or any(len(env.get(k, "")) < 32 for k in ("OTP_PEPPER", "INVITE_PEPPER"))
@@ -165,13 +165,16 @@ def configured():
         and origin.startswith("https://")
         and env.get("MAIL_BACKEND") == "resend"
         and env.get("STORAGE_BACKEND") == "s3"
-        and all(env.get(k) for k in ("RESEND_API_KEY", "MAIL_FROM", "S3_BUCKET"))
+        and bool(env.get("S3_BUCKET"))
+        and (
+            not require_mail or all(env.get(k) for k in ("RESEND_API_KEY", "MAIL_FROM"))
+        )
         and (env["APP_ENV"] != "preview" or bool(env.get("PREVIEW_RECIPIENTS")))
     )
 
 
 def authenticate(request: Request, db: DB):
-    if not configured():
+    if not configured(require_mail=False):
         fail(503, "configuration", "Услугата не е готова.")
     request.state.user = session_user(request, db)
     protect(request)

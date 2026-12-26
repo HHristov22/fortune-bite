@@ -291,6 +291,8 @@ test("join after sign-in, archive, restore and transfer ownership", async ({
     .innerText({ timeout: 5000 });
   await snap(owner, "qr-invitation");
   await button(owner, "Готово").click();
+  await expect(link(owner, "Настройки")).toBeVisible();
+  await guest.bringToFront();
   await guest.goto("/groups/join#" + code);
   await expect(guest).toHaveURL(/\/login$/);
   await guest.getByLabel("Имейл").fill("guest" + id);
@@ -302,6 +304,7 @@ test("join after sign-in, archive, restore and transfer ownership", async ({
     guest.getByRole("heading", { name: "Край елхата" }),
   ).toBeVisible();
   const groupUrl = guest.url();
+  await owner.bringToFront();
   await link(owner, "Настройки").click();
   await button(owner, "Архивирай групата").click();
   await button(owner, "Архивирай").click();

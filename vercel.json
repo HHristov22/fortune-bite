@@ -31,6 +31,10 @@
         {
           "source": "/events/(.*)",
           "destination": "/index.html"
+        },
+        {
+          "source": "/profile",
+          "destination": "/index.html"
         }
       ]
     },
@@ -51,6 +55,12 @@
       "destination": {
         "service": "web"
       }
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/v1/maintenance",
+      "schedule": "0 3 * * *"
     }
   ]
 }

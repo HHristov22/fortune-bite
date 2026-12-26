@@ -1,13 +1,15 @@
 import json
 import logging
+import secrets
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from starlette.background import BackgroundTask
 from starlette.exceptions import HTTPException
 
 import audio
@@ -15,7 +17,19 @@ import auth
 import draws
 import events
 import groups
-from core import authenticate, configured, engine, fail, local
+import housekeeping
+from core import (
+    DB,
+    User,
+    authenticate,
+    cloud,
+    configured,
+    engine,
+    env,
+    fail,
+    limit,
+    local,
+)
 
 app = FastAPI(
     title="FortuneBite",
@@ -46,6 +60,18 @@ async def observe(request, call_next):
             json.dumps(dict(request_id=request.state.rid, error=type(exc).__name__))
         )
         response = error(request, 500, "internal", "Възникна грешка. Опитай отново.")
+    if cloud and (
+        getattr(request.state, "repair_audio", False)
+        or (
+            request.method == "POST"
+            and response.status_code < 300
+            and request.url.path.startswith("/api/v1/events/")
+            and request.url.path.endswith(
+                ("/prepare", "/fortunes", "/fill-builtin", "/retry", "/process")
+            )
+        )
+    ):
+        response.background = BackgroundTask(housekeeping.drain)
     response.headers.update(
         {
             "Cache-Control": "private, no-store",
@@ -107,14 +133,50 @@ def health():
 def ready():
     with engine.connect() as conn:
         if (
-            conn.scalar(text("SELECT version_num FROM alembic_version")) != "0010"
+            conn.scalar(text("SELECT version_num FROM alembic_version")) != "0011"
             or not configured()
         ):
             fail(503, "not_ready", "Услугата не е готова.")
     return {"ready": True}
 
 
+@app.get("/api/v1/status")
+def status():
+    with engine.connect() as conn:
+        return {
+            "database": conn.scalar(text("select version_num from alembic_version"))
+            == "0011",
+            "mail": "unavailable"
+            if not configured()
+            else (
+                "test"
+                if local or "onboarding@resend.dev" in env.get("MAIL_FROM", "")
+                else "configured"
+            ),
+        }
+
+
+@app.get("/api/v1/maintenance", include_in_schema=False)
+def maintenance(request: Request):
+    secret = env.get("CRON_SECRET", "")
+    if len(secret) < 32 or not secrets.compare_digest(
+        request.headers.get("authorization", "").encode(), ("Bearer " + secret).encode()
+    ):
+        fail(403, "forbidden", "Нямаш достъп.")
+    result = housekeeping.daily()
+    return JSONResponse(result, status_code=503 if result.get("failed") else 200)
+
+
 api = APIRouter(prefix="/api/v1", dependencies=[Depends(authenticate)])
+
+
+@api.post("/events/{e}/process", status_code=202)
+def process_audio(e: UUID, db: DB, user: User):
+    audio.host(db, e, user)
+    limit(db, "audio-kick:" + str(user["id"]), 30, 60)
+    return {"scheduled": cloud}
+
+
 api.include_router(auth.router)
 api.include_router(groups.router)
 api.include_router(events.router)

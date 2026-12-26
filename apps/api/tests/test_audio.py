@@ -112,6 +112,7 @@ def queue(monkeypatch, tmp_path):
                 "occasion.sql",
                 "history.sql",
                 "retention.sql",
+                "automation.sql",
             ):
                 conn.exec_driver_sql(
                     (
@@ -268,6 +269,7 @@ def test_playback_and_recovery(queue, monkeypatch, real):
     )
     assert client.get(path, headers={"Range": "bytes=99999999-"}).status_code == 416
     with engine.begin() as conn:
+        conn.exec_driver_sql("delete from jobs where status='succeeded'")
         store.delete(conn.scalar(text("select object_key from audio_assets")))
     assert client.get(path).status_code == 503
     with engine.begin() as conn:
@@ -474,3 +476,70 @@ def test_catalog_is_atomic_and_retains_historical_voices(queue, monkeypatch):
         ]
         assert conn.scalar(text("select active from voices where id='lora'")) is False
         assert conn.scalar(text("select spoken_text from fortunes")) is None
+
+
+def test_retention_reactivation_retry_and_leases(queue, monkeypatch):
+    import housekeeping as maintenance
+
+    engine, event, _ = queue
+    monkeypatch.setattr(maintenance, "engine", engine)
+    with maintenance.lease("audio") as first, maintenance.lease("audio") as second:
+        assert first and not second
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "update audio_assets set status='obsolete',object_key='old.mp3',duration_ms=300"
+        )
+        conn.exec_driver_sql(
+            "update audio_assets set obsolete_at=now()-interval '73 hours'"
+        )
+        store.put("old.mp3", b"old")
+        assert audio.enqueue(conn, event)
+    maintenance.prune()
+    assert store.size("old.mp3") == 3
+    with engine.begin() as conn:
+        audio.invalidate(conn, event)
+        assert not conn.scalar(
+            text("select obsolete_at<now()-interval '72 hours' from audio_assets")
+        )
+        conn.exec_driver_sql(
+            "update audio_assets set obsolete_at=now()-interval '73 hours'"
+        )
+    with monkeypatch.context() as patch:
+
+        def offline(key):
+            raise OSError
+
+        patch.setattr(store, "delete", offline)
+        with pytest.raises(OSError):
+            maintenance.prune()
+    assert maintenance.report()["retired_objects"] == 1
+    with engine.begin() as conn:
+        assert not audio.enqueue(conn, event)
+    maintenance.prune()
+    maintenance.prune()
+    assert maintenance.report()["retired_objects"] == 0
+    assert not (store.directory() / "old.mp3").exists()
+    with engine.connect() as conn:
+        assert conn.scalar(text("select status from audio_assets")) == "pending"
+
+
+def test_cron_is_private(monkeypatch):
+    import main
+
+    token = uuid4().hex
+    monkeypatch.setenv("CRON_SECRET", token)
+    monkeypatch.setattr(main.housekeeping, "daily", lambda: {"failed": []})
+    with TestClient(main.app) as client:
+        for header in ["", "Bearer bogus", "Basic " + token]:
+            assert (
+                client.get(
+                    "/api/v1/maintenance", headers={"authorization": header}
+                ).status_code
+                == 403
+            )
+        assert (
+            client.get(
+                "/api/v1/maintenance", headers={"authorization": "Bearer " + token}
+            ).status_code
+            == 200
+        )

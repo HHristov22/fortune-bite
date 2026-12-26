@@ -10,7 +10,8 @@ services:
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - dbdata:/var/lib/postgresql/data
+      - type: tmpfs
+        target: /var/lib/postgresql/data
       - ./reference:/reference:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
@@ -44,5 +45,3 @@ services:
       - ./apps/api/private/audio:/opt/fortune/apps/api/private/audio
     security_opt:
       - no-new-privileges:true
-volumes:
-  dbdata:

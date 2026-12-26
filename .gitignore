@@ -43,3 +43,5 @@ test-results/
 *.local
 *.sqlite3
 .vite/
+
+test-results-*/

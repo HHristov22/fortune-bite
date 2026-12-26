@@ -3,7 +3,7 @@ import type { components } from "./api/generated/types";
 import { Options, Defaults } from "./Defaults";
 import { EventList } from "./Events";
 import { useState, useEffect } from "react";
-import { QRCodeSVG } from "qrcode.react";
+import { lazy, Suspense } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Sparkles,
@@ -21,6 +21,9 @@ import { api, useData, useAction } from "./api";
 import { Back, Clipboard, Feedback, Modal } from "./ui";
 
 import { kinds, Role, GroupSummary, GroupCounts } from "./GroupSummary";
+const QRCodeSVG = lazy(() =>
+  import("qrcode.react").then((m) => ({ default: m.QRCodeSVG })),
+);
 type ArchivedGroup = components["schemas"]["ArchivedGroup"];
 type Group = components["schemas"]["Group"];
 export type Member = components["schemas"]["Member"];
@@ -207,16 +210,18 @@ function Issued({ code, close }: { code: string; close: () => void }) {
           <strong className="text-xl">{code}</strong>
           <Clipboard value={code} />
         </div>
-        <QRCodeSVG
-          className="self-center"
-          value={url}
-          size={160}
-          marginSize={4}
-          fgColor="#123b32"
-          level="M"
-          role="img"
-          aria-label="QR код за присъединяване"
-        />
+        <Suspense fallback={<p>Подготвяме кода…</p>}>
+          <QRCodeSVG
+            className="self-center"
+            value={url}
+            size={160}
+            marginSize={4}
+            fgColor="#123b32"
+            level="M"
+            role="img"
+            aria-label="QR код за присъединяване"
+          />
+        </Suspense>
         <p>Сканирай, влез в профила си и потвърди кода.</p>
         {"share" in navigator && (
           <button className="secondary" onClick={share}>
@@ -560,6 +565,7 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
         <div className="columns">
           <div className="stack">
             <SettingsForm group={g} />
+            <AudioOverview base={base} />
             {g.role === "owner" && <ArchiveGroup group={g} />}
           </div>
           <div className="stack">
@@ -593,5 +599,48 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
       <EventList base={base} host={host} />
       <GroupCounts base={base} host={host} />
     </>
+  );
+}
+
+function AudioOverview({ base }: { base: string }) {
+  const state = useData<components["schemas"]["AudioOverview"]>(
+    base + "/audio-status",
+    30000,
+  );
+  const audio = state.data;
+  return (
+    <section className="card stack">
+      <h2>Озвучаване</h2>
+      <Feedback busy={state.isPending} error={state.error} />
+      {audio && (
+        <>
+          <p>
+            Готови записи <strong>{audio.ready}</strong> · В подготовка{" "}
+            <strong>{audio.pending}</strong> · Неуспешни{" "}
+            <strong>{audio.failed}</strong>
+          </p>
+          <p>
+            Гласове от GlasLab · {audio.voices}
+            {audio.synced && (
+              <>
+                <br />
+                Обновени на {date(audio.synced)}
+              </>
+            )}
+          </p>
+          {audio.failed > 0 && (
+            <Link to={base}>Отвори повода и опитай отново</Link>
+          )}
+        </>
+      )}
+      <button
+        type="button"
+        className="secondary"
+        disabled={state.isFetching}
+        onClick={() => void state.refetch()}
+      >
+        Провери отново
+      </button>
+    </section>
   );
 }

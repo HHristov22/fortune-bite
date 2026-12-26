@@ -532,3 +532,27 @@ def test_recovery_mail_error_remains_private_and_revokes_code(monkeypatch):
     finally:
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM users WHERE id=:id"), {"id": profile["id"]})
+
+
+def test_mail_outage_does_not_break_password_login(monkeypatch):
+    import auth
+
+    c = client()
+    email = f"{uuid4()}@example.test"
+    data = challenge(c, email)
+    assert c.post(base + "/auth/register/verify", json={**data, **names}).is_success
+    c.cookies.clear()
+    monkeypatch.setattr(auth, "configured", lambda: False)
+    assert (
+        c.post(
+            base + "/auth/login/start", json={"identifier": email, "password": password}
+        ).status_code
+        == 200
+    )
+    c.cookies.clear()
+    assert (
+        c.post(
+            base + "/auth/register/start", json={"email": email, **names}
+        ).status_code
+        == 503
+    )

@@ -7,7 +7,9 @@ flowchart LR
  Gateway -->|/api/v1| API[FastAPI]
  API --> Mail[Mailpit или Resend]
  API <--> DB[(PostgreSQL 17 / Neon)]
- DB <--> Worker[Python worker]
+ API --> Worker[Python worker във Vercel]
+ Cron[Vercel Cron] --> API
+ DB <--> Worker
  Worker --> TTS[GlasLab FastAPI]
  TTS -->|MP3| Worker
  Worker -->|Проверен MP3| Storage[Частни файлове / S3]
@@ -22,7 +24,7 @@ flowchart LR
 
 ## Таблици
 
-`users`, `otp_challenges`, `sessions`, `voices`, `groups`, `memberships`, `invites`, `personal_invites`, `events`, `event_participants`, `builtin_fortunes`, `fortunes`, `draws`, `audio_assets`, `jobs`, `audit_log`, `rate_limits`. Служебната alembic_version следи версията на схемата.
+`users`, `otp_challenges`, `sessions`, `voices`, `groups`, `memberships`, `invites`, `personal_invites`, `events`, `event_participants`, `builtin_fortunes`, `fortunes`, `draws`, `audio_assets`, `jobs`, `audit_log`, `rate_limits`, `event_writers`, `personal_fortunes`, `maintenance_runs`, `worker_leases`, `retired_objects`. Служебната alembic_version следи версията на схемата.
 
 ## HTTP операции
 
@@ -32,15 +34,25 @@ flowchart LR
 |---|---|
 | `/health` | GET |
 | `/ready` | GET |
+| `/status` | GET |
+| `/events/{e}/process` | POST |
+| `/auth/reset/start` | POST |
+| `/auth/reset/verify` | POST |
 | `/auth/register/start` | POST |
-| `/auth/activity` | POST |
 | `/auth/login/start` | POST |
+| `/auth/activity` | POST |
 | `/auth/register/verify` | POST |
 | `/auth/login/verify` | POST |
-| `/me` | GET |
+| `/me` | GET, DELETE |
+| `/me/avatar` | PATCH |
 | `/auth/logout` | POST |
+| `/auth/logout-all` | POST |
 | `/groups` | GET, POST |
+| `/groups/archived` | GET |
+| `/groups/{g}/archive` | POST |
+| `/groups/{g}/restore` | POST |
 | `/groups/{g}` | GET, PATCH |
+| `/groups/{g}/counts` | GET |
 | `/groups/{g}/codes` | POST, GET |
 | `/groups/{g}/codes/{i}` | DELETE |
 | `/groups/join` | POST |
@@ -51,8 +63,10 @@ flowchart LR
 | `/groups/{g}/invitations/{i}` | DELETE |
 | `/invitations/{i}/accept` | POST |
 | `/invitations/{i}/decline` | POST |
+| `/groups/{g}/audio-status` | GET |
 | `/groups/{g}/events` | GET, POST |
 | `/events/{e}/manage` | GET |
+| `/events/{e}/writers` | PUT |
 | `/events/{e}` | PATCH |
 | `/events/{e}/collect` | POST |
 | `/events/{e}/contributions/me` | GET |
@@ -60,9 +74,11 @@ flowchart LR
 | `/events/{e}/fortunes/{f}` | PATCH, DELETE |
 | `/events/{e}/fill-builtin` | POST |
 | `/events/{e}/prepare` | POST |
+| `/events/{e}/text-only` | POST |
 | `/events/{e}/publish` | POST |
 | `/events/{e}/close` | POST |
 | `/history` | GET |
+| `/history/{draw_id}` | DELETE |
 | `/events/{e}/me` | GET |
 | `/events/{e}/draw` | POST |
 | `/voices` | GET |
@@ -71,6 +87,8 @@ flowchart LR
 | `/events/{e}/fortunes/{f}/retry` | POST |
 | `/events/{e}/fortunes/{f}/preview` | GET |
 | `/events/{e}/me/audio` | GET |
+
+Защитен GET /maintenance се извиква от Vercel Cron. Новите тегления записват личното копие чрез тригер в същата транзакция. При изтриване от историята draws.hidden_at запазва разпределението. След 90 дни се почиства приключилият повод с аудиото. Личният текст остава до изтриване.
 
 ## Аватари и имена
 

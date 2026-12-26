@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Person } from "./Avatar";
-import { api, useAction, useData } from "./api";
+import { api, client, useAction, useData } from "./api";
 import type { Member } from "./Groups";
-import type { Management } from "./Events";
+import type { Management, Celebration } from "./Events";
 import { Feedback, Modal } from "./ui";
 
 type Rules = Pick<Management, "writer_mode" | "writer_ids">;
@@ -111,11 +111,20 @@ export function ChangeWriters({
   const { members, rules, field, valid } = useWriters(e, userId);
   const save = useAction(
     () =>
-      api("/events/" + e.id + "/writers", "PUT", {
+      api<Celebration>("/events/" + e.id + "/writers", "PUT", {
         expected_version: e.version,
         ...rules,
       }),
-    close,
+    (saved) => {
+      const queryKey = ["/events/" + e.id + "/manage"];
+      void client.cancelQueries({ queryKey });
+      client.setQueryData<Management>(queryKey, (current) =>
+        current && rules && saved.version >= current.version
+          ? { ...current, ...saved, ...rules, writing_host_id: userId }
+          : current,
+      );
+      close();
+    },
   );
   return (
     <Modal title="Права за добавяне" onClose={close}>

@@ -639,3 +639,27 @@ def accept_invitation(i: UUID, db: DB, user: User) -> Joined:
 @router.post("/invitations/{i}/decline", status_code=204)
 def decline_invitation(i: UUID, db: DB, user: User):
     respond(db, i, user["id"], False)
+
+
+class AudioOverview(BaseModel):
+    ready: int
+    pending: int
+    failed: int
+    voices: int
+    synced: datetime | None
+
+
+@router.get("/groups/{g}/audio-status")
+def audio_overview(g: UUID, db: DB, user: User) -> AudioOverview:
+    membership(db, g, user["id"], host=True)
+    return one(
+        db,
+        """select count(*) filter(where a.status='ready') ready,
+    count(*) filter(where a.status='pending') pending,
+    count(*) filter(where a.status='failed') failed,
+    (select count(*) from voices where active) voices,
+    (select max(last_seen_at) from voices where active) synced
+    from events e join audio_assets a on a.event_id=e.id where e.group_id=:g and e.status<>'closed'
+    and (e.ends_at is null or e.ends_at>now())""",
+        g=g,
+    )

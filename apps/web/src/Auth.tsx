@@ -1,55 +1,14 @@
 import type { components } from "./api/generated/types";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ArrowRight, MailCheck, X } from "lucide-react";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { api, ApiError, client } from "./api";
+import { api, ApiError, client, useData } from "./api";
 import { PasswordField } from "./PasswordField";
 import { Feedback } from "./ui";
-import { Winter } from "./Winter";
-import { Snowfall } from "./Snowfall";
 import { AvatarPicker } from "./Avatar";
-import { Logo } from "./Logo";
-
-export function Home() {
-  return (
-    <main className="welcome">
-      <Winter />
-      <div className="intro">
-        <h1>
-          <Logo />
-        </h1>
-        <p className="tagline">One bite. One fortune.</p>
-        <p className="motto">Коледни късмети</p>
-        <div className="actions">
-          <Link
-            to="/login"
-            state={{ trigger: "login" }}
-            id="login-link"
-            className="btn"
-            aria-haspopup="dialog"
-          >
-            Вход <ArrowRight />
-          </Link>
-          <Link
-            to="/register"
-            state={{ trigger: "register" }}
-            id="register-link"
-            className="btn secondary"
-            aria-haspopup="dialog"
-          >
-            Създай акаунт
-          </Link>
-        </div>
-      </div>
-      <Snowfall />
-      <Outlet />
-    </main>
-  );
-}
-
 const fields = [
   ["first_name", "Собствено име", "given-name"],
   ["middle_name", "Бащино име", "additional-name"],
@@ -71,6 +30,7 @@ const schema = z.object({
 });
 type Challenge = components["schemas"]["Challenge"];
 export function Auth({ signup }: { signup: boolean }) {
+  const service = useData<{ mail: string }>("/status");
   const {
     register,
     handleSubmit,
@@ -223,6 +183,16 @@ export function Auth({ signup }: { signup: boolean }) {
           <X />
         </button>
       </div>
+      {service.data?.mail === "unavailable" && (
+        <p role="status">
+          Изпращането на кодове по имейл временно не е достъпно.
+        </p>
+      )}
+      {import.meta.env.PROD && service.data?.mail === "test" && (
+        <p role="status">
+          Тестов режим. Кодове получава само адресът на собственика на Resend.
+        </p>
+      )}
       {recover ? (
         <Recovery
           email={getValues("email") || ""}
