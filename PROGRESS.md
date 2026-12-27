@@ -309,3 +309,9 @@ Vercel Web Analytics е ограничен до основния Production ад
 - От apps/api командата uv run python -m audio_worker prewarm --limit 20 --voice lora --voice yavor създаде 40 записа чрез GlasLab. Запазено е изписването „БДЖ“, при прочит „бе де же“. Проверени са всички 40 варианта чрез test_full_catalog_playback_without_synthesis на изолирана база. Локалният плеър и ZIP архивът остават извън Git. Превключването на гласовете и поредното слушане са проверени в Chromium и WebKit.
 - scripts/qa.sh -q отчете 143 успешни теста, 19 подпроверки и 5 пропуснати теста, сред които проверката на готовите файлове, изпълнена отделно след синтеза. Успешни са 38 Playwright, 35 Vitest, Ruff, Prettier, build, check_kit.py, check_bundle.py и verify_routes.py.
 - Готово за локално преслушване на http://localhost:5189/private/fortunes.html. Няма блокери за локален преглед. Публикуването, импортът в Neon и качването на записи в Production остават за отделно одобрение.
+
+## 27 декември 2026 г. · Нов прочит на №15, №16 и №19
+
+- Обновен е текстът на №15 в каталога, локалната база и архива с двата акаунта. За №15, №16 и №19 са синтезирани шест нови MP3 записа с Лора и Явор чрез GlasLab. Сравнението с предишния ZIP потвърди, че останалите 34 записа са идентични.
+- Минаха scripts/check_kit.py, scripts/local_demo.sh check и test_full_catalog_playback_without_synthesis за всички 40 варианта. Проверени са двата локални плеъра в Chromium и WebKit, включително възпроизвеждането на всеки от шестте нови записа.
+- За преглед на промените отвори http://localhost:5189/private/fortunes-15-16-19.html. Няма блокери за локален преглед. Production остава без промени.
