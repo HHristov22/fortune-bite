@@ -660,3 +660,28 @@ body:has(.workspace dialog[open]) {
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
+
+.table-setup .columns {
+  align-items: start;
+  gap: clamp(1.25rem, 3vw, 2.5rem);
+}
+.table-setup .voice-picker {
+  border: none;
+  padding-top: 0;
+}
+.table-setup p,
+.field-note {
+  font-size: 0.9rem;
+  font-weight: 500;
+  line-height: 1.45;
+  color: #496458;
+}
+.table-setup > button {
+  min-width: min(100%, 16rem);
+  align-self: flex-end;
+}
+@media (max-width: 40rem) {
+  .table-setup > button {
+    width: 100%;
+  }
+}

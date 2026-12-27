@@ -5,7 +5,7 @@ import { DraftCleanup } from "./DraftCleanup";
 import { Draw } from "./Draw";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Link, useParams } from "react-router-dom";
+import { Link, Navigate, useParams } from "react-router-dom";
 import { GroupCounts, Pastry } from "./GroupSummary";
 import {
   Plus,
@@ -41,7 +41,13 @@ function Schedule({ event: e }: { event: Celebration }) {
   });
   return <p>До {day} включително</p>;
 }
-function PastEvent({ event: e }: { event: Management | Mine }) {
+function PastEvent({
+  event: e,
+  embedded = false,
+}: {
+  event: Management | Mine;
+  embedded?: boolean;
+}) {
   const archive = useData<components["schemas"]["ArchivedFortune"][]>(
     "/events/" + e.id + "/archive",
     undefined,
@@ -49,7 +55,7 @@ function PastEvent({ event: e }: { event: Management | Mine }) {
   );
   return (
     <>
-      <Heading event={e} />
+      {!embedded && <Heading event={e} />}
       {e.status === "closed" ? (
         <>
           <h2>Късметите от баницата</h2>
@@ -123,20 +129,7 @@ export function EventList({ base, host }: { base: string; host: boolean }) {
   const active = current?.filter((e) => !archived.has(e.id));
   return (
     <>
-      <div className="row spread mt-5">
-        <h2 className="section-title">
-          <CalendarDays />
-          Поводи
-        </h2>
-        <Link className="btn secondary" to={base + "/events/new"}>
-          <Plus />
-          Нова баница
-        </Link>
-      </div>
       <Feedback error={events.error} busy={events.isPending} />
-      {active?.length === 0 && (
-        <p>Започни с нова баница за следващия празник.</p>
-      )}
       {active?.map((e) => (
         <EventCard key={e.id} event={e} host={host} />
       ))}
@@ -233,32 +226,58 @@ function EventCard({ event: e, host }: { event: Celebration; host: boolean }) {
   );
 }
 
-export function NewEvent() {
-  const base = "/groups/" + useParams().groupId;
-  const { data: group, error } = useData<components["schemas"]["Group"]>(base);
-  if (!group || error) return <Feedback busy={!error} error={error} />;
+export function TableBanitsa({
+  eventId,
+  userId,
+}: {
+  eventId: string;
+  userId: string;
+}) {
+  const { data: e, error } = useData<Management>(
+    "/events/" + eventId + "/manage",
+    4000,
+  );
+  if (!e || error) return <Feedback busy={!error} error={error} />;
+  const counts = <GroupCounts base={"/groups/" + e.group_id} events={[e]} />;
+  if (e.read_only)
+    return (
+      <>
+        <PastEvent event={e} embedded />
+        {counts}
+      </>
+    );
+  const served = e.status === "open" || e.status === "scheduled";
+  const base = "/events/" + eventId;
   return (
     <>
-      <Back to={base}>Към трапезата</Back>
-      <h1>Нова баница</h1>
-
-      <Suspense fallback={<Feedback busy />}>
-        <Draft
-          event={{
-            group_id: group.id,
-            writer_mode: "review",
-            is_owner: group.role === "owner",
-            title: "",
-            ends_at: null,
-            audio_mode: "required",
-            voice_id: group.default_voice_id,
-            fortunes: [],
-          }}
-        />
-      </Suspense>
+      <div className="row spread">
+        <div className="row">
+          <span className={"status-tag " + e.status}>{labels[e.status]}</span>
+          <Schedule event={e} />
+        </div>
+        {served && (
+          <Link className="btn secondary" to={base + "/manage"}>
+            <Settings2 />
+            Управление
+          </Link>
+        )}
+      </div>
+      {served ? (
+        <div className="columns">
+          <Draw key={base} base={base} />
+          <div className="stack">
+            {counts}
+            <AddFortunes event={e} />
+            <Proposals event={e} />
+          </div>
+        </div>
+      ) : (
+        <ManagementBody event={e} userId={userId} />
+      )}
     </>
   );
 }
+
 function StockNotice({ event: e }: { event: Celebration }) {
   if (e.status !== "open" && e.status !== "scheduled") return null;
   return (
@@ -684,7 +703,9 @@ function Controls({ event: e }: { event: Management }) {
             className="quiet"
             onClick={() => {
               if (
-                confirm("Да върна ли повода в чернова и да спра подготовката?")
+                confirm(
+                  "Да върна ли баницата в чернова и да спра подготовката?",
+                )
               )
                 action.mutate({
                   path: "collect",
@@ -695,7 +716,7 @@ function Controls({ event: e }: { event: Management }) {
             Върни в чернова
           </button>
         )}
-        {["scheduled", "open", "closed"].includes(e.status) && (
+        {e.has_legacy && ["scheduled", "open", "closed"].includes(e.status) && (
           <Link className="btn" to={base}>
             Към баницата
           </Link>
@@ -752,6 +773,20 @@ export function Manage({ userId }: { userId: string }) {
   return (
     <>
       <Heading event={e} />
+      <ManagementBody event={e} userId={userId} />
+    </>
+  );
+}
+
+function ManagementBody({
+  event: e,
+  userId,
+}: {
+  event: Management;
+  userId: string;
+}) {
+  return (
+    <>
       {e.status === "draft" ? (
         <Suspense fallback={<Feedback busy />}>
           <Draft key={e.version} event={e} />
@@ -773,6 +808,7 @@ export function EventPage() {
   const base = "/events/" + useParams().eventId;
   const { data: e, error } = useData<Mine>(base + "/contributions/me", 5000);
   if (!e || error) return <Feedback busy={!error} error={error} />;
+  if (!e.has_legacy) return <Navigate to={"/groups/" + e.group_id} replace />;
   if (e.read_only) return <PastEvent event={e} />;
   return (
     <>

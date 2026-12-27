@@ -12,7 +12,7 @@ test.each([
   "/history",
   "/profile",
   "/invitations",
-  ...["", "/manage", "/events/new"].map((x) => "/groups/" + id + x),
+  ...["", "/manage"].map((x) => "/groups/" + id + x),
   "/events/" + id,
   "/events/" + id + "/manage",
 ])("sanitizes %s", (path) => {
@@ -24,6 +24,9 @@ test.each([
     origin +
       path.replace(id, path.startsWith("/groups") ? ":groupId" : ":eventId"),
   );
+});
+test("old creation shortcuts are not a second page view", () => {
+  expect(pageName("/groups/" + id + "/events/new")).toBeNull();
 });
 test("rejects unknown pages, other origins and events", () => {
   for (const url of [

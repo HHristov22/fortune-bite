@@ -35,8 +35,16 @@ test("a returning tab summarizes new invitations and synchronizes with an active
   for (const name of ["Зимна трапеза", "Край елхата"]) {
     await host.goto("/groups/new");
     await host.getByLabel("Име на трапезата").fill(name);
+    await host
+      .getByLabel("Кога ще вдигнем трапезата?")
+      .fill(new Date(Date.now() + 86400000).toISOString().slice(0, 10));
+    await host
+      .getByLabel("Как да поднесем късметите?")
+      .selectOption("text_only");
     await button(host, "Сложи трапеза").click();
-    await button(host, "Готово").click();
+    await expect(button(host, "Покани гости")).toBeVisible();
+    await expect(host.getByRole("dialog")).toHaveCount(0);
+
     await button(host, "Покани гости").click();
     await host.getByPlaceholder("@hrh....", { exact: true }).fill(username);
     await button(host, "Изпрати покана").click();

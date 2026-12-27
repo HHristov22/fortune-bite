@@ -1,8 +1,15 @@
 import { PageAnalytics } from "./PageAnalytics";
 import { useActivity } from "./useActivity";
 import { History } from "./Draw";
-import { NewEvent, Manage, EventPage } from "./Events";
-import { Dashboard, Inbox, Join, SettingsForm, GroupPage } from "./Groups";
+import { Manage, EventPage } from "./Events";
+import {
+  type TableCode,
+  Dashboard,
+  Inbox,
+  Join,
+  SettingsForm,
+  GroupPage,
+} from "./Groups";
 import { createRoot } from "react-dom/client";
 import { lazy, Suspense, useEffect, useState } from "react";
 import {
@@ -33,6 +40,7 @@ function endSession() {
 }
 function App() {
   const { pathname } = useLocation();
+  const [issued, setIssued] = useState<TableCode>();
   const [registered, setRegistered] = useState(false);
   // Keep the invitation in memory only, including during sign in or registration.
   const [invitation, setInvitation] = useState(() =>
@@ -59,6 +67,14 @@ function App() {
   });
   useActivity(me?.id);
   const logout = useAction(() => api("/auth/logout", "POST"), endSession);
+  useEffect(() => {
+    if (
+      issued &&
+      (!me ||
+        (pathname !== "/groups/new" && pathname !== "/groups/" + issued.id))
+    )
+      setIssued(undefined);
+  }, [issued, me, pathname]);
   useEffect(() => {
     function restore(ev: PageTransitionEvent) {
       if (ev.persisted) {
@@ -149,19 +165,28 @@ function App() {
                 )
               }
             />
-            <Route path="/groups/new" element={<SettingsForm />} />
+            <Route
+              path="/groups/new"
+              element={<SettingsForm onCreated={setIssued} />}
+            />
             <Route
               path="/groups/join"
               element={
                 <Join invitation={invitation} clearInvitation={setInvitation} />
               }
             />
-            <Route path="/groups/:groupId" element={<GroupPage />} />
+            <Route
+              path="/groups/:groupId"
+              element={<GroupPage userId={me.id} issued={issued} />}
+            />
             <Route
               path="/groups/:groupId/manage"
-              element={<GroupPage manage />}
+              element={<GroupPage userId={me.id} manage />}
             />
-            <Route path="/groups/:groupId/events/new" element={<NewEvent />} />
+            <Route
+              path="/groups/:groupId/events/new"
+              element={<Navigate to="../.." relative="path" replace />}
+            />
             <Route
               path="/events/:eventId/manage"
               element={<Manage userId={me.id} />}

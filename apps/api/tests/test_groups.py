@@ -117,6 +117,7 @@ def test_retired_group_fields_and_access_audit(family):
             host.post("/groups", json={"name": "Тест", field: value}).status_code == 422
         )
         assert host.patch(path, json={field: value}).status_code == 422
+    assert host.patch(path, json={"default_voice_id": "yavor"}).status_code == 422
     assert host.patch(path, json={"name": "Тест 2"}).is_success
     assert clients["yana"].post("/groups/join", json={"code": group["code"]}).is_success
     with core.engine.connect() as conn:
@@ -392,8 +393,8 @@ def test_active_group_counts_and_reentry(family, depart):
     )
     with core.engine.begin() as conn:
         params["e"] = conn.scalar(
-            text("""INSERT INTO events(group_id,created_by,title,target_count,voice_id,model_revision,status,starts_at,ends_at,audio_mode)
-            VALUES(:g,:host,'Повод',1,'lora','unprepared','open',now(),now()+interval '1 day','text_only') RETURNING id"""),
+            text("""UPDATE events SET target_count=1,status='open',starts_at=now(),
+            ends_at=now()+interval '1 day',audio_mode='text_only' WHERE group_id=:g RETURNING id"""),
             params,
         )
         params["f"] = conn.scalar(

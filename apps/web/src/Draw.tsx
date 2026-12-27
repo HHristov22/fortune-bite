@@ -261,7 +261,7 @@ export function Draw({ base }: { base: string }) {
       )}
       {result && (
         <Link className="text" to={"/history?event=" + result.event_id}>
-          Моите късмети от този повод · {results.length} →
+          Моите късмети от тази трапеза · {results.length} →
         </Link>
       )}
     </section>
@@ -324,7 +324,9 @@ export function History() {
               )}
             </h2>
             <p>
-              {r.group_name} ·{" "}
+              {r.group_name && r.group_name !== r.title
+                ? r.group_name + " · "
+                : null}
               <Link
                 className="text"
                 to={"/history?draw=" + r.draw_id}

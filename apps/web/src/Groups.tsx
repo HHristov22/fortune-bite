@@ -1,8 +1,10 @@
 import { TableActions } from "./TableActions";
 import { Person } from "./Avatar";
 import type { components } from "./api/generated/types";
-import { Options, Defaults } from "./Defaults";
-import { EventList } from "./Events";
+import { Options } from "./Defaults";
+import { Deadline, Reading } from "./TableFields";
+import { useWriters } from "./Writers";
+import { EventList, TableBanitsa } from "./Events";
 import { useState, useEffect } from "react";
 import { lazy, Suspense } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -233,19 +235,43 @@ function Issued({ code, close }: { code: string; close: () => void }) {
     </Modal>
   );
 }
-export function SettingsForm({ group: g }: { group?: Group }) {
+export type TableCode = { id: string; code: string };
+
+export function SettingsForm({
+  group: g,
+  onCreated,
+}: {
+  group?: Group;
+  onCreated?: (issued: TableCode) => void;
+}) {
   const nav = useNavigate();
-  const save = useAction((form: FormData) =>
-    api<Group & { code?: string }>(
-      g ? "/groups/" + g.id : "/groups",
-      g ? "PATCH" : "POST",
+  const { rules, field } = useWriters({
+    is_owner: true,
+    writer_mode: "review",
+  });
+  const save = useAction(async (form: FormData) => {
+    const identity = {
+      name: String(form.get("name")).trim(),
+      kind: form.get("kind"),
+    };
+    if (g) {
+      await api("/groups/" + g.id, "PATCH", identity);
+      return;
+    }
+    const created = await api<components["schemas"]["NewGroup"]>(
+      "/groups",
+      "POST",
       {
-        name: form.get("name"),
-        kind: form.get("kind"),
-        default_voice_id: form.get("voice_id") ?? undefined,
+        ...identity,
+        ...rules,
+        ends_on: form.get("ends_on"),
+        audio_mode: form.get("audio_mode"),
+        default_voice_id: form.get("voice_id") ?? "lora",
       },
-    ),
-  );
+    );
+    onCreated?.({ id: created.id, code: created.code });
+    nav("/groups/" + created.id, { replace: true });
+  });
   return (
     <>
       {!g && (
@@ -255,30 +281,41 @@ export function SettingsForm({ group: g }: { group?: Group }) {
         </>
       )}
       <form
-        className="card stack narrow group-form"
+        className={"card stack group-form " + (g ? "narrow" : "table-setup")}
         onSubmit={(e) => {
           e.preventDefault();
-          save.mutate(new FormData(e.currentTarget));
+          if (!save.isPending) save.mutate(new FormData(e.currentTarget));
         }}
       >
         {g && <h2>За трапезата</h2>}
-        <label>
-          Име на трапезата
-          <input
-            name="name"
-            placeholder="Например Коледа у дома"
-            required
-            maxLength={100}
-            defaultValue={g?.name}
-          />
-        </label>
-        <label>
-          Кого ще поканиш?
-          <select name="kind" defaultValue={g?.kind}>
-            <Options items={kinds} />
-          </select>
-        </label>
-        <Defaults voice={g?.default_voice_id ?? "lora"} />
+        <div className={g ? "stack" : "columns"}>
+          <div className="stack">
+            <label>
+              Име на трапезата
+              <input
+                name="name"
+                placeholder="Например Коледа у дома"
+                required
+                pattern=".*\S.*"
+                maxLength={100}
+                defaultValue={g?.name}
+              />
+            </label>
+            <label>
+              Кого ще поканиш?
+              <select name="kind" defaultValue={g?.kind}>
+                <Options items={kinds} />
+              </select>
+            </label>
+            {!g && <Deadline />}
+          </div>
+          {!g && (
+            <div className="stack">
+              {field}
+              <Reading />
+            </div>
+          )}
+        </div>
         <Feedback
           error={save.error}
           success={g && save.isSuccess ? "Промените са запазени." : ""}
@@ -287,12 +324,6 @@ export function SettingsForm({ group: g }: { group?: Group }) {
           {g ? "Запази настройките" : "Сложи трапеза"}
         </button>
       </form>
-      {save.data?.code && (
-        <Issued
-          code={save.data.code}
-          close={() => nav("/groups/" + save.data?.id, { replace: true })}
-        />
-      )}
     </>
   );
 }
@@ -530,7 +561,16 @@ function ArchiveGroup({ group }: { group: Group }) {
   );
 }
 
-export function GroupPage({ manage = false }: { manage?: boolean }) {
+export function GroupPage({
+  manage = false,
+  userId,
+  issued,
+}: {
+  manage?: boolean;
+  userId: string;
+  issued?: TableCode;
+}) {
+  const [showCode, setShowCode] = useState(false);
   const base = "/groups/" + useParams().groupId;
   const { data: g, error } = useData<Group>(base, 15000);
   if (!g || error)
@@ -571,13 +611,34 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
         </div>
         <div className="page-actions">
           <Inviter base={base} />
+          {issued?.id === g.id && (
+            <>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => setShowCode(true)}
+              >
+                <QrCode />
+                Код за трапезата
+              </button>
+              {showCode && (
+                <Issued code={issued.code} close={() => setShowCode(false)} />
+              )}
+            </>
+          )}
           <Link className="btn secondary" to={base + "/manage"}>
             <Settings />
             Настройки
           </Link>
         </div>
       </div>
-      <EventList base={base} host={host} />
+      {g.has_legacy ? (
+        <EventList base={base} host={host} />
+      ) : g.event_id ? (
+        <TableBanitsa key={g.event_id} eventId={g.event_id} userId={userId} />
+      ) : (
+        <p>Трапезата е вдигната.</p>
+      )}
       <LeaveTable key={base} base={base} name={g.name} host={host} />
     </>
   );

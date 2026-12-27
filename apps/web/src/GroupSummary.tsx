@@ -67,7 +67,7 @@ export function GroupSummary({ group: g }: { group: Group }) {
         <div className="featured-event">
           <Pastry total={event.total} remaining={event.remaining} />
           <div>
-            <strong>{event.title}</strong>
+            {event.title !== g.name && <strong>{event.title}</strong>}
             <p>
               {event.status === "open"
                 ? event.remaining
@@ -92,7 +92,17 @@ export function GroupSummary({ group: g }: { group: Group }) {
           </div>
         </div>
       ) : (
-        <p>Чакаме следващия повод.</p>
+        <p>
+          {g.occasion_status === "collecting"
+            ? "Събираме късмети"
+            : g.occasion_status === "draft"
+              ? "Чернова"
+              : g.occasion_status === "preparing"
+                ? "Озвучаваме късметите"
+                : g.occasion_status === "ready"
+                  ? "Готова за поднасяне"
+                  : "Трапезата е вдигната."}
+        </p>
       )}
       <div className="summary-footer">
         Към трапезата <ArrowRight />
@@ -161,9 +171,7 @@ export function GroupCounts({
             ))}
           </select>
         </label>
-      ) : (
-        <p>{event.title}</p>
-      )}
+      ) : null}
       <p className="sr-only" role="status" aria-atomic="true">
         Показваме парчетата от баницата „{labels.get(event.id)}“.
       </p>

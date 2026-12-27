@@ -14,7 +14,7 @@ const pages = new Set([
   "/history",
 ]);
 const uuid = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
-const group = new RegExp("^/groups/" + uuid + "(/manage|/events/new)?$");
+const group = new RegExp("^/groups/" + uuid + "(/manage)?$");
 const occasion = new RegExp("^/events/" + uuid + "(/manage)?$");
 
 export function pageName(path: string) {

@@ -1,22 +1,20 @@
 """Event configuration, contribution and publication. All writes serialize on the event."""
 
 import re
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime
 from typing import Annotated, Literal
 from unicodedata import normalize
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Header, HTTPException, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 
 from catalog import canonical
-from core import DB, User, fail, limit
+from core import DB, User, fail
 from groups import (
     OCCASION_ORDER,
     Input,
-    Name,
     Voice,
     audit,
     check_voice,
@@ -26,10 +24,11 @@ from groups import (
     one,
     rows,
 )
+from occasion import AudioMode, WriterMode, calendar_day, end_of_day
 from stock import STOCK_SQL
 
 router = APIRouter(tags=["events"])
-AudioMode = Literal["required", "text_only"]
+
 Text = Annotated[str, Field(min_length=1, max_length=400)]
 Version = Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]
 
@@ -51,9 +50,6 @@ class Publish(Action):
     mode: Literal["now"] = "now"
 
 
-WriterMode = Literal["review", "all"]
-
-
 class Writers(Input):
     writer_mode: WriterMode
 
@@ -63,36 +59,16 @@ class SetWriters(Action, Writers):
 
 
 class EventSettings(Input):
-    title: Name | None = None
     writers: Writers | None = None
     voice_id: Voice | None = None
     ends_on: date | None = None
     audio_mode: AudioMode | None = None
 
-    @field_validator("ends_on", mode="before")
-    @classmethod
-    def calendar_day(cls, value):
-        if not isinstance(value, str) or not re.fullmatch(
-            r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value
-        ):
-            raise ValueError("Избери дата от календара.")
-        return value
+    validate_day = field_validator("ends_on", mode="before")(calendar_day)
 
 
 class Edit(EventSettings, Action):
     pass
-
-
-class NewEvent(EventSettings):
-    title: Name
-    collect: bool = Field(default=False, strict=True)
-
-
-def end_of_day(day: date) -> datetime:
-    # Construct the next civil midnight, even for 23- and 25-hour days.
-    if not 2 <= day.year <= 9998:
-        fail(422, "invalid_dates", "Избери валидна година.")
-    return datetime.combine(day + timedelta(days=1), time.min, ZoneInfo("Europe/Sofia"))
 
 
 class Write(Input):
@@ -149,6 +125,7 @@ class Proposal(BaseModel):
 
 
 class Details(Event):
+    has_legacy: bool
     proposals: list[Proposal]
 
 
@@ -300,30 +277,14 @@ def list_events(
     }
 
 
-@router.post("/groups/{g}/events", response_model=Event, status_code=201)
-def create_event(g: UUID, data: NewEvent, db: DB, user: User):
-    u = user["id"]
-    limit(db, f"event:{u}", 50, 3600)
-    membership(db, g, u, lock=True)
-    event = one(
-        db,
-        """INSERT INTO events(group_id,created_by,title,target_count,voice_id,model_revision)
-        SELECT id,:u,:title,1,default_voice_id,'unprepared'
-        FROM groups WHERE id=:g RETURNING id""",
-        u=u,
-        g=g,
-        title=data.title,
-    )
-    if not data.model_fields_set - {"title", "collect"} and not data.collect:
-        return summary(db, event.id, u)
-    draft = one(db, "SELECT * FROM events WHERE id=:e", e=event.id)
-    return save_settings(db, draft, u, data, start=data.collect)
-
-
 def readable(db, e, u):
     found = one(
         db,
-        """SELECT group_id FROM events WHERE id=:e AND (status NOT IN ('closed','scheduled','open') OR coalesce(purge_after,ends_at+interval '2160 hours')>clock_timestamp()) FOR SHARE""",
+        """SELECT b.group_id, EXISTS(SELECT FROM events x WHERE x.group_id=b.group_id
+            AND x.legacy_extra) AS has_legacy
+        FROM events b WHERE b.id=:e AND (b.status NOT IN ('closed','scheduled','open')
+            OR coalesce(b.purge_after,b.ends_at+interval '2160 hours')>clock_timestamp())
+        FOR SHARE OF b""",
         e=e,
     )
     if not found:
@@ -333,6 +294,7 @@ def readable(db, e, u):
     return {
         **event,
         "can_manage": not event.read_only,
+        "has_legacy": found.has_legacy,
         "proposals": proposals(db, e, u, role == "owner")
         if not event.read_only or (event.is_owner and event.status != "closed")
         else [],
@@ -397,14 +359,7 @@ def change_writers(e: UUID, data: SetWriters, db: DB, user: User):
 def edit(e: UUID, data: Edit, db: DB, user: User):
     u = user["id"]
     event, _ = locked(db, e, u, {"draft"}, data)
-    return save_settings(db, event, u, data)
-
-
-def save_settings(db, event, u, data: EventSettings, *, start=False):
-    e = event.id
-    if start and not data.ends_on:
-        conflict("Избери кога ще вдигнем трапезата.", "invalid_end")
-    fields = ("title", "voice_id", "audio_mode")
+    fields = ("voice_id", "audio_mode")
     values = {k: event[k] for k in fields}
     for key in data.model_fields_set.intersection(fields):
         value = getattr(data, key)
@@ -426,18 +381,18 @@ def save_settings(db, event, u, data: EventSettings, *, start=False):
             dict(e=e),
         ):
             conflict(
-                "Тези късмети са добавени без звук. За късмети с озвучаване започни нова баница.",
+                "Тези късмети са добавени без звук. За късмети с озвучаване сложи нова трапеза.",
                 "private_text",
             )
         check_voice(db, values["voice_id"])
     if data.writers:
         set_writers(db, event, u, data.writers)
     db.execute(
-        text("""UPDATE events SET title=:title,
+        text("""UPDATE events SET
         timezone='Europe/Sofia',voice_id=:voice_id,starts_at=NULL,ends_at=:ends_at,audio_mode=:audio_mode WHERE id=:e"""),
         {**values, "e": e},
     )
-    return changed(db, event, u, status="collecting" if start else None)
+    return changed(db, event, u)
 
 
 @router.post("/events/{e}/collect", response_model=Event)

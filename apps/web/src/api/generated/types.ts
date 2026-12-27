@@ -682,8 +682,7 @@ export interface paths {
         /** List Events */
         get: operations["list_events_api_v1_groups__g__events_get"];
         put?: never;
-        /** Create Event */
-        post: operations["create_event_api_v1_groups__g__events_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1338,6 +1337,8 @@ export interface components {
             writer_mode: "review" | "all";
             /** Is Owner */
             is_owner: boolean;
+            /** Has Legacy */
+            has_legacy: boolean;
             /** Proposals */
             proposals: components["schemas"]["Proposal"][];
             /** Fortunes */
@@ -1373,8 +1374,6 @@ export interface components {
         Edit: {
             /** Expected Version */
             expected_version: number;
-            /** Title */
-            title?: string | null;
             writers?: components["schemas"]["Writers"] | null;
             /** Voice Id */
             voice_id?: string | null;
@@ -1404,8 +1403,6 @@ export interface components {
             name?: string | null;
             /** Kind */
             kind?: ("family" | "friends" | "community") | null;
-            /** Default Voice Id */
-            default_voice_id?: string | null;
         };
         /** Event */
         Event: {
@@ -1580,6 +1577,12 @@ export interface components {
              * @default lora
              */
             default_voice_id: string;
+            /** Event Id */
+            event_id: string | null;
+            /** Occasion Status */
+            occasion_status: string | null;
+            /** Has Legacy */
+            has_legacy: boolean;
             nearest_event: components["schemas"]["NearestEvent"] | null;
             /**
              * Id
@@ -1783,6 +1786,8 @@ export interface components {
             writer_mode: "review" | "all";
             /** Is Owner */
             is_owner: boolean;
+            /** Has Legacy */
+            has_legacy: boolean;
             /** Proposals */
             proposals: components["schemas"]["Proposal"][];
             /** Member Count */
@@ -1848,23 +1853,6 @@ export interface components {
         };
         /** NewCode */
         NewCode: Record<string, never>;
-        /** NewEvent */
-        NewEvent: {
-            /** Title */
-            title: string;
-            writers?: components["schemas"]["Writers"] | null;
-            /** Voice Id */
-            voice_id?: string | null;
-            /** Ends On */
-            ends_on?: string | null;
-            /** Audio Mode */
-            audio_mode?: ("required" | "text_only") | null;
-            /**
-             * Collect
-             * @default false
-             */
-            collect: boolean;
-        };
         /** NewGroup */
         NewGroup: {
             /** Name */
@@ -1880,6 +1868,15 @@ export interface components {
              * @default lora
              */
             default_voice_id: string;
+            /**
+             * Event Id
+             * Format: uuid
+             */
+            event_id: string;
+            /** Occasion Status */
+            occasion_status: string | null;
+            /** Has Legacy */
+            has_legacy: boolean;
             nearest_event: components["schemas"]["NearestEvent"] | null;
             /**
              * Id
@@ -1898,6 +1895,39 @@ export interface components {
             role_label: "Чорбаджия" | "Чорбаджийка" | "Гост" | "Гостенка";
             /** Code */
             code: string;
+        };
+        /** NewTable */
+        NewTable: {
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @default family
+             * @enum {string}
+             */
+            kind: "family" | "friends" | "community";
+            /**
+             * Default Voice Id
+             * @default lora
+             */
+            default_voice_id: string;
+            /**
+             * Ends On
+             * Format: date
+             */
+            ends_on?: string;
+            /**
+             * Audio Mode
+             * @default required
+             * @enum {string}
+             */
+            audio_mode: "required" | "text_only";
+            /**
+             * Writer Mode
+             * @default review
+             * @enum {string}
+             */
+            writer_mode: "review" | "all";
         };
         /** Outgoing */
         Outgoing: {
@@ -2137,22 +2167,6 @@ export interface components {
             writer_mode: "review" | "all";
             /** Expected Version */
             expected_version: number;
-        };
-        /** Settings */
-        Settings: {
-            /** Name */
-            name: string;
-            /**
-             * Kind
-             * @default family
-             * @enum {string}
-             */
-            kind: "family" | "friends" | "community";
-            /**
-             * Default Voice Id
-             * @default lora
-             */
-            default_voice_id: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -2836,7 +2850,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Settings"];
+                "application/json": components["schemas"]["NewTable"];
             };
         };
         responses: {
@@ -3508,41 +3522,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Event"][] | components["schemas"]["ArchivePage"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    create_event_api_v1_groups__g__events_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                g: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewEvent"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Event"];
                 };
             };
             /** @description Validation Error */

@@ -10,7 +10,14 @@ test("the remaining guest takes over when the owner leaves", async ({
   await account(guest, ["Яна", "Петрова", "Николова"]);
   await link(host, "Сложи трапеза").click();
   await host.getByLabel("Име на трапезата").fill("Приятели");
+  await host
+    .getByLabel("Кога ще вдигнем трапезата?")
+    .fill(new Date(Date.now() + 86400000).toISOString().slice(0, 10));
+  await host.getByLabel("Как да поднесем късметите?").selectOption("text_only");
   await button(host, "Сложи трапеза").click();
+  await expect(button(host, "Покани гости")).toBeVisible();
+  await expect(host.getByRole("dialog")).toHaveCount(0);
+  await button(host, "Код за трапезата").click();
   const code = await host.locator("dialog strong").innerText();
   await button(host, "Готово").click();
   await link(guest, "Седни на трапезата").click();

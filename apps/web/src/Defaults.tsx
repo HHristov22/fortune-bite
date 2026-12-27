@@ -1,5 +1,3 @@
-import { VoicePicker } from "./Voice";
-
 export function Options({ items }: { items: Record<string, string> }) {
   return (
     <>
@@ -10,8 +8,4 @@ export function Options({ items }: { items: Record<string, string> }) {
       ))}
     </>
   );
-}
-
-export function Defaults({ voice }: { voice: string }) {
-  return <VoicePicker initial={voice} />;
 }

@@ -1,4 +1,4 @@
--- Run as one read-only query on schema 0021. Return counts only.
+-- Run as one read-only query on schema 0022. Return counts only.
 WITH owners AS (
     SELECT g.id, g.archived_at,
            count(*) FILTER (WHERE m.role='owner' AND u.disabled_at IS NULL) AS owners,
@@ -12,6 +12,10 @@ WITH owners AS (
 )
 SELECT 'invalid_active_owner_count' AS metric, count(*) AS total FROM owners
 WHERE owners<>1 AND (archived_at IS NULL OR members>0)
+UNION ALL SELECT 'mismatched_table_names', count(*) FROM groups g JOIN events e ON e.group_id=g.id
+WHERE NOT e.legacy_extra AND e.title<>g.name AND e.status<>'closed'
+  AND (e.ends_at IS NULL OR e.ends_at>now())
+  AND NOT EXISTS (SELECT FROM events x WHERE x.group_id=g.id AND x.legacy_extra)
 UNION ALL SELECT 'empty_archives', count(*) FROM owners WHERE archived_at IS NOT NULL AND members=0
 UNION ALL SELECT 'invalid_active_members', count(*) FROM memberships m JOIN users u ON u.id=m.user_id
 WHERE m.status='active' AND u.disabled_at IS NOT NULL

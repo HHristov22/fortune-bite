@@ -3,9 +3,11 @@
 from datetime import UTC, datetime, timedelta
 from importlib.util import find_spec
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from test_groups import household, race
 
 import core
@@ -25,11 +27,22 @@ def loaded():
         ).one() == (210, 210)
 
 
+def draft_group(host, name):
+    """Recreate a pre-existing, undated draft without a second creation endpoint."""
+    group = check(host.post("/groups", json={"name": name}), 201)
+    with core.engine.begin() as conn:
+        conn.execute(
+            text("UPDATE events SET status='draft',ends_at=NULL WHERE id=:e"),
+            {"e": group["event_id"]},
+        )
+    return group
+
+
 @pytest.fixture
 def party():
     with household(events.router, draws.router) as (clients, users):
         host = clients["maria"]
-        group = host.post("/groups", json={"name": "Христови"}).json()
+        group = draft_group(host, "Христови")
         for actor in ["hristo", "yana", "guest", "outsider"]:
             assert (
                 clients[actor]
@@ -37,12 +50,11 @@ def party():
                 .is_success
             )
         path = "/groups/" + group["id"]
-        event = host.post(path + "/events", json={"title": "Нова година"}).json()
         yield (
             clients,
             {name: str(row["id"]) for name, row in users.items()},
             path,
-            "/events/" + event["id"],
+            "/events/" + group["event_id"],
         )
 
 
@@ -90,7 +102,7 @@ def remove_member(party, actor):
 def test_mixed_and_visibility(party):
     clients, ids, group, path = party
     host, member, friend = clients["maria"], clients["hristo"], clients["yana"]
-    check(host.patch(group, json={"default_voice_id": "yavor"}))
+    assert host.patch(group, json={"default_voice_id": "yavor"}).status_code == 422
     details = check(host.get(path + "/manage"))
     assert details["target_count"] == 0 and details["voice_id"] == "lora"
     assert details["member_count"] == 5 and details["drawn_count"] == 0
@@ -322,19 +334,11 @@ def test_moderation_and_open_access(party):
     } == {"Здраве!", "Ново предложение", "Свободно!"}
 
 
-def test_guest_creates_without_changing_review_and_pending_text_stays_private(party):
-    clients, _, base, _ = party
+def test_guest_cannot_override_review_and_pending_text_stays_private(party):
+    clients, _, base, path = party
     user = clients["hristo"]
     host = clients["maria"]
-    url = base + "/events"
-    assert (
-        user.post(
-            url, json={"title": "Хитрост", "writers": {"writer_mode": "all"}}
-        ).status_code
-        == 403
-    )
-    event = check(user.post(url, json={"title": "Празник"}), 201)
-    path = "/events/" + event["id"]
+    assert user.post(base + "/events", json={"title": "Празник"}).status_code == 405
     assert (
         user.patch(
             path, json={"expected_version": 1, "writers": {"writer_mode": "all"}}
@@ -523,16 +527,17 @@ def test_builtin_result_and_expiry(party):
 def test_counts_isolate_occasions_and_tables_even_with_identical_names(party):
     clients, users, table, first = party
     host = clients["maria"]
-    other = check(host.post("/groups", json={"name": "Христови"}), 201)
+    other = draft_group(host, "Христови")
     second_table = "/groups/" + other["id"]
     check(clients["hristo"].post("/groups/join", json={"code": other["code"]}))
 
-    def new_event(base):
-        return (
-            "/events/"
-            + check(host.post(base + "/events", json={"title": "Нова година"}), 201)[
-                "id"
-            ]
+    # Historical multi-occasion tables remain readable after migration.
+    with core.engine.begin() as conn:
+        legacy = conn.scalar(
+            text("""INSERT INTO events(group_id,created_by,title,target_count,voice_id,model_revision,legacy_extra)
+            SELECT group_id,created_by,title,target_count,voice_id,model_revision,true
+            FROM events WHERE id=:e RETURNING id"""),
+            {"e": first.split("/")[-1]},
         )
 
     def serve(base, path, pieces):
@@ -552,7 +557,7 @@ def test_counts_isolate_occasions_and_tables_even_with_identical_names(party):
         suffix = "?event_id=" + path.split("/")[-1] if path else ""
         return clients["hristo"].get(base + "/counts" + suffix)
 
-    second = new_event(table)
+    second = "/events/" + str(legacy)
     serve(table, second, 1)
     serve(table, first, 2)
     # The older draft was served last. All three views must agree.
@@ -560,7 +565,7 @@ def test_counts_isolate_occasions_and_tables_even_with_identical_names(party):
     assert check(host.get(table + "/events"))[0]["id"] == first.split("/")[-1]
     assert sum(row["draw_count"] for row in check(counts(table))) == 2
     check(action(host, first, "close"))
-    third = new_event(second_table)
+    third = "/events/" + other["event_id"]
     serve(second_table, third, 3)
     for base, path, expected in [
         (table, first, 2),
@@ -725,10 +730,10 @@ def test_stock_only_counts_drawn_and_playable_portions(party):
 def test_late_join_removal_and_return_preserve_allocations():
     with household(events.router, draws.router) as (clients, users):
         host, member = clients["maria"], clients["guest"]
-        group = check(host.post("/groups", json={"name": "Съседи"}), 201)
+        group = draft_group(host, "Съседи")
         base = "/groups/" + group["id"]
-        event = check(host.post(base + "/events", json={"title": "Коледа"}), 201)
-        path = "/events/" + event["id"]
+        path = "/events/" + group["event_id"]
+        event = check(host.get(path + "/manage"))
         member_id = str(users["guest"]["id"])
         check(
             host.patch(
@@ -830,26 +835,98 @@ def test_text_only_submissions_do_not_become_speech(party):
 
 
 def test_create_and_collect_is_atomic(party):
-    clients, _, base, _ = party
+    clients, users, _, _ = party
     host = clients["maria"]
-    path = base + "/events"
-    before = len(check(host.get(path)))
     data = {
-        "title": "Имен ден",
-        "collect": True,
+        "name": "Имен ден",
         "audio_mode": "text_only",
-        "writers": {"writer_mode": "all"},
+        "writer_mode": "all",
+        "default_voice_id": "yavor",
+        "ends_on": "2000-01-01",
     }
-    assert host.post(path, json=data).status_code == 409
-    assert len(check(host.get(path))) == before
-    data["ends_on"] = (datetime.now(UTC) + timedelta(days=2)).date().isoformat()
-    created = check(host.post(path, json=data), 201)
-    assert created["status"] == "collecting"
-    assert created["starts_at"] is None
-    assert created["audio_mode"] == "text_only"
-    assert check(clients["yana"].get("/events/" + created["id"] + "/contributions/me"))[
-        "can_add"
-    ]
+
+    def totals():
+        with core.engine.connect() as conn:
+            return conn.execute(
+                text("""SELECT
+                  (SELECT count(*) FROM groups),
+                  (SELECT count(*) FROM memberships WHERE user_id=:u),
+                  (SELECT count(*) FROM events WHERE created_by=:u),
+                  (SELECT count(*) FROM invites WHERE created_by=:u)"""),
+                {"u": users["maria"]},
+            ).one()
+
+    before = totals()
+    assert host.post("/groups", json=data).status_code == 422
+    assert totals() == before
+    last_day = (datetime.now(UTC) + timedelta(days=2)).date()
+    data["ends_on"] = last_day.isoformat()
+    created = check(host.post("/groups", json=data), 201)
+    assert totals() == tuple(n + 1 for n in before)
+    base = "/groups/" + created["id"]
+    path = "/events/" + created["event_id"]
+    [event] = check(host.get(base + "/events"))
+    assert event["id"] == created["event_id"]
+    assert event["group_id"] == created["id"]
+    assert event["title"] == created["name"] == data["name"]
+    assert event["status"] == "collecting" and event["version"] == 1
+    assert event["starts_at"] is None
+    assert datetime.fromisoformat(event["ends_at"]) == datetime.combine(
+        last_day + timedelta(days=1), datetime.min.time(), ZoneInfo("Europe/Sofia")
+    )
+    assert event["audio_mode"] == "text_only"
+    assert event["voice_id"] == "yavor"
+    assert event["writer_mode"] == "all"
+    assert host.post(base + "/events", json={"title": "Втори повод"}).status_code == 405
+    guest = clients["yana"]
+    assert guest.get(path + "/manage").status_code == 404
+    assert guest.patch(base, json={"name": "Чужда трапеза"}).status_code == 404
+    check(guest.post("/groups/join", json={"code": created["code"]}))
+    assert check(write(guest, path, "Успех!"), 201)["count"] == 1
+    assert writers(guest, path, "review").status_code == 403
+    renamed = check(guest.patch(base, json={"name": "Семейна среща"}))
+    assert (
+        check(host.get(path + "/manage"))["title"] == renamed["name"] == "Семейна среща"
+    )
+
+
+def test_one_name_and_one_occasion_per_table(party):
+    clients, _, base, path = party
+    host = clients["maria"]
+    assert (
+        host.patch(path, json={"expected_version": 1, "title": "Друго име"}).status_code
+        == 422
+    )
+    with pytest.raises(IntegrityError) as error, core.engine.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO events(group_id,created_by,title,target_count,voice_id,model_revision)
+            SELECT group_id,created_by,'Втори повод',target_count,voice_id,model_revision
+            FROM events WHERE id=:e"""),
+            {"e": path.split("/")[-1]},
+        )
+    assert error.value.orig.sqlstate == "23505"
+    [event] = check(host.get(base + "/events"))
+    assert event["title"] == check(host.get(base))["name"]
+
+
+def test_name_alone_creates_a_writable_moderated_table(party):
+    clients, _, _, _ = party
+    host, guest = clients["maria"], clients["guest"]
+    group = check(host.post("/groups", json={"name": "На гости"}), 201)
+    path = "/events/" + group["event_id"]
+    event = check(host.get(path + "/manage"))
+    assert event["status"] == "collecting"
+    sofia = ZoneInfo("Europe/Sofia")
+    deadline = datetime.fromisoformat(event["ends_at"]).astimezone(sofia)
+    assert deadline.date() == datetime.now(sofia).date() + timedelta(days=8)
+    assert deadline.time() == datetime.min.time()
+    assert event["writer_mode"] == "review"
+    assert event["audio_mode"] == "required"
+    check(guest.post("/groups/join", json={"code": group["code"]}))
+    check(write(guest, path, "Радост!"), 201)
+    details = check(host.get(path + "/manage"))
+    assert details["count"] == 0
+    assert details["proposals"][0]["display_text"] == "Радост!"
 
 
 def test_expired_draft_report_measures_without_deleting(party, monkeypatch, tmp_path):
@@ -942,12 +1019,15 @@ def test_expired_review_and_discard(party):
 
 
 def test_published_event_cannot_be_discarded_and_close_is_audited(party):
-    clients, users, _, path = party
+    clients, users, group, path = party
     host = start(party)
     check(write(host, path, "Усмивки!"), 201)
     check(action(host, path, "prepare"))
     check(action(host, path, "publish"))
     check(action(clients["guest"], path, "close"))
+    assert (
+        host.post(group + "/events", json={"title": "Втори повод"}).status_code == 405
+    )
     assert (
         host.delete(
             path + "/draft", headers={"If-Match": str(version(host, path))}

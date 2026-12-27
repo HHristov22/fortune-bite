@@ -16,6 +16,7 @@ from migrations.versions import (
     inbox_notifications,
     membership,
     moderation,
+    one_table,
     passwords,
     prepare_simplification,
     references,
@@ -165,6 +166,49 @@ def test_existing_draws_and_memories_survive_replacing_lists():
                 audio_maintenance,
             ):
                 step.upgrade()
+            before = dict(conn.exec_driver_sql("SELECT id,title FROM events").all())
+            conn.exec_driver_sql("""
+                INSERT INTO groups(name,default_voice_id,archived_at)
+                VALUES ('Empty','lora',NULL),('Archived','lora',now()),
+                       ('History','lora',NULL),('Single','lora',NULL);
+                INSERT INTO memberships(group_id,user_id,role)
+                SELECT g.id,u.id,'owner' FROM groups g CROSS JOIN users u
+                WHERE g.name<>'Тест' AND u.username='abc0001';
+                INSERT INTO archived_occasions(id,group_id,title)
+                SELECT gen_random_uuid(),id,'Previous' FROM groups WHERE name='History';
+                INSERT INTO events(group_id,created_by,title,target_count,voice_id,model_revision,status,ends_at)
+                SELECT g.id,m.user_id,'Old title',1,'lora','unprepared','collecting',now()+interval '1 day'
+                FROM groups g JOIN memberships m ON m.group_id=g.id WHERE g.name='Single';
+            """)
+            one_table.upgrade()
+            assert (
+                dict(
+                    conn.exec_driver_sql("""
+                SELECT e.id,e.title FROM events e JOIN groups g ON e.group_id=g.id WHERE g.name='Тест'
+            """).all()
+                )
+                == before
+            )
+            assert set(
+                conn.exec_driver_sql("""
+                SELECT g.name,e.title,e.legacy_extra FROM events e JOIN groups g ON e.group_id=g.id
+            """)
+            ) == {
+                ("Тест", "Коледа", False),
+                ("Тест", "Преди полунощ", True),
+                ("Empty", "Empty", False),
+                ("Single", "Single", False),
+            }
+            assert (
+                conn.exec_driver_sql("""
+                SELECT count(*) FROM events WHERE title='Empty' AND status='collecting'
+                  AND writer_mode='review' AND ends_at > now()
+            """).scalar()
+                == 1
+            )
+            conn.exec_driver_sql(
+                "DELETE FROM archived_occasions WHERE title='Previous'"
+            )
         assert (
             conn.exec_driver_sql(
                 "select count(*) from users where email_verified"

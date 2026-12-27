@@ -1,6 +1,5 @@
 """Owner succession, eligibility and concurrent departures on PostgreSQL."""
 
-from datetime import date, timedelta
 from uuid import UUID
 
 from sqlalchemy import text
@@ -12,7 +11,9 @@ import events
 
 
 def table(owner, *guests):
-    group = owner.post("/groups", json={"name": "Семейна трапеза"}).json()
+    group = owner.post(
+        "/groups", json={"name": "Семейна трапеза", "audio_mode": "text_only"}
+    ).json()
     for guest in guests:
         assert guest.post("/groups/join", json={"code": group["code"]}).is_success
     return "/groups/" + group["id"]
@@ -23,15 +24,7 @@ def test_leave_selects_only_active_guests_and_keeps_moderation():
         owner, guest, former = (clients[k] for k in ("hristo", "yana", "guest"))
         path = table(owner, guest, former)
         assert former.delete(path + "/membership").status_code == 204
-        event = owner.post(
-            path + "/events",
-            json={
-                "title": "Събиране",
-                "audio_mode": "text_only",
-                "ends_on": (date.today() + timedelta(days=2)).isoformat(),
-                "collect": True,
-            },
-        ).json()
+        event = owner.get(path + "/events").json()[0]
         event_path = "/events/" + event["id"]
         assert guest.post(
             event_path + "/fortunes", json={"display_text": "Щастие!"}

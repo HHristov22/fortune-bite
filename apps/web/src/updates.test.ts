@@ -66,7 +66,7 @@ test.each([
       "/history:2:",
     ],
   ],
-  ["/groups/a/events", ["/groups/a/events"]],
+  ["/groups", ["/groups"]],
   ["/events/1/process", []],
   ["/auth/activity", []],
 ] as const)("limits refresh after %s", async (path, keys) => {
@@ -163,3 +163,22 @@ test("a failed request unrelated to a version conflict does not trigger a retry 
   });
   expect(changed()).toEqual([]);
 });
+
+test.each(["publish", "close"])(
+  "a single table updates the right event views on %s",
+  async (action) => {
+    const changed = cache();
+    for (const table of ["a", "b"]) {
+      client.setQueryData(["/groups/" + table + "/events?view=current"], []);
+      client.setQueryData(["/groups/" + table + "/events?view=past"], {
+        pages: [],
+      });
+    }
+    await api("/events/1/" + action, "POST");
+    expect(changed().filter((key) => key.includes("?view="))).toEqual(
+      action === "close"
+        ? ["/groups/a/events?view=current", "/groups/a/events?view=past"]
+        : ["/groups/a/events?view=current"],
+    );
+  },
+);

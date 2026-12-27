@@ -3,18 +3,19 @@
 import hmac
 import os
 import secrets
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core import DB, User, fail, limit
 from inbox_stream import inbox_events
+from occasion import AudioMode, WriterMode, calendar_day, default_last_day, end_of_day
 from ownership import pass_ownership
 from stock import STOCK_SQL
 
@@ -45,10 +46,17 @@ class Settings(Input):
     default_voice_id: Voice = "lora"
 
 
+class NewTable(Settings):
+    ends_on: date = Field(default_factory=default_last_day)
+    audio_mode: AudioMode = "required"
+    writer_mode: WriterMode = "review"
+
+    validate_day = field_validator("ends_on", mode="before")(calendar_day)
+
+
 class EditSettings(Input):
     name: Name | None = None
     kind: Kind | None = None
-    default_voice_id: Voice | None = None
 
 
 class NearestEvent(BaseModel):
@@ -74,6 +82,9 @@ class DrawCount(GroupIdentity):
 
 
 class Group(Settings):
+    event_id: UUID | None
+    occasion_status: str | None
+    has_legacy: bool
     nearest_event: NearestEvent | None
     id: UUID
     role: Role
@@ -87,6 +98,7 @@ class ArchivedGroup(BaseModel):
 
 
 class NewGroup(Group):
+    event_id: UUID
     code: str
 
 
@@ -235,7 +247,9 @@ OCCASION_ORDER = """CASE
     ELSE 2 END,
     abs(extract(epoch from coalesce(e.starts_at,e.created_at)-now())),e.id"""
 MY_GROUPS = f"""SELECT g.id,g.name,g.kind,
-    g.default_voice_id,m.role,{ROLE_LABEL_SQL},
+    g.default_voice_id,m.role,{ROLE_LABEL_SQL},b.id AS event_id,
+    CASE WHEN b.ends_at<=now() THEN 'closed' ELSE b.status END AS occasion_status,
+    EXISTS(SELECT FROM events x WHERE x.group_id=g.id AND x.legacy_extra) AS has_legacy,
     (SELECT json_build_object('id',e.id,'title',e.title,'starts_at',e.starts_at,
         'total',s.total,'remaining',s.remaining,'pending',s.pending,'failed',s.failed,
         'status',CASE WHEN e.starts_at<=now() THEN 'open' ELSE 'scheduled' END)
@@ -246,6 +260,8 @@ MY_GROUPS = f"""SELECT g.id,g.name,g.kind,
      ORDER BY {OCCASION_ORDER} LIMIT 1
     ) AS nearest_event
     FROM groups g JOIN memberships m ON m.group_id=g.id JOIN users u ON u.id=m.user_id
+    LEFT JOIN events b ON b.group_id=g.id AND NOT b.legacy_extra
+      AND (b.status NOT IN ('closed','scheduled','open') OR coalesce(b.purge_after,b.ends_at+interval '2160 hours')>now())
     WHERE m.user_id=:u AND m.status='active' AND u.disabled_at IS NULL AND g.archived_at IS NULL"""
 
 
@@ -356,12 +372,15 @@ def check_voice(db, voice):
 
 
 @router.post("/groups", status_code=201, response_model=NewGroup)
-def create_group(data: Settings, db: DB, user: User):
+def create_group(data: NewTable, db: DB, user: User):
     u = user["id"]
     limit(db, f"group:{u}", 30, 3600)
     limit(db, f"invite:{u}", 15, 60)
     require_enabled_user(db, u)
     check_voice(db, data.default_voice_id)
+    deadline = end_of_day(data.ends_on)
+    if deadline <= db.scalar(text("SELECT clock_timestamp()")):
+        fail(422, "invalid_end", "Избери днешна или бъдеща дата.")
     g = one(
         db,
         """INSERT INTO groups(name,kind,default_voice_id)
@@ -373,6 +392,11 @@ def create_group(data: Settings, db: DB, user: User):
         text("INSERT INTO memberships(group_id,user_id,role) VALUES(:g,:u,'owner')"),
         {"g": g, "u": u},
     )
+    db.execute(
+        text("""INSERT INTO events(group_id,created_by,title,target_count,voice_id,model_revision,status,ends_at,audio_mode,writer_mode)
+        VALUES(:g,:u,:name,1,:default_voice_id,'unprepared','collecting',:deadline,:audio_mode,:writer_mode)"""),
+        dict(g=g, u=u, deadline=deadline, **data.model_dump()),
+    )
     code = issue(db, g, u)
     return {**get_group(g, db, user), "code": code.code}
 
@@ -380,14 +404,19 @@ def create_group(data: Settings, db: DB, user: User):
 @router.patch("/groups/{g}", response_model=Group)
 def update_group(g: UUID, data: EditSettings, db: DB, user: User):
     membership(db, g, user["id"], lock=True)
-    if data.default_voice_id:
-        check_voice(db, data.default_voice_id)
     db.execute(
-        text("""UPDATE groups SET name=coalesce(:name,name),kind=coalesce(:kind,kind),
-        default_voice_id=coalesce(:default_voice_id,default_voice_id)
-        WHERE id=:g"""),
+        text(
+            """UPDATE groups SET name=coalesce(:name,name),kind=coalesce(:kind,kind) WHERE id=:g"""
+        ),
         dict(g=g, **data.model_dump()),
     )
+    if data.name:
+        db.execute(
+            text("""UPDATE events SET title=:name,version=version+1
+            WHERE group_id=:g AND NOT legacy_extra AND title<>:name
+              AND status<>'closed' AND (ends_at IS NULL OR ends_at>clock_timestamp())"""),
+            dict(g=g, name=data.name),
+        )
     return get_group(g, db, user)
 
 

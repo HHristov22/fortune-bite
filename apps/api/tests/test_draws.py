@@ -43,7 +43,7 @@ def server():
 @contextmanager
 def fixture():
     assert local
-    g = uuid4()
+    groups = [uuid4(), uuid4()]
     ids = [uuid4() for _ in range(101)]
     tokens = [secrets.token_urlsafe(32) for _ in ids]
     csrf = secrets.token_urlsafe(32)
@@ -72,23 +72,25 @@ def fixture():
                 for u, t in zip(ids, tokens, strict=True)
             ],
         )
-        c.execute(
-            text("""INSERT INTO groups(id,name,default_voice_id)
-        VALUES(:g,'Проверка','lora')"""),
-            {"g": g},
-        )
-        c.execute(
-            text("INSERT INTO memberships(group_id,user_id,role) VALUES(:g,:u,:role)"),
-            [
-                dict(g=g, u=u, role="member" if i else "owner")
-                for i, u in enumerate(ids[:-1])
-            ],
-        )
-        for e in events:
+        for g, e in zip(groups, events, strict=True):
+            c.execute(
+                text("""INSERT INTO groups(id,name,default_voice_id)
+            VALUES(:g,'Проверка','lora')"""),
+                {"g": g},
+            )
+            c.execute(
+                text(
+                    "INSERT INTO memberships(group_id,user_id,role) VALUES(:g,:u,:role)"
+                ),
+                [
+                    dict(g=g, u=u, role="member" if i else "owner")
+                    for i, u in enumerate(ids[:-1])
+                ],
+            )
             p = dict(g=g, u=ids[0], e=e)
             c.execute(
                 text("""INSERT INTO events(id,group_id,created_by,title,target_count,status,starts_at,ends_at,voice_id,model_revision,audio_mode)
-            VALUES(:e,:g,:u,'Празник',100,'scheduled',now()-interval '1 minute',now()+interval '1 hour','lora','test','text_only')"""),
+            VALUES(:e,:g,:u,'Проверка',100,'scheduled',now()-interval '1 minute',now()+interval '1 hour','lora','test','text_only')"""),
                 p,
             )
             c.execute(
@@ -116,7 +118,10 @@ def fixture():
                 ("memberships", "group_id"),
                 ("groups", "id"),
             ]:
-                c.execute(text(f"DELETE FROM {table} WHERE {field}=:g"), {"g": g})
+                c.execute(
+                    text(f"DELETE FROM {table} WHERE {field}=ANY(:groups)"),
+                    {"groups": groups},
+                )
             c.execute(text("DELETE FROM users WHERE id=ANY(:ids)"), {"ids": ids})
 
 

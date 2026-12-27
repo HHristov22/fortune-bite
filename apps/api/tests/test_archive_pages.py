@@ -10,23 +10,25 @@ import events
 def test_archive_pages():
     with household(events.router) as (clients, users):
         host = clients["maria"]
-        group = host.post("/groups", json={"name": "Архив"}).json()["id"]
+        created = host.post("/groups", json={"name": "Архив"}).json()
+        group, current = created["id"], created["event_id"]
         path = f"/groups/{group}/events"
-        current = host.post(path, json={"title": "Сега"}).json()["id"]
         # Equal deadlines exercise the UUID tie-break. An expired draft is
         # readable; a published event past its retention deadline is not.
         with core.engine.begin() as conn:
             conn.execute(
                 text("""INSERT INTO events
                     (group_id,created_by,title,target_count,voice_id,model_revision,
-                     status,ends_at,closed_at)
-                    SELECT g.id,:u,'Повод',1,default_voice_id,'unprepared',
+                     legacy_extra,status,ends_at,closed_at)
+                    SELECT g.id,:u,'Повод',1,default_voice_id,'unprepared',true,
                        CASE WHEN i=1 THEN 'draft' ELSE 'closed' END,
                        CASE WHEN i=21 THEN now()-interval '100 days' ELSE now()-interval '1 day' END,
                        CASE WHEN i=21 THEN now()-interval '100 days' WHEN i<>1 THEN now()-interval '1 day' END
                     FROM groups g CROSS JOIN generate_series(1,21) i WHERE g.id=:g"""),
                 {"g": group, "u": users["maria"]["id"]},
             )
+        assert host.get(f"/groups/{group}").json()["has_legacy"]
+        assert host.get(f"/events/{current}/contributions/me").json()["has_legacy"]
         legacy = host.get(path).json()
         assert len(legacy) == 21
         assert [row["id"] for row in host.get(path + "?view=current").json()] == [
