@@ -119,7 +119,8 @@ def test_mixed_and_visibility(party):
     assert not check(member.get(path + "/contributions/me"))["can_manage"]
     assert member.get(path + "/me").status_code == 404
     assert member.post(path + "/draw", json={}).status_code == 404
-    assert member.get(group + "/counts?event_id=" + details["id"]).status_code == 404
+    counts = check(member.get(group + "/counts?event_id=" + details["id"]))
+    assert [row["draw_count"] for row in counts] == [0] * 5
     # Outdated clients cannot restore a restrictive draw list.
     assert (
         host.patch(
@@ -597,6 +598,7 @@ def test_counts_isolate_occasions_and_tables_even_with_identical_names(party):
 
     second = "/events/" + str(legacy)
     serve(table, second, 1)
+    assert [row["draw_count"] for row in check(counts(table, first))] == [0] * 5
     serve(table, first, 2)
     # The older draft was served last. All three views must agree.
     assert check(host.get(table))["nearest_event"]["id"] == first.split("/")[-1]
@@ -1200,6 +1202,10 @@ def test_last_piece_removal_and_draw_protection(party):
 
     empty = check(owner.delete(add_piece(), headers={"If-Match": "1"}))
     assert empty["count"] == 0 and empty["status"] == "collecting"
+    clients, _, group, _ = party
+    counts_url = group + "/counts?event_id=" + empty["id"]
+    for viewer in (owner, clients["hristo"]):
+        assert [row["draw_count"] for row in check(viewer.get(counts_url))] == [0] * 5
     url = add_piece()
     assert (
         check(owner.post(path + "/draw", json={}), 201)["author_name"]

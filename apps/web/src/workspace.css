@@ -548,12 +548,22 @@ body:has(.workspace dialog[open]) {
   border-top: 1px solid var(--rule);
 }
 .counts tr > :last-child {
+  width: 1%;
+  white-space: nowrap;
   text-align: right;
 }
 .counts thead th {
   color: #566a61;
   font-size: 0.92rem;
   font-weight: 600;
+}
+@media (max-width: 24rem) {
+  .workspace .card.counts {
+    padding-inline: 0.75rem;
+  }
+  .counts thead th {
+    font-size: 0.82rem;
+  }
 }
 .counts thead tr {
   border-top: 0;

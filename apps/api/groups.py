@@ -318,8 +318,8 @@ def get_group(g: UUID, db: DB, user: User):
     return group
 
 
-COUNTABLE = """e.group_id=:g AND e.status IN ('open','scheduled','closed')
-    AND coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp()"""
+VISIBLE_OCCASION = """e.group_id=:g AND (e.status NOT IN ('closed','scheduled','open')
+        OR coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp())"""
 
 
 @router.get("/groups/{g}/counts", response_model=list[DrawCount])
@@ -328,7 +328,7 @@ def draw_counts(g: UUID, db: DB, user: User, event_id: UUID | None = None):
     # Resolve one occasion even for clients that omit the selector.
     occasion = one(
         db,
-        f"""SELECT e.id FROM events e WHERE {COUNTABLE}
+        f"""SELECT e.id FROM events e WHERE {VISIBLE_OCCASION}
         AND (CAST(:event AS uuid) IS NULL OR e.id=:event)
         ORDER BY {OCCASION_ORDER} LIMIT 1""",
         g=g,

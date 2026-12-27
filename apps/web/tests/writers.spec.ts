@@ -61,6 +61,12 @@ test("moderated guest suggestions require approval, and open mode adds directly"
   await expect(writer.getByText("Чакат одобрение · 1")).toBeVisible();
   await expect(writer.getByText("Добавени късмети · 0")).toBeVisible();
   await expect(button(writer, "Одобри")).toHaveCount(0);
+  const counts = writer.getByRole("table", { name: "Парчета от „Съседите“" });
+  await expect(counts.getByRole("cell")).toHaveText(["0", "0"]);
+  await expect(counts.getByRole("columnheader", { name: "Парчета" })).toHaveCSS(
+    "white-space",
+    "nowrap",
+  );
   await snap(writer, "proposal");
   await host.bringToFront();
   await expect(host.getByText("За одобрение · 1")).toBeVisible({

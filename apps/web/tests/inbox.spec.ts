@@ -63,7 +63,9 @@ test("live invitation, reusable 24-hour code and table roles", async ({
   });
   await notice.click();
   await button(guest, "Седни на трапезата").click();
-  await expect(guest.getByText("Гостенка", { exact: true })).toBeVisible();
+  await expect(
+    guest.locator(".group-meta").getByText("Гостенка", { exact: true }),
+  ).toBeVisible();
   await expect(link(guest, "Настройки")).toHaveCount(0);
   await expect(link(guest, "Управление")).toHaveCount(0);
   await expect(button(guest, "Покани гости")).toBeVisible();

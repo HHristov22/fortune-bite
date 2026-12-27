@@ -44,6 +44,10 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
   expect(writes).toHaveLength(0);
   await button(page, "Сложи трапеза").click();
   await expect(page.getByText("Добавени късмети · 0")).toBeVisible();
+  const counts = page.getByRole("table", {
+    name: "Парчета от „Край камината“",
+  });
+  await expect(counts.getByRole("cell")).toHaveText(["0"]);
   page.off("request", track);
   expect(writes).toHaveLength(1);
   expect(new URL(writes[0].url()).pathname).toBe("/api/v1/groups");
@@ -157,4 +161,5 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
     page.getByRole("img", { name: "Баница с 0 от 0 късмета" }),
   ).toBeVisible();
   await expect(button(page, "Нов късмет")).toHaveCount(0);
+  await expect(counts.getByRole("cell")).toHaveText(["0"]);
 });

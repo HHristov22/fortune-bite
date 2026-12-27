@@ -116,12 +116,13 @@ export function GroupSummary({ group: g }: { group: Group }) {
 type Count = components["schemas"]["DrawCount"];
 type Occasion = components["schemas"]["Event"];
 function occasionLabel(e: Occasion) {
-  const status =
-    e.status === "closed"
-      ? "Приключила"
-      : e.status === "open"
-        ? "На трапезата"
-        : "Насрочена";
+  const status = e.read_only
+    ? "Приключила"
+    : e.status === "open"
+      ? "На трапезата"
+      : e.status === "scheduled"
+        ? "Насрочена"
+        : "В подготовка";
   const start =
     e.starts_at &&
     new Date(e.starts_at).toLocaleString("bg-BG", {
@@ -140,17 +141,14 @@ export function GroupCounts({
   events: Occasion[];
 }) {
   const [choice, select] = useState("");
-  const visible = events.filter((e) =>
-    ["open", "scheduled", "closed"].includes(e.status),
-  );
   const event =
-    visible.find((e) => e.id === choice) ??
-    visible.find((e) => e.status === "open") ??
-    visible[0];
+    events.find((e) => e.id === choice) ??
+    events.find((e) => e.status === "open") ??
+    events[0];
   if (!event) return null;
   const seen = new Map<string, number>();
   const labels = new Map(
-    visible.map((e) => {
+    events.map((e) => {
       const label = occasionLabel(e);
       const n = (seen.get(label) ?? 0) + 1;
       seen.set(label, n);
@@ -163,11 +161,11 @@ export function GroupCounts({
         <UsersRound />
         Кой колко парчета е изял?
       </h2>
-      {visible.length > 1 ? (
+      {events.length > 1 ? (
         <label>
           Баница
           <select value={event.id} onChange={(e) => select(e.target.value)}>
-            {visible.map((e) => (
+            {events.map((e) => (
               <option key={e.id} value={e.id}>
                 {labels.get(e.id)}
               </option>

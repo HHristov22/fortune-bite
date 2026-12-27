@@ -23,7 +23,18 @@ test("the remaining guest takes over when the owner leaves", async ({
   await link(guest, "Седни на трапезата").click();
   await guest.getByLabel("Код за трапезата").fill(code);
   await button(guest, "Седни на трапезата").click();
-  await expect(guest.getByText("Гостенка", { exact: true })).toBeVisible();
+  await expect(
+    guest.locator(".group-meta").getByText("Гостенка", { exact: true }),
+  ).toBeVisible();
+  const counts = guest.getByRole("table", { name: "Парчета от „Приятели“" });
+  await expect(counts.getByRole("cell")).toHaveText(["0", "0"]);
+  await expect(
+    counts.getByRole("rowheader").filter({ hasText: "Мария Христова" }),
+  ).toContainText("Чорбаджийка");
+  await expect(
+    counts.getByRole("rowheader").filter({ hasText: "Яна Николова" }),
+  ).toContainText("Гостенка");
+  await expect(button(guest, "Нов късмет")).toHaveCount(0);
   await host.bringToFront();
   await button(host, "Стани от трапезата").click();
   const dialog = host.getByRole("dialog");
@@ -34,7 +45,9 @@ test("the remaining guest takes over when the owner leaves", async ({
   ).toBeVisible();
   await guest.bringToFront();
   await guest.reload();
-  await expect(guest.getByText("Чорбаджийка", { exact: true })).toBeVisible();
+  await expect(
+    guest.locator(".group-meta").getByText("Чорбаджийка", { exact: true }),
+  ).toBeVisible();
   await button(guest, "Стани от трапезата").click();
   await expect(guest.getByRole("dialog")).toContainText("няма друг човек");
   await link(guest, "Към настройките").click();

@@ -11,6 +11,7 @@ from sqlalchemy import text
 from core import DB, User, fail
 from groups import (
     OCCASION_ORDER,
+    VISIBLE_OCCASION,
     Voice,
     audit,
     check_voice,
@@ -241,14 +242,15 @@ def list_events(
 ):
     u = user["id"]
     membership(db, g, u)
-    visible = """e.group_id=:g AND (e.status NOT IN ('closed','scheduled','open')
-        OR coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp())"""
     if view != "past":
         if before is not None:
             fail(422, "invalid_cursor", "Избери миналите празници.")
         active = f"AND NOT {READ_ONLY}" if view == "current" else ""
         return rows(
-            db, EVENT + f"WHERE {visible} {active} ORDER BY {OCCASION_ORDER}", g=g, u=u
+            db,
+            EVENT + f"WHERE {VISIBLE_OCCASION} {active} ORDER BY {OCCASION_ORDER}",
+            g=g,
+            u=u,
         )
 
     # The first ten rows alone reach the lateral portion aggregates. The
@@ -263,7 +265,7 @@ def list_events(
     page = rows(
         db,
         f"""WITH candidates AS MATERIALIZED (
-            SELECT e.* FROM events e WHERE {visible} AND {READ_ONLY} {cursor}
+            SELECT e.* FROM events e WHERE {VISIBLE_OCCASION} AND {READ_ONLY} {cursor}
             ORDER BY {order} LIMIT 11
         ), events AS MATERIALIZED (
             SELECT * FROM candidates e ORDER BY {order} LIMIT 10
