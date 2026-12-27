@@ -235,8 +235,7 @@ export function SettingsForm({
   onCreated?: (issued: TableCode) => void;
 }) {
   const nav = useNavigate();
-  const [withAudio, setWithAudio] = useState(true);
-  const initial = useInitialFortunes(withAudio);
+  const initial = useInitialFortunes();
   const { rules, field } = useWriters({
     is_owner: true,
     writer_mode: "review",
@@ -317,7 +316,7 @@ export function SettingsForm({
             <div className="stack">
               <Deadline />
               {field}
-              <Reading onAudioChange={setWithAudio} />
+              <Reading />
             </div>
           )}
         </fieldset>

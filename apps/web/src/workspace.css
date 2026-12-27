@@ -714,11 +714,6 @@ body:has(.workspace dialog[open]) {
 .initial-fortunes textarea {
   min-height: 5.3rem;
 }
-.initial-fortunes summary {
-  cursor: pointer;
-  font-size: 0.9rem;
-  font-weight: 700;
-}
 .piece-actions {
   display: flex;
   flex-wrap: wrap;

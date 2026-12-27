@@ -381,12 +381,13 @@ def test_proposals_enter_speech_queue_only_after_approval(party):
     check(
         clients["hristo"].post(
             path + "/fortunes",
-            json={"display_text": "12 месеца!", "spoken_text": "Дванадесет месеца!"},
+            json={"display_text": "12 месеца!"},
         ),
         201,
     )
     proposal = check(host.get(path + "/manage"))["proposals"][0]
-    assert proposal["spoken_text"] == "Дванадесет месеца!"
+    assert proposal["display_text"] == "12 месеца!"
+    assert "spoken_text" not in proposal
     assert action(host, path, "prepare").status_code == 409
     check(host.post(path + "/proposals/" + proposal["id"] + "/approve"))
     assert check(action(host, path, "prepare"), 202)["pending"] == 1
@@ -474,8 +475,12 @@ def test_removed_author_does_not_block_publishing_or_reopening(party):
 def test_required_audio_blocks_publication(party):
     clients, _, _, path = party
     host = start(party, audio_mode="required")
-    assert write(host, path, "［забранено］").status_code == 422
-    check(write(host, path, "Здраве!"), 201)
+    assert write(host, path, "［］").status_code == 422
+    check(write(host, path, "［Здраве!］"), 201)
+    assert (
+        check(host.get(path + "/manage"))["fortunes"][0]["display_text"]
+        == "［Здраве!］"
+    )
     assert check(action(host, path, "prepare"), 202)["status"] == "preparing"
     participant = check(clients["hristo"].get(path + "/contributions/me"))
     assert participant["status"] == "preparing" and not participant["can_add"]
@@ -684,9 +689,17 @@ def test_expiry_never_publishes_unfinished_texts(party):
 def test_glaslab_input_limits(party):
     host = start(party, audio_mode="required")
     path = party[-1]
-    for invalid in ("а" * 101, "你好", "[тест]"):
+    for invalid in ("а" * 101, "你好", "[]"):
         assert write(host, path, invalid).status_code == 422
+    assert write(host, path, "[тест]").is_success
     assert write(host, path, "а" * 100 + " здраве!").is_success
+    assert (
+        host.post(
+            path + "/fortunes",
+            json={"display_text": "Здраве!", "spoken_text": "Друго!"},
+        ).status_code
+        == 422
+    )
 
 
 def test_stock_only_counts_drawn_and_playable_portions(party):
@@ -694,8 +707,7 @@ def test_stock_only_counts_drawn_and_playable_portions(party):
     host = start(party, audio_mode="required")
     check(action(host, path, "fill-builtin", count=3))
     assert all(
-        f["spoken_text"] == f["display_text"]
-        for f in check(host.get(path + "/manage"))["fortunes"]
+        "spoken_text" not in f for f in check(host.get(path + "/manage"))["fortunes"]
     )
     queued = check(action(host, path, "prepare"), 202)
     assert queued["pending"] == queued["count"] == 3
@@ -1064,7 +1076,6 @@ def test_table_starts_with_mixed_fortunes_and_accepts_more(party):
                 "fortunes": [
                     {
                         "display_text": "  12 пътешествия!  ",
-                        "spoken_text": "Дванадесет пътешествия!",
                     },
                     {"builtin_id": first["builtin_id"]},
                     {"display_text": "Радост!"},
@@ -1082,7 +1093,7 @@ def test_table_starts_with_mixed_fortunes_and_accepts_more(party):
         details["source_mode"],
     ) == (3, 3, 1, "mixed")
     by_text = {f["display_text"]: f for f in details["fortunes"]}
-    assert by_text["12 пътешествия!"]["spoken_text"] == "Дванадесет пътешествия!"
+    assert "spoken_text" not in by_text["12 пътешествия!"]
     assert by_text["Радост!"]["author_id"] == users["maria"]
     assert by_text[first["display_text"]]["source"] == "builtin"
     assert by_text[first["display_text"]]["author_id"] is None
@@ -1110,7 +1121,8 @@ def test_bad_initial_fortunes_never_leave_a_partial_table(party):
         ([entry, entry], 409),
         ([entry, {"display_text": pick["display_text"]}], 409),
         ([entry, {"builtin_id": str(uuid4())}], 422),
-        ([entry, {"display_text": "[невалиден прочит]"}], 422),
+        ([entry, {"display_text": "🎄"}], 422),
+        ([entry, {"display_text": "Здраве!", "spoken_text": "Друго!"}], 422),
         ([{"display_text": "  "}], 422),
         ([pick], 422),
         ([{"display_text": "Късмет!", "author_id": str(uuid4())}], 422),

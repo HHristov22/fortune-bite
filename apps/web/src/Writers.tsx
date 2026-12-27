@@ -112,10 +112,9 @@ export function Proposals({ event: e }: { event: Review }) {
         </p>
       )}
       <Feedback error={review.error} />
-      {shown.map(({ id, display_text, spoken_text, author_username }) => (
+      {shown.map(({ id, display_text, author_username }) => (
         <div className="entry grid gap-2" key={id}>
           <p>{display_text}</p>
-          {spoken_text && <p>За прочит · {spoken_text}</p>}
           {e.is_owner && <b>От @{author_username}</b>}
           <div className="row">
             {e.is_owner ? (

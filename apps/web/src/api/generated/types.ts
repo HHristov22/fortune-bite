@@ -1550,8 +1550,6 @@ export interface components {
             id: string;
             /** Display Text */
             display_text: string;
-            /** Spoken Text */
-            spoken_text: string;
             /** Author Username */
             author_username: string | null;
             /** Author Id */
@@ -1803,8 +1801,6 @@ export interface components {
         ManualFortune: {
             /** Display Text */
             display_text: string;
-            /** Spoken Text */
-            spoken_text?: string | null;
         };
         /** Member */
         Member: {
@@ -2041,8 +2037,6 @@ export interface components {
             id: string;
             /** Display Text */
             display_text: string;
-            /** Spoken Text */
-            spoken_text: string | null;
             /** Author Username */
             author_username: string;
         };
@@ -2162,8 +2156,6 @@ export interface components {
         Revise: {
             /** Display Text */
             display_text: string;
-            /** Spoken Text */
-            spoken_text?: string | null;
             /** Expected Audio Mode */
             expected_audio_mode?: ("required" | "text_only") | null;
             /** Content Version */
@@ -2225,8 +2217,6 @@ export interface components {
         Write: {
             /** Display Text */
             display_text: string;
-            /** Spoken Text */
-            spoken_text?: string | null;
             /** Expected Audio Mode */
             expected_audio_mode?: ("required" | "text_only") | null;
         };

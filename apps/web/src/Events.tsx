@@ -351,9 +351,6 @@ function Editor({
   withAudio: boolean;
 }) {
   const [display, set] = useState(item?.display_text ?? "");
-  const [spoken, say] = useState(
-    item && item.spoken_text !== item.display_text ? item.spoken_text : "",
-  );
   const fill = useAction(
     () =>
       api(base + "/fill-builtin", "POST", { expected_version: catalogVersion }),
@@ -367,13 +364,11 @@ function Editor({
         {
           display_text: display,
           expected_audio_mode: withAudio ? "required" : "text_only",
-          spoken_text: withAudio ? spoken.trim() || undefined : undefined,
           content_version: item?.content_version,
         },
       ),
     () => {
       set("");
-      say("");
       onDone?.();
     },
   );
@@ -397,16 +392,6 @@ function Editor({
           }}
         />
       </label>
-      {withAudio && (
-        <label>
-          Текст за прочит (по избор)
-          <textarea
-            maxLength={400}
-            value={spoken}
-            onChange={(e) => say(e.target.value)}
-          />
-        </label>
-      )}
       {withAudio && <AudioNotice />}
       <p>
         {review
@@ -428,12 +413,7 @@ function Editor({
         <button
           className="secondary"
           type="button"
-          disabled={
-            fill.isPending ||
-            save.isPending ||
-            !!display.trim() ||
-            !!spoken.trim()
-          }
+          disabled={fill.isPending || save.isPending || !!display.trim()}
           onClick={() => fill.mutate(undefined)}
         >
           <BookOpen />
@@ -491,9 +471,6 @@ function Writings({
       {e.fortunes.map((f) => (
         <div key={f.id} className="entry">
           <p>{f.display_text}</p>
-          {f.display_text !== f.spoken_text && (
-            <p>За прочит · {f.spoken_text}</p>
-          )}
           <b>
             От{" "}
             {f.source === "builtin"

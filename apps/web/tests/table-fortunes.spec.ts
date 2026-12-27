@@ -10,7 +10,11 @@ test("creation keeps selected fortunes and the unfinished entry in a single requ
   await page
     .getByLabel("Кога ще вдигнем трапезата?")
     .fill(new Date(Date.now() + 86400000).toISOString().slice(0, 10));
-  await page.getByLabel("Как да поднесем късметите?").selectOption("text_only");
+  await page.getByLabel("Как да поднесем късметите?").selectOption("required");
+  await expect(page.getByLabel("Кой ще прочете късметите?")).toHaveValue(
+    "lora",
+  );
+  await expect(page.locator("textarea")).toHaveCount(1);
 
   const writes: Request[] = [];
   const track = (request: Request) => {
@@ -58,6 +62,7 @@ test("creation keeps selected fortunes and the unfinished entry in a single requ
   page.off("request", track);
   expect(writes).toHaveLength(1);
   expect(new URL(writes[0].url()).pathname).toBe("/api/v1/groups");
+  expect(writes[0].postDataJSON().audio_mode).toBe("required");
   expect(writes[0].postDataJSON().fortunes).toEqual([
     { display_text: manual },
     { builtin_id: expect.stringMatching(/^[a-f0-9-]{36}$/) },
@@ -86,9 +91,34 @@ test("creation keeps selected fortunes and the unfinished entry in a single requ
   );
   const later = "Нова усмивка всяка сутрин!";
   await button(page, "Добави късмети").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("textarea")).toHaveCount(1);
   await editor.fill(later);
+  const added = page.waitForRequest(
+    (req) => req.method() === "POST" && req.url().endsWith("/fortunes"),
+  );
   await button(page, "Добави късмет").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText("Добавени късмети · 5")).toBeVisible();
-  await expect(page.getByText(later, { exact: true })).toBeVisible();
+  expect((await added).postDataJSON()).toEqual({
+    display_text: later,
+    expected_audio_mode: "required",
+  });
+  const own = page.locator(".entry").filter({ hasText: later });
+  await own.getByRole("button", { name: "Редактирай", exact: true }).click();
+  await expect(dialog.locator("textarea")).toHaveCount(1);
+  await expect(editor).toHaveValue(later);
+  const revised = "Нова усмивка всяка вечер!";
+  await editor.fill(revised);
+  const edited = page.waitForRequest(
+    (req) => req.method() === "PATCH" && req.url().includes("/fortunes/"),
+  );
+  await button(page, "Запази промените").click();
+  expect((await edited).postDataJSON()).toEqual({
+    display_text: revised,
+    expected_audio_mode: "required",
+    content_version: expect.any(Number),
+  });
+  await expect(page.getByText(revised, { exact: true })).toBeVisible();
+  await expect(page.getByText(later, { exact: true })).toHaveCount(0);
 });

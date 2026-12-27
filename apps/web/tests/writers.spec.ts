@@ -41,8 +41,16 @@ test("moderated guest suggestions require approval, and open mode adds directly"
   await expect(button(writer, "Добави късмети")).toHaveCount(0);
   await button(writer, "Предложи късмет").click();
   await expect(button(writer, "Добави от каталога")).toHaveCount(0);
+  await expect(writer.getByRole("dialog").locator("textarea")).toHaveCount(1);
   await writer.getByLabel("Текст на късмета").fill("Смях и слънце!");
+  const proposal = writer.waitForRequest(
+    (req) => req.method() === "POST" && req.url().endsWith("/fortunes"),
+  );
   await button(writer, "Изпрати за одобрение").click();
+  expect((await proposal).postDataJSON()).toEqual({
+    display_text: "Смях и слънце!",
+    expected_audio_mode: "text_only",
+  });
   await expect(writer.getByText("Чакат одобрение · 1")).toBeVisible();
   await expect(writer.getByText("Добавени късмети · 0")).toBeVisible();
   await expect(button(writer, "Одобри")).toHaveCount(0);

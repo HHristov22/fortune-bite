@@ -2,7 +2,6 @@
 
 import re
 from typing import Annotated
-from unicodedata import normalize
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -10,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from catalog import canonical
 from core import fail
 from occasion import AudioMode
+from speech_text import prepare_speech
 
 
 class Input(BaseModel):
@@ -27,7 +27,6 @@ Text = Annotated[str, Field(min_length=1, max_length=400)]
 
 class ManualFortune(Input):
     display_text: Text
-    spoken_text: Text | None = None
 
 
 class CatalogPick(Input):
@@ -35,32 +34,20 @@ class CatalogPick(Input):
 
 
 def validate_spoken(value):
-    spoken = normalize("NFC", value)
+    spoken = prepare_speech(value)
     if re.search(r"\S{101}", spoken):
+        fail(422, "invalid_spoken", "Всяка дума в късмета може да е до 100 знака.")
+    if not re.search(r"[а-яА-Яa-zA-Z0-9]", spoken):
         fail(
-            422,
-            "invalid_spoken",
-            "Всяка дума в текста за четене трябва да е до 100 знака.",
-        )
-    if re.search(r"[\[\]]", normalize("NFKC", spoken)) or not re.search(
-        r"[а-яА-Яa-zA-Z0-9]", spoken
-    ):
-        fail(
-            422,
-            "invalid_spoken",
-            "Текстът за четене трябва да съдържа букви или цифри и да е без квадратни скоби.",
+            422, "invalid_spoken", "Добави букви или цифри в късмета, за да го озвучим."
         )
 
 
 def manual_values(data: ManualFortune, audio_mode: AudioMode):
-    if audio_mode == "text_only" and data.spoken_text:
-        fail(
-            422,
-            "text_only",
-            "Тази баница е без озвучаване. Добави само текста на късмета.",
-        )
-    spoken = data.spoken_text or data.display_text
-    if audio_mode == "required" or data.spoken_text:
-        validate_spoken(spoken)
-    key = canonical(data.display_text)
-    return {"display": data.display_text, "spoken": spoken, "key": key}
+    if audio_mode == "required":
+        validate_spoken(data.display_text)
+    return {
+        "display": data.display_text,
+        "spoken": None,
+        "key": canonical(data.display_text),
+    }

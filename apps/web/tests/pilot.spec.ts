@@ -23,6 +23,7 @@ test("three independent members", async ({ browser }) => {
   await m.getByLabel("Име на трапезата").fill("Христови");
   await expect(m.getByLabel("Брой късмети")).toHaveCount(0);
   await m.getByLabel("Как да поднесем късметите?").selectOption("required");
+  await expect(m.locator("textarea")).toHaveCount(1);
   const voice = m.getByLabel("Кой ще прочете късметите?");
   await expect(voice).toHaveValue("lora");
 
@@ -144,11 +145,7 @@ test("three independent members", async ({ browser }) => {
     await button(p, "Добави късмети").click();
     await expect(button(p, "Напиши късмет")).toHaveCount(0);
     await p.getByLabel("Текст на късмета").fill(text);
-    if (!audio) await expect(p.getByLabel("Текст за прочит")).toHaveCount(0);
-    if (audio && p === h)
-      await p
-        .getByLabel("Текст за прочит")
-        .fill("Ще имаш дванадесет повода за празник!");
+    await expect(p.getByRole("dialog").locator("textarea")).toHaveCount(1);
     await button(p, "Добави късмет").click();
     await expect(p.getByText(text, { exact: true })).toBeVisible();
     await snap(p, "entry");

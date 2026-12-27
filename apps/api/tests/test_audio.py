@@ -810,3 +810,71 @@ def test_bulk_enqueue_200_portions_has_bounded_queries(queue):
             )
             == 200
         )
+
+
+@pytest.mark.parametrize(
+    "original,expected",
+    [
+        ("Очакват те 12 повода!", "Очакват те дванадесет повода!"),
+        ("1 година, 2 дни и 3 пътувания", "една година, два дни и три пътувания"),
+        ("[Късмет]  100%\nрадост!", "(Късмет) сто процента радост!"),
+        ("［Здраве!］", "(Здраве!)"),
+        ("25% и 1 %", "двадесет и пет процента и един процент"),
+        ("22 усмивки!", "двадесет и две усмивки!"),
+        ("На 24.12.2026 в 12:30", "На 24.12.2026 в 12:30"),
+        ("A12, 007, 2,50 и 3-ти", "A12, 007, 2,50 и 3-ти"),
+        ("2 нови посоки", "2 нови посоки"),
+    ],
+)
+def test_automatic_reading(original, expected):
+    from speech_text import prepare_speech
+
+    assert prepare_speech(original) == expected
+
+
+def test_automatic_reading_in_background_preserves_display_and_old_assets(
+    queue, monkeypatch
+):
+    from audio_identity import fingerprint as original_fingerprint
+
+    engine, event, _ = queue
+    original = "Очакват те 12 повода за празник!"
+    prepared = "Очакват те дванадесет повода за празник!"
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE fortunes SET display_text=:text, spoken_text=NULL, content_version=content_version+1"
+            ),
+            {"text": original},
+        )
+        assert not audio.enqueue(conn, event)
+        current = audio.versions(conn, event)[0]
+        old_key = original_fingerprint(current)
+        assert current.fingerprint != old_key
+        assert current.fingerprint == original_fingerprint(
+            {**current, "spoken_text": prepared}
+        )
+
+    sent = []
+
+    def capture(path, payload):
+        assert path == "/v1/speech"
+        sent.append(payload["text"])
+        return b"mp3", 100
+
+    monkeypatch.setattr(worker, "fetch_mp3", capture)
+    assert worker.once()
+    assert sent == [prepared]
+    with engine.begin() as conn:
+        assert audio.ready(conn, event)
+        assert conn.execute(
+            text("SELECT display_text,spoken_text FROM fortunes")
+        ).one() == (original, None)
+        conn.execute(
+            text("UPDATE audio_assets SET fingerprint=:fp WHERE status='ready'"),
+            {"fp": old_key},
+        )
+        assert audio.ready(conn, event)
+        audio.reset(conn, current.asset_id)
+    assert worker.once()
+    assert sent == [prepared, original]

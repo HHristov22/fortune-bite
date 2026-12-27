@@ -10,26 +10,19 @@ type Piece = Manual | Preview;
 const key = (s: string) =>
   s.normalize("NFC").trim().replace(/\s+/gu, " ").toLowerCase();
 
-export function useInitialFortunes(withAudio: boolean) {
+export function useInitialFortunes() {
   const [pieces, setPieces] = useState<Piece[]>([]);
   const [display, setDisplay] = useState("");
-  const [spoken, setSpoken] = useState("");
   const [error, setError] = useState("");
   const editor = useRef<HTMLTextAreaElement>(null);
   const full = pieces.length >= 200;
   const duplicate = (value: string) =>
     pieces.some((p) => key(p.display_text) === key(value));
-  const pending: Manual = {
-    display_text: display.trim(),
-    spoken_text: withAudio ? spoken.trim() || undefined : undefined,
-  };
+  const pending: Manual = { display_text: display.trim() };
 
   function checkText() {
-    if (!pending.display_text && pending.spoken_text) {
-      setError("Добави и текста на късмета.");
-    } else if (pending.display_text && duplicate(display)) {
-      setError("Вече добави този късмет.");
-    } else return true;
+    if (!pending.display_text || !duplicate(pending.display_text)) return true;
+    setError("Вече добави този късмет.");
     editor.current?.focus();
     return false;
   }
@@ -38,7 +31,6 @@ export function useInitialFortunes(withAudio: boolean) {
     if (!pending.display_text || full || !checkText()) return;
     setPieces([...pieces, pending]);
     setDisplay("");
-    setSpoken("");
     setError("");
     editor.current?.focus();
   }
@@ -69,9 +61,7 @@ export function useInitialFortunes(withAudio: boolean) {
     return entries.map((item) =>
       "builtin_id" in item
         ? { builtin_id: item.builtin_id }
-        : withAudio
-          ? item
-          : { display_text: item.display_text },
+        : { display_text: item.display_text },
     );
   }
 
@@ -91,23 +81,15 @@ export function useInitialFortunes(withAudio: boolean) {
             <li key={piece.display_text}>
               <div>
                 <p>{piece.display_text}</p>
-                {"builtin_id" in piece ? (
-                  <small>От FortuneBite</small>
-                ) : (
-                  withAudio &&
-                  piece.spoken_text && (
-                    <small>За прочит · {piece.spoken_text}</small>
-                  )
-                )}
+                {"builtin_id" in piece && <small>От FortuneBite</small>}
               </div>
-              {!("builtin_id" in piece) && !display && !pending.spoken_text && (
+              {!("builtin_id" in piece) && !display && (
                 <button
                   type="button"
                   className="quiet"
                   aria-label={"Редактирай късмет " + (i + 1)}
                   onClick={() => {
                     setDisplay(piece.display_text);
-                    setSpoken(piece.spoken_text ?? "");
                     remove(i);
                     editor.current?.focus();
                   }}
@@ -145,20 +127,6 @@ export function useInitialFortunes(withAudio: boolean) {
               placeholder="Например Тази година ще обиколиш света!"
             />
           </label>
-          {withAudio && (
-            <details>
-              <summary>Текст за прочит (по избор)</summary>
-              <textarea
-                aria-label="Текст за прочит"
-                maxLength={400}
-                value={spoken}
-                onChange={(e) => {
-                  setSpoken(e.target.value);
-                  setError("");
-                }}
-              />
-            </details>
-          )}
           <div className="piece-actions">
             <button type="button" disabled={!display.trim()} onClick={add}>
               <Plus />
@@ -167,10 +135,7 @@ export function useInitialFortunes(withAudio: boolean) {
             <button
               type="button"
               className="secondary"
-              disabled={
-                pieces.length === 199 &&
-                !!(pending.display_text || pending.spoken_text)
-              }
+              disabled={pieces.length === 199 && !!pending.display_text}
               onClick={() => suggest.mutate(undefined)}
             >
               <BookOpen />

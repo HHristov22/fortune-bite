@@ -104,7 +104,6 @@ class Event(BaseModel):
 class Fortune(BaseModel):
     id: UUID
     display_text: str
-    spoken_text: str
     author_username: str | None
     author_id: UUID | None
     source: Literal["builtin", "manual"]
@@ -114,7 +113,6 @@ class Fortune(BaseModel):
 class Proposal(BaseModel):
     id: UUID
     display_text: str
-    spoken_text: str | None
     author_username: str
 
 
@@ -152,7 +150,7 @@ EVENT = f"""SELECT e.id,e.title,e.group_id,e.version,s.added AS target_count,e.t
     CASE WHEN e.status IN ('open','scheduled') AND e.ends_at<=clock_timestamp() THEN 'closed'
          WHEN e.status='scheduled' AND e.starts_at<=clock_timestamp() THEN 'open' ELSE e.status END AS status,
     s.added AS count,s.total,s.remaining,s.pending,s.failed FROM events e CROSS JOIN LATERAL ({STOCK_SQL}) s """
-FORTUNES = """SELECT f.id,display_text,coalesce(spoken_text,display_text) AS spoken_text,
+FORTUNES = """SELECT f.id,display_text,
     u.username AS author_username,author_id,content_version,
     CASE WHEN builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source FROM fortunes f
     LEFT JOIN users u ON u.id=f.author_id AND u.disabled_at IS NULL
@@ -162,7 +160,7 @@ FORTUNES = """SELECT f.id,display_text,coalesce(spoken_text,display_text) AS spo
 def proposals(db, e, u, owner):
     return rows(
         db,
-        """SELECT p.id,p.display_text,p.spoken_text,u.username AS author_username
+        """SELECT p.id,p.display_text,u.username AS author_username
         FROM fortune_proposals p JOIN users u ON u.id=p.user_id AND u.disabled_at IS NULL
         WHERE p.event_id=:e AND (:owner OR p.user_id=:u) ORDER BY p.created_at,p.id""",
         e=e,
@@ -497,8 +495,8 @@ def add_fortune(e: UUID, data: Write, db: DB, user: User):
         ):
             conflict("Изчакай прегледа на изпратените предложения.", "proposals_full")
         db.execute(
-            text("""INSERT INTO fortune_proposals(event_id,group_id,user_id,display_text,spoken_text,normalized_key)
-            VALUES(:e,:g,:u,:display,nullif(:spoken,:display),:key)"""),
+            text("""INSERT INTO fortune_proposals(event_id,group_id,user_id,display_text,normalized_key)
+            VALUES(:e,:g,:u,:display,:key)"""),
             {**values, "g": event.group_id, "u": u},
         )
         return changed(db, event, u)
@@ -534,12 +532,7 @@ def approve(e: UUID, p: UUID, db: DB, user: User):
     values = fortune_fields(
         db,
         event,
-        Write(
-            display_text=proposal.display_text,
-            spoken_text=proposal.spoken_text
-            if event.audio_mode == "required"
-            else None,
-        ),
+        Write(display_text=proposal.display_text),
     )
     return admit(db, event, values, author=proposal.user_id, actor=u)
 

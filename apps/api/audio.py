@@ -10,11 +10,25 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 
 import audio_store as store
-from audio_identity import MODEL_REVISION, PROFILE, fingerprint
+from audio_identity import MODEL_REVISION, PROFILE
+from audio_identity import fingerprint as raw_fingerprint
 from core import DB, User, fail
+from speech_text import prepare_speech
 
 router = APIRouter()
 STORAGE_ERRORS = (OSError, BotoCoreError, ClientError, RuntimeError, KeyError)
+
+
+def fingerprint(row):
+    """Key new jobs by the exact reading submitted to the speech service."""
+    return raw_fingerprint({**row, "spoken_text": prepare_speech(row["spoken_text"])})
+
+
+def matches_fingerprint(row):
+    # Existing v1 audio and pending jobs predate automatic reading preparation.
+    return row.fingerprint == fingerprint(row) or row.fingerprint == raw_fingerprint(
+        row
+    )
 
 
 def versions(db, e, fortune_id=None):
@@ -52,9 +66,7 @@ def ready(db, e):
     target = db.scalar(text("select target_count from events where id=:e"), {"e": e})
     rows = versions(db, e)
     return len(rows) == target and all(
-        r.status == "ready"
-        and r.fingerprint == fingerprint(r)
-        and locally_present(r.object_key)
+        r.status == "ready" and matches_fingerprint(r) and locally_present(r.object_key)
         for r in rows
     )
 
@@ -302,7 +314,7 @@ def preparation(e: UUID, db: DB, user: User) -> Preparation:
     event = audio_member(db, e, user)
     items = []
     for r in versions(db, e):
-        status = r.status if r.fingerprint == fingerprint(r) else "missing"
+        status = r.status if matches_fingerprint(r) else "missing"
         url = (
             f"/api/v1/events/{e}/fortunes/{r.fortune_id}/preview"
             if status == "ready"
@@ -339,7 +351,7 @@ def retry(e: UUID, f: UUID, db: DB, user: User, body: Retry):
             event.status in ("preparing", "ready", "scheduled", "open")
             and r.fortune_id == f
             and r.status == "failed"
-            and r.fingerprint == fingerprint(r)
+            and matches_fingerprint(r)
         ):
             reset(db, r.asset_id)
             return {"status": "queued"}
@@ -348,11 +360,7 @@ def retry(e: UUID, f: UUID, db: DB, user: User, body: Retry):
 
 def playback(db, e, f, request):
     for row in versions(db, e, f):
-        if (
-            row.fortune_id == f
-            and row.status == "ready"
-            and row.fingerprint == fingerprint(row)
-        ):
+        if row.fortune_id == f and row.status == "ready" and matches_fingerprint(row):
 
             def repair(row=row):
                 if not db.scalar(

@@ -17,9 +17,11 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 import audio_store as store
-from audio import MODEL_REVISION, fingerprint, ready, sample_key, versions
+from audio import MODEL_REVISION, matches_fingerprint, ready, sample_key, versions
+from audio_identity import fingerprint as raw_fingerprint
 from audio_lifecycle import expire_recordings, flush_retired
 from core import engine
+from speech_text import prepare_speech
 
 
 def log(action, **fields):
@@ -105,10 +107,14 @@ def fetch_mp3(path, payload=None):
 def synthesize(row):
     if row["model_revision"] != MODEL_REVISION:
         raise Failure("model_mismatch", True)
+    reading = prepare_speech(row["spoken_text"])
+    if row.get("fingerprint") and row["fingerprint"] == raw_fingerprint(row):
+        # A retry of an older asset must render the original reading.
+        reading = unicodedata.normalize("NFC", row["spoken_text"])
     return fetch_mp3(
         "/v1/speech",
         {
-            "text": unicodedata.normalize("NFC", row["spoken_text"]),
+            "text": reading,
             "voice": row["voice_id"],
             "speed": float(row["speed"]),
             "format": "mp3",
@@ -241,7 +247,7 @@ def finish(db, job, key=None, ms=None, error=None):
     )
     if (
         not current
-        or current.fingerprint != fingerprint(current)
+        or not matches_fingerprint(current)
         or current.fingerprint != job["fingerprint"]
     ):
         db.execute(
