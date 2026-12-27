@@ -12,6 +12,7 @@ from alembic.operations import Operations
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
+from sqlalchemy import event as sql_event
 from sqlalchemy.orm import Session
 
 import audio
@@ -20,8 +21,10 @@ import audio_worker as worker
 import core
 import draws
 import events
+import housekeeping
 from migrations.versions import (
     account_recovery,
+    audio_maintenance,
     avatars,
     inbox_notifications,
     moderation,
@@ -117,6 +120,7 @@ def queue(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(core, "engine", engine)
     monkeypatch.setattr(worker, "engine", engine)
+    monkeypatch.setattr(housekeeping, "engine", engine)
     try:
         with engine.begin() as conn:
             for migration in (
@@ -165,6 +169,7 @@ def queue(monkeypatch, tmp_path):
                     inbox_notifications,
                     moderation,
                     references,
+                    audio_maintenance,
                 ):
                     step.upgrade()
             assert not audio.enqueue(conn, event)
@@ -205,6 +210,10 @@ def test_workers_and_crash(queue):
             text("select run_after>now()+interval '39 seconds' from jobs")
         )
         conn.exec_driver_sql("update jobs set run_after=now()")
+        assert worker.claim(conn) is None
+        conn.exec_driver_sql(
+            "update worker_leases set expires_at=now() where task='glaslab-backoff'"
+        )
         job = worker.claim(conn)
         worker.finish(conn, job, error=worker.Failure("glaslab_401", True))
         assert conn.scalar(text("select status from jobs")) == "failed"
@@ -375,6 +384,7 @@ def test_purge_after_automatic_close(queue, monkeypatch):
         assert conn.scalar(text("select count(*) from audio_assets")) == 0
         assert conn.scalar(text("select count(*) from jobs")) == 0
         assert conn.scalar(text("select count(*) from retired_objects")) == 1
+        conn.exec_driver_sql("update retired_objects set retry_after=now()")
     worker.purge()
     with pytest.raises(FileNotFoundError):
         store.size(key)
@@ -591,6 +601,7 @@ def test_retention_reactivation_retry_and_leases(queue, monkeypatch):
             maintenance.prune()
     assert maintenance.report()["retired_objects"] == 1
     with engine.begin() as conn:
+        conn.exec_driver_sql("update retired_objects set retry_after=now()")
         assert not audio.enqueue(conn, event)
     maintenance.prune()
     maintenance.prune()
@@ -605,6 +616,7 @@ def test_cron_is_private(monkeypatch):
 
     token = uuid4().hex
     monkeypatch.setenv("CRON_SECRET", token)
+    monkeypatch.setattr(main.housekeeping, "queue_metrics", lambda: {})
     monkeypatch.setattr(main.housekeeping, "daily", lambda: {"failed": []})
     monkeypatch.setattr(main.audio_lifecycle, "expire_recordings", lambda: 1)
     with TestClient(main.app) as client:
@@ -640,6 +652,9 @@ def test_partial_storage_failure_retries_only_unconfirmed_keys(queue, monkeypatc
             "retry.mp3"
         ]
     monkeypatch.setattr(store, "delete_many", lambda keys: keys)
+    assert flush_retired(strict=True) == 0
+    with engine.begin() as conn:
+        conn.exec_driver_sql("update retired_objects set retry_after=now()")
     assert flush_retired(strict=True) == 1
 
 
@@ -656,3 +671,142 @@ def test_archived_work_is_paused_before_claim_and_finish(queue):
         conn.exec_driver_sql("update groups set archived_at=null")
         conn.exec_driver_sql("update jobs set lease_until=now()-interval '1 second'")
         assert worker.claim(conn)["token"] != job["token"]
+
+
+def test_scheduled_audio_is_private(monkeypatch):
+    import main
+
+    token = uuid4().hex
+    monkeypatch.setenv("AUDIO_TICK_SECRET", token)
+    monkeypatch.setenv("CRON_SECRET", "other-secret")
+    monkeypatch.setattr(housekeeping, "audio_tick", lambda: {"failed": []})
+    path = "/api/v1/maintenance/audio-tick"
+    with TestClient(main.app) as client:
+        for header in ["", "Bearer other-secret", "Basic " + token]:
+            assert (
+                client.get(path, headers={"authorization": header}).status_code == 403
+            )
+        headers = {"authorization": "Bearer " + token}
+        assert client.get(path, headers=headers).status_code == 200
+        monkeypatch.setattr(
+            housekeeping, "audio_tick", lambda: {"failed": ["synthesis_overdue"]}
+        )
+        assert client.get(path, headers=headers).status_code == 503
+
+
+def test_scheduled_retry_without_an_open_browser(queue, monkeypatch):
+    engine, _, _ = queue
+    calls = []
+
+    def synth(row):
+        calls.append(row["asset_id"])
+        if len(calls) == 1:
+            raise worker.Failure("glaslab_429", delay=40)
+        return b"mp3", 60
+
+    monkeypatch.setattr(worker, "synthesize", synth)
+    with housekeeping.lease("audio-tick"):
+        assert housekeeping.audio_tick()["busy"]
+    first = housekeeping.audio_tick()
+    assert first["processed"] == 1 and not first["failed"]
+    assert first["remaining"]["backoff_seconds"] > 0
+    assert housekeeping.audio_tick()["processed"] == 0
+    assert len(calls) == 1
+    with engine.begin() as conn:
+        conn.exec_driver_sql("UPDATE jobs SET run_after=now()")
+        conn.exec_driver_sql(
+            "UPDATE worker_leases SET expires_at=now() WHERE task='glaslab-backoff'"
+        )
+    second = housekeeping.audio_tick()
+    assert second["processed"] == 1 and not second["remaining"]["queued"]
+    assert not second["failed"] and len(calls) == 2 and calls[0] == calls[1]
+    with engine.connect() as conn:
+        assert conn.scalar(text("select status from events")) == "ready"
+        assert (
+            conn.scalar(
+                text("select summary from maintenance_runs where task='audio-tick'")
+            )
+            == second
+        )
+
+
+def test_multiple_deletion_pages_skip_failed_objects(queue, monkeypatch):
+    engine, _, _ = queue
+    with engine.begin() as conn:
+        conn.exec_driver_sql("""
+            INSERT INTO retired_objects(object_key,queued_at)
+            SELECT lpad(i::text,3,'0')||'.mp3',now()-interval '25 hours'
+            FROM generate_series(1,600) i
+        """)
+    attempts = []
+
+    def partial(keys):
+        attempts.append(len(keys))
+        return [k for k in keys if k > "500.mp3"]
+
+    monkeypatch.setattr(store, "local", lambda: False)
+    monkeypatch.setattr(store, "delete_many", partial)
+    assert worker.flush_retired(seconds=0) == 0
+    assert worker.flush_retired() == 100
+    assert attempts == [500, 100]
+    remaining = housekeeping.queue_metrics()
+    assert remaining["deletion_retries"] == remaining["retired_objects"] == 500
+    assert remaining["oldest_deletion_seconds"] > 86400
+    with housekeeping.lease("audio"):
+        assert "deletion_overdue" in housekeeping.audio_tick()["failed"]
+    assert attempts == [500, 100]
+    with engine.begin() as conn:
+        conn.exec_driver_sql("update retired_objects set retry_after=now()")
+    monkeypatch.setattr(store, "delete_many", lambda keys: keys)
+    assert worker.flush_retired(strict=True) == 500
+    assert housekeeping.queue_metrics()["retired_objects"] == 0
+
+
+def test_checkpointed_cleanup_keeps_referenced_and_recent_objects(queue):
+    engine, _, _ = queue
+    for name in ["upload-a", "upload-b", "upload-c", "upload-d", "upload-e"]:
+        store.put(name, b"data")
+        if name != "upload-e":
+            os.utime(store.directory() / name, (0, 0))
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "update audio_assets set object_key='upload-b',duration_ms=80,status='ready'"
+        )
+    worker.cleanup(batch=2, max_pages=1)
+    assert housekeeping.queue_metrics()["scan_pending"]
+    assert not (store.directory() / "upload-a").exists()
+    assert store.size("upload-b") == store.size("upload-c") == 4
+    worker.cleanup(resume_only=True, batch=2)
+    assert not housekeeping.queue_metrics()["scan_pending"]
+    assert sorted(k for k, _ in store.objects()) == ["upload-b", "upload-e"]
+
+
+def test_bulk_enqueue_200_portions_has_bounded_queries(queue):
+    engine, event, _ = queue
+    statements = []
+
+    def count(*args):
+        statements.append(1)
+
+    with engine.begin() as conn:
+        conn.exec_driver_sql("""
+            UPDATE events SET target_count=200;
+            INSERT INTO fortunes(event_id,group_id,author_id,display_text,normalized_key)
+            SELECT e.id,e.group_id,e.created_by,'Късмет '||n,encode(sha256(convert_to(n::text,'UTF8')),'hex')
+            FROM events e CROSS JOIN generate_series(2,200) n
+        """)
+        sql_event.listen(conn, "before_cursor_execute", count)
+        try:
+            assert not audio.enqueue(conn, event)
+        finally:
+            sql_event.remove(conn, "before_cursor_execute", count)
+        assert len(statements) <= 9
+        assert (
+            conn.scalar(text("select count(*) from jobs where status='queued'")) == 200
+        )
+        assert (
+            conn.scalar(
+                text("select count(*) from audio_assets where status='pending'")
+            )
+            == 200
+        )

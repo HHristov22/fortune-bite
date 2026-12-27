@@ -586,8 +586,6 @@ def test_delete_account_ownership_and_author_privacy():
             conn.execute(
                 text("insert into memberships(group_id,user_id) values(:g,:other)"), u
             )
-        assert remove(c).status_code == 409
-        with engine.begin() as conn:
             conn.execute(
                 text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
                 VALUES(:e,:g,:u,'Радост','Радост',encode(sha256(convert_to('радост','UTF8')),'hex'))"""),
@@ -635,8 +633,9 @@ def test_delete_account_ownership_and_author_privacy():
                 text("SELECT 1 FROM fortune_proposals WHERE user_id=:u"), u
             )
             assert not conn.scalar(text("SELECT 1 FROM sessions WHERE user_id=:u"), u)
-            assert not conn.scalar(
-                text("SELECT 1 FROM memberships WHERE group_id=:g AND status='active'"),
+            assert conn.scalar(
+                text("""SELECT 1 FROM memberships WHERE group_id=:g AND user_id=:other
+                      AND role='owner' AND status='active'"""),
                 u,
             )
             assert (
@@ -654,6 +653,7 @@ def test_delete_account_ownership_and_author_privacy():
     finally:
         with engine.begin() as conn:
             if "g" in u:
+                conn.execute(text("DELETE FROM audit_log WHERE group_id=:g"), u)
                 conn.execute(text("DELETE FROM events WHERE group_id=:g"), u)
                 conn.execute(text("DELETE FROM memberships WHERE group_id=:g"), u)
                 conn.execute(text("DELETE FROM groups WHERE id=:g"), u)
@@ -801,5 +801,177 @@ def test_legacy_account_needs_missing_fields_before_table_actions(monkeypatch):
                 response = c.post(base + "/groups/join", json={"code": "ABCDEFGHJK"})
                 assert response.status_code == 403
                 assert "profile_incomplete" in response.text
+    finally:
+        remove_fixture(profile)
+
+
+def request_release(visitor, email):
+    result = visitor.post(base + "/auth/email-release/start", json={"email": email})
+    assert result.status_code == 202
+    assert "HttpOnly" in result.headers["set-cookie"]
+    assert "samesite=strict" in result.headers["set-cookie"].lower()
+    messages = httpx.get(
+        "http://127.0.0.1:8025/api/v1/messages", trust_env=False
+    ).json()["messages"]
+    message = next(
+        m
+        for m in messages
+        if m["To"][0]["Address"] == email and "Освобождаване" in m["Subject"]
+    )
+    letter = httpx.get(
+        f"http://127.0.0.1:8025/api/v1/message/{message['ID']}", trust_env=False
+    ).json()
+    assert "Христо" not in letter["Text"] and "Христо" not in letter["HTML"]
+    code = re.search(r"\b[0-9]{6}\b", letter["Text"])[0]
+    return {"email": email, "challenge_id": result.json()["challenge_id"], "code": code}
+
+
+def test_mailbox_release_is_separate_from_login_reset_and_confirmation():
+    original, profile = register_account()
+    visitor = client()
+    email = profile["email"]
+    url = base + "/auth/email-release"
+    new = None
+    try:
+        assert not profile["has_recovery_key"]
+        assert original.post(
+            base + "/me/recovery-key", json={"password": password}
+        ).is_success
+        assert original.get(base + "/me").json()["has_recovery_key"]
+        body = request_release(visitor, email)
+        assert visitor.post(url + "/start", json={"email": email}).status_code == 429
+        assert client().post(url + "/verify", json=body).status_code == 422
+        assert (
+            visitor.post(
+                url + "/verify", json={**body, "email": "other@example.test"}
+            ).status_code
+            == 422
+        )
+        otp = {k: v for k, v in body.items() if k != "email"}
+        assert original.post(base + "/me/email/verify", json=otp).status_code == 422
+        assert (
+            visitor.post(
+                base + "/auth/reset/verify", json={**otp, "password": "other1234"}
+            ).status_code
+            == 422
+        )
+        assert visitor.post(url + "/verify", json=body).status_code == 204
+        assert visitor.post(url + "/verify", json=body).status_code == 422
+        assert visitor.get(base + "/me").status_code == 401
+        before = original.get(base + "/me").json()
+        assert before == {**profile, "email": None, "has_recovery_key": True}
+        assert login(client(), profile["username"]).status_code == 200
+        assert login(client(), email).status_code == 401
+        assert (
+            visitor.post(
+                base + "/auth/register",
+                json={**names, "email": email, "password": "new-account"},
+            ).status_code
+            == 201
+        )
+        new = visitor.get(base + "/me").json()
+        assert new["id"] != profile["id"] and not new["email_verified"]
+        assert login(client(), email, "new-account").status_code == 200
+        assert login(client(), email).status_code == 401
+        assert original.patch(
+            base + "/me/profile",
+            json={
+                "gender": "male",
+                "email": f"{uuid4()}@example.test",
+                "password": password,
+            },
+        ).is_success
+    finally:
+        if new:
+            remove_fixture(new)
+        remove_fixture(profile)
+
+
+def test_confirming_mailbox_cancels_pending_release():
+    owner, profile = register_account()
+    visitor = client()
+    email = profile["email"]
+    try:
+        issue = owner.post(base + "/me/email/start", json={"password": password})
+        assert issue.status_code == 202
+        body = request_release(visitor, email)
+        messages = httpx.get(
+            "http://127.0.0.1:8025/api/v1/messages", trust_env=False
+        ).json()["messages"]
+        message = next(
+            m
+            for m in messages
+            if m["To"][0]["Address"] == email and "Потвърди" in m["Subject"]
+        )
+        code = re.search(r"\b[0-9]{6}\b", message["Snippet"])[0]
+        assert owner.post(
+            base + "/me/email/verify",
+            json={"code": code, "challenge_id": issue.json()["challenge_id"]},
+        ).is_success
+        assert (
+            visitor.post(base + "/auth/email-release/verify", json=body).status_code
+            == 422
+        )
+        assert owner.get(base + "/me").json() == {**profile, "email_verified": True}
+    finally:
+        remove_fixture(profile)
+
+
+def test_mailbox_release_rejects_repeated_wrong_codes():
+    owner, profile = register_account()
+    visitor = client()
+    try:
+        body = request_release(visitor, profile["email"])
+        url = base + "/auth/email-release/verify"
+        wrong = f"{(int(body['code']) + 1) % 1000000:06d}"
+        for _ in range(5):
+            assert visitor.post(url, json={**body, "code": wrong}).status_code == 422
+        assert visitor.post(url, json=body).status_code == 422
+        assert owner.get(base + "/me").json() == profile
+    finally:
+        remove_fixture(profile)
+
+
+def test_replacing_address_revokes_release_even_if_restored():
+    owner, profile = register_account()
+    visitor = client()
+    try:
+        body = request_release(visitor, profile["email"])
+        for address in [f"{uuid4()}@example.test", profile["email"]]:
+            assert owner.patch(
+                base + "/me/profile",
+                json={"email": address, "gender": "male", "password": password},
+            ).is_success
+        assert (
+            visitor.post(base + "/auth/email-release/verify", json=body).status_code
+            == 422
+        )
+        assert owner.get(base + "/me").json() == profile
+    finally:
+        remove_fixture(profile)
+
+
+def test_verified_and_unknown_addresses_get_neutral_release_response(monkeypatch):
+    from unittest.mock import Mock
+
+    import auth
+
+    send = Mock()
+    monkeypatch.setattr(auth, "deliver", send)
+    owner, profile = register_account(legacy=True)
+    try:
+        for address in [profile["email"], f"{uuid4()}@example.test"]:
+            response = client().post(
+                base + "/auth/email-release/start", json={"email": address}
+            )
+            assert response.status_code == 202
+            assert set(response.json()) == {"challenge_id", "expires_in", "retry_after"}
+            with engine.connect() as conn:
+                assert not conn.scalar(
+                    text("SELECT 1 FROM otp_challenges WHERE id=:challenge_id"),
+                    response.json(),
+                )
+        send.assert_not_called()
+        assert owner.get(base + "/me").json() == profile
     finally:
         remove_fixture(profile)

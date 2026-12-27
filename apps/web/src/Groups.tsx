@@ -41,11 +41,18 @@ export function Dashboard() {
   );
   return (
     <>
+      {(groups.data?.length ?? 0) > 1 && (
+        <a className="sr-only focus:not-sr-only" href="#my-tables">
+          Към моите трапези
+        </a>
+      )}
       <TableActions />
       <Feedback busy={groups.isPending} error={groups.error} />
       {!!groups.data?.length && (
         <section className="stack">
-          <h2>Моите трапези</h2>
+          <h2 id="my-tables" tabIndex={-1}>
+            Моите трапези
+          </h2>
           <div className="group-grid">
             {groups.data.map((g) => (
               <GroupSummary key={g.id} group={g} />
@@ -432,7 +439,7 @@ function Codes({ base }: { base: string }) {
   );
 }
 
-function ActiveCodes({ base }: { base: string }) {
+function ActiveCodes({ base, name }: { base: string; name: string }) {
   const path = base + "/codes";
   const codes = useData<Code[]>(path);
   const revoke = useAction((id: string) => api(path + "/" + id, "DELETE"));
@@ -457,7 +464,14 @@ function ActiveCodes({ base }: { base: string }) {
                 <button
                   className="quiet"
                   disabled={revoke.isPending}
-                  onClick={() => revoke.mutate(c.id)}
+                  onClick={() => {
+                    if (
+                      confirm(
+                        `Да отменя ли кода от @${c.created_by} за „${name}“? Никой няма да може да го използва отново.`,
+                      )
+                    )
+                      revoke.mutate(c.id);
+                  }}
                 >
                   Отмени
                 </button>
@@ -487,10 +501,14 @@ function ArchiveGroup({ group }: { group: Group }) {
         <Modal title="Архивиране на трапезата" onClose={() => setOpen(false)}>
           <div className="stack">
             <p>
-              „{group.name}“ ще се скрие за всички. Поканите и кодовете ще бъдат
-              отменени. Крайните дати на празниците остават същите.
+              „{group.name}“ ще се скрие за всички. Докато е в архива, никой
+              няма да може да добавя късмети или да взема парчета. Сроковете на
+              баниците продължават да текат.
             </p>
-            <p>Всеки на трапезата може да я върне от „Моите трапези“.</p>
+            <p>
+              Всеки на трапезата може да я върне от „Моите трапези“. Старите
+              покани и кодове ще спрат да важат дори след възстановяване.
+            </p>
             <Feedback error={archive.error} />
             <button
               disabled={archive.isPending}
@@ -531,7 +549,7 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
         <div className="columns">
           <div className="stack">
             <SettingsForm group={g} />
-            <ActiveCodes base={base} />
+            <ActiveCodes base={base} name={g.name} />
             <ArchiveGroup group={g} />
           </div>
           <div className="stack">
@@ -560,14 +578,24 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
         </div>
       </div>
       <EventList base={base} host={host} />
-      {!host && <LeaveTable base={base} name={g.name} />}
+      <LeaveTable key={base} base={base} name={g.name} host={host} />
     </>
   );
 }
 
-function LeaveTable({ base, name }: { base: string; name: string }) {
+function LeaveTable({
+  base,
+  name,
+  host,
+}: {
+  base: string;
+  name: string;
+  host: boolean;
+}) {
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
+  const members = useData<Member[]>(base + "/members", undefined, host && open);
+  const alone = host && members.data?.length === 1;
   const leave = useAction(
     () => api(base + "/membership", "DELETE"),
     () => nav("/groups", { replace: true }),
@@ -589,18 +617,42 @@ function LeaveTable({ base, name }: { base: string; name: string }) {
       {open && (
         <Modal title="Да станеш ли от трапезата?" onClose={close}>
           <div className="stack">
-            <p>
-              Ще напуснеш „{name}“. Поканите и кодовете ти за тази трапеза ще
-              спрат да важат.
-            </p>
-            <p>За да се върнеш, ще ти трябва нов код или нова покана.</p>
-            <Feedback error={leave.error} />
-            <button
-              disabled={leave.isPending}
-              onClick={() => leave.mutate(undefined)}
-            >
-              Стани от трапезата
-            </button>
+            {host && (
+              <Feedback busy={members.isPending} error={members.error} />
+            )}
+            {alone ? (
+              <>
+                <p>
+                  На „{name}“ няма друг човек, който да поеме трапезата. Можеш
+                  да поканиш гост или да я архивираш.
+                </p>
+                <Link className="btn" to={base + "/manage"}>
+                  Към настройките
+                </Link>
+              </>
+            ) : (
+              (!host || members.isSuccess) && (
+                <>
+                  {host && (
+                    <p>
+                      Случайно избран гост ще поеме „{name}“. Ако се върнеш, ще
+                      си гост.
+                    </p>
+                  )}
+                  <p>
+                    Поканите и кодовете ти за „{name}“ ще спрат да важат. За да
+                    се върнеш, ще ти трябва нов код или нова покана.
+                  </p>
+                  <Feedback error={leave.error} />
+                  <button
+                    disabled={leave.isPending}
+                    onClick={() => leave.mutate(undefined)}
+                  >
+                    Стани от трапезата
+                  </button>
+                </>
+              )
+            )}
             <button
               className="secondary"
               disabled={leave.isPending}

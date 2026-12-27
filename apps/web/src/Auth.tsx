@@ -5,7 +5,8 @@ import { ArrowRight, X } from "lucide-react";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { api, client } from "./api";
+import { api, ApiError, client } from "./api";
+import { EmailRelease } from "./EmailRelease";
 import { PasswordField } from "./PasswordField";
 import { Feedback } from "./ui";
 import { AvatarPicker } from "./Avatar";
@@ -52,6 +53,8 @@ export function Auth({
     getValues,
   } = useForm<z.infer<typeof schema>>({ resolver: zodResolver(schema) });
   const [error, setError] = useState<Error>();
+  const [conflict, setConflict] = useState("");
+  const [released, setReleased] = useState(false);
   const [recover, setRecover] = useState(false);
   const [byEmail, setByEmail] = useState(false);
   const [avatarId, setAvatarId] = useState<number>();
@@ -95,6 +98,8 @@ export function Auth({
 
   const submit = handleSubmit(async (data) => {
     setError(undefined);
+    setConflict("");
+    setReleased(false);
     if (
       signup &&
       (!avatarId ||
@@ -118,6 +123,8 @@ export function Auth({
       if (signup) onCreated?.();
       await client.invalidateQueries({ queryKey: ["/me"] });
     } catch (e) {
+      if (signup && e instanceof ApiError && e.status === 409 && data.email)
+        setConflict(data.email);
       setError(e as Error);
     }
   });
@@ -127,6 +134,8 @@ export function Auth({
       aria-labelledby="auth-title"
       ref={dialog}
       onCancel={(event) => {
+        if (event.defaultPrevented || event.target !== event.currentTarget)
+          return;
         event.preventDefault();
         dismiss();
       }}
@@ -215,7 +224,13 @@ export function Auth({
                       required
                       maxLength={254}
                       aria-invalid={Boolean(errors.email)}
-                      {...register("email")}
+                      {...register("email", {
+                        onChange: () => {
+                          setConflict("");
+                          setReleased(false);
+                          setError(undefined);
+                        },
+                      })}
                     />
                     {errors.email && (
                       <span className="error" role="alert">
@@ -277,7 +292,24 @@ export function Auth({
               />
             )}
           </fieldset>
-          <Feedback error={error} />
+          <Feedback
+            error={error}
+            success={
+              released
+                ? "Имейлът е свободен. Вече можеш да създадеш акаунта си."
+                : undefined
+            }
+          />
+          {conflict && (
+            <EmailRelease
+              email={conflict}
+              onReleased={() => {
+                setConflict("");
+                setError(undefined);
+                setReleased(true);
+              }}
+            />
+          )}
           <button disabled={isSubmitting}>
             {isSubmitting ? "Момент…" : signup ? "Създай акаунт" : "Влез"}{" "}
             <ArrowRight />

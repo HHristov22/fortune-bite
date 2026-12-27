@@ -51,46 +51,65 @@ export function useInbox() {
   return inbox.data;
 }
 
+// Combine nearby deliveries without announcing old invitations on first load,
+// repeating dismissed notices or extending a toast on every inbox refresh.
+export function mergeNotice<T extends Pick<Invite, "id">>(
+  current: T[],
+  pending: Set<string>,
+  added: T[],
+) {
+  const remaining = current.filter((i) => pending.has(i.id));
+  if (!added.length && remaining.length === current.length) return current;
+  return [...added, ...remaining];
+}
+
 export function InvitationNotice({
   invitations,
 }: {
   invitations: Invite[] | undefined;
 }) {
   const prior = useRef<Set<string> | null>(null);
-  const [notice, show] = useState<Invite | null>(null);
+  const [notice, show] = useState<Invite[]>([]);
   useEffect(() => {
     if (!invitations) return;
     const previous = prior.current;
     const next = new Set(invitations.map((i) => i.id));
     prior.current = next;
     if (!previous) return;
-    const added = invitations.find((i) => !previous.has(i.id));
-    if (added && !document.hidden) {
-      show(added);
-      navigator.vibrate?.([100, 50, 100]);
-    } else {
-      show((current) => (current && next.has(current.id) ? current : null));
-    }
+    const added = document.hidden
+      ? []
+      : invitations.filter((i) => !previous.has(i.id));
+    show((current) => mergeNotice(current, next, added));
+    if (added.length) navigator.vibrate?.([100, 50, 100]);
   }, [invitations]);
   useEffect(() => {
-    if (!notice) return;
-    const id = window.setTimeout(() => show(null), 8000);
+    if (!notice.length) return;
+    const id = window.setTimeout(() => show([]), 8000);
     return () => window.clearTimeout(id);
   }, [notice]);
-  if (!notice) return null;
+  if (!notice.length) return null;
   return (
     <aside className="invitation-notice" role="status">
       <Mail aria-hidden="true" />
-      <Link to="/invitations" onClick={() => show(null)}>
-        <strong>Нова покана</strong>
-        <span>
-          @{notice.invited_by} те кани на „{notice.group_name}“.
-        </span>
+      <Link to="/invitations" onClick={() => show([])}>
+        {notice.length === 1 ? (
+          <>
+            <strong>Нова покана</strong>
+            <span>
+              @{notice[0].invited_by} те кани на „{notice[0].group_name}“.
+            </span>
+          </>
+        ) : (
+          <>
+            <strong>{notice.length} нови покани</strong>
+            <span>Виж кой те кани на трапезата.</span>
+          </>
+        )}
       </Link>
       <button
         className="quiet"
         aria-label="Скрий известието"
-        onClick={() => show(null)}
+        onClick={() => show([])}
       >
         <X />
       </button>

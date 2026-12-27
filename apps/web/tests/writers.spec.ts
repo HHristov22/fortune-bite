@@ -15,6 +15,9 @@ test("moderated guest suggestions require approval, and open mode adds directly"
   await button(host, "Сложи трапеза").click();
   const code = await host.locator("dialog strong").innerText();
   await button(host, "Готово").click();
+  await button(host, "Стани от трапезата").click();
+  await expect(link(host, "Към настройките")).toBeVisible();
+  await button(host, "Оставам").click();
   await link(writer, "Седни на трапезата").click();
   await writer.getByLabel("Код за трапезата").fill(code);
   await button(writer, "Седни на трапезата").click();
@@ -77,6 +80,18 @@ test("moderated guest suggestions require approval, and open mode adds directly"
   await button(writer, "Подготви баницата").click();
   await button(writer, "Поднеси сега").click();
   await expect(link(writer, "Към баницата")).toBeVisible();
+  await host.bringToFront();
+  await link(host, "Към трапезата").click();
+  await button(host, "Стани от трапезата").click();
+  const leave = host.getByRole("dialog");
+  await expect(leave).toContainText("Случайно избран гост");
+  await leave.getByRole("button", { name: "Стани от трапезата" }).click();
+  await expect(
+    host.getByRole("heading", { name: "Хайде на трапезата!" }),
+  ).toBeVisible();
+  await writer.bringToFront();
+  await link(writer, "Към трапезата").click();
+  await expect(writer.getByText("Чорбаджийка", { exact: true })).toBeVisible();
   await writer.close();
   await host.close();
 });
@@ -140,7 +155,7 @@ test("a late guest can draw in review mode without approval", async ({
   await expect(
     host.getByRole("heading", { name: "Минали празници" }),
   ).toBeVisible();
-  await expect(button(host, "Стани от трапезата")).toHaveCount(0);
+  await expect(button(host, "Стани от трапезата")).toBeVisible();
   await serve("Втора баница", 2);
   await expect(host.getByText("Опитаха баницата · 0 от 2")).toBeVisible();
   await guest.bringToFront();

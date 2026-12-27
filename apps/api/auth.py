@@ -19,6 +19,7 @@ from core import DB, User, configured, digest, engine, env, fail, limit, local, 
 from mail_delivery import deliver
 from mail_template import Recipient, code_letter
 from models import Account, LoginSession
+from ownership import pass_ownership
 from username import UsernameUnavailable, normalize_name, reserve_username
 
 router = APIRouter()
@@ -114,6 +115,7 @@ class Profile(Identity):
     last_name: str
     email: str | None
     email_verified: bool
+    has_recovery_key: bool
     gender: Literal["male", "female"] | None
 
 
@@ -133,11 +135,13 @@ def ip(request):
     return request.client.host if request.client else "unknown"
 
 
-def deliver_code(email, code, cid, recipient: Recipient, confirm_email):
+def deliver_code(email, code, cid, recipient: Recipient | None, confirm_email):
     # Avoid exposing mail transport latency, delivery failures or recipients
     # to the anonymous caller. Only this one-time code is revoked on failure.
     try:
-        if confirm_email:
+        if recipient is None:
+            deliver(email, code_letter(code, None), local=local)
+        elif confirm_email:
             deliver(
                 email, code_letter(code, recipient, confirm_email=True), local=local
             )
@@ -152,30 +156,33 @@ def deliver_code(email, code, cid, recipient: Recipient, confirm_email):
             )
 
 
-def revoke_codes(db, uid):
+def revoke_codes(db, uid, *, releasing=None):
     db.execute(
         text("""UPDATE otp_challenges SET revoked_at=now() WHERE reset_user_id=:uid
+        AND (cast(:releasing AS boolean) IS NULL OR (release_binding IS NOT NULL)=:releasing)
         AND consumed_at IS NULL AND revoked_at IS NULL"""),
-        {"uid": uid},
+        {"uid": uid, "releasing": releasing},
     )
 
 
-def issue_code(db, background, account, *, confirm_email=False):
+def issue_code(db, background, account, *, confirm_email=False, binding=None):
     cid = uuid4()
     code = f"{secrets.randbelow(1000000):06d}"
-    sig = signature(cid, code, "confirm" if confirm_email else "reset")
-    revoke_codes(db, account.id)
+    purpose = "release" if binding else "confirm" if confirm_email else "reset"
+    sig = signature(cid, code, purpose)
+    # A release request never invalidates an owner's confirmation or reset code.
+    revoke_codes(db, account.id, releasing=binding is not None)
     db.execute(
-        text("""INSERT INTO otp_challenges(id,code_digest,expires_at,reset_user_id)
-        VALUES(:cid,:sig,now()+interval '10 minutes',:uid)"""),
-        dict(cid=cid, sig=sig, uid=account.id),
+        text("""INSERT INTO otp_challenges(id,code_digest,expires_at,reset_user_id,release_binding)
+        VALUES(:cid,:sig,now()+interval '10 minutes',:uid,:binding)"""),
+        dict(cid=cid, sig=sig, uid=account.id, binding=binding),
     )
     background.add_task(
         deliver_code,
         account.email,
         code,
         cid,
-        Recipient(account.first_name, account.avatar_id),
+        None if binding else Recipient(account.first_name, account.avatar_id),
         confirm_email,
     )
     db.commit()
@@ -218,7 +225,7 @@ def invalid_code():
     )
 
 
-def consume_code(data, db, *, confirm_for=None):
+def consume_code(data, db, *, confirm_for=None, binding=None):
     if not configured():
         fail(503, "mail_unavailable", "В момента не можем да потвърдим кода.")
     # Always lock the account before the challenge, as in issue_code and deletion.
@@ -234,7 +241,7 @@ def consume_code(data, db, *, confirm_for=None):
             Account.id == uid,
             Account.disabled_at.is_(None),
             Account.email.is_not(None),
-            Account.email_verified.is_(confirm_for is None),
+            Account.email_verified.is_(confirm_for is None and binding is None),
         )
         .with_for_update()
     )
@@ -242,20 +249,25 @@ def consume_code(data, db, *, confirm_for=None):
         invalid_code()
     params = {"id": data.challenge_id, "uid": uid}
     row = db.execute(
-        text("""SELECT code_digest FROM otp_challenges WHERE id=:id AND reset_user_id=:uid
+        text("""SELECT code_digest,release_binding FROM otp_challenges WHERE id=:id AND reset_user_id=:uid
         AND revoked_at IS NULL AND consumed_at IS NULL AND attempts<5 AND expires_at>clock_timestamp() FOR UPDATE"""),
         params,
     ).first()
-    purpose = "confirm" if confirm_for is not None else "reset"
     if not row or not secrets.compare_digest(
+        row.release_binding or b"", binding or b""
+    ):
+        invalid_code()
+    purpose = (
+        "release" if binding else "confirm" if confirm_for is not None else "reset"
+    )
+    if not secrets.compare_digest(
         row.code_digest, signature(data.challenge_id, data.code, purpose)
     ):
-        if row:
-            db.execute(
-                text("UPDATE otp_challenges SET attempts=attempts+1 WHERE id=:id"),
-                params,
-            )
-            db.commit()
+        db.execute(
+            text("UPDATE otp_challenges SET attempts=attempts+1 WHERE id=:id"),
+            params,
+        )
+        db.commit()
         invalid_code()
     db.execute(text("UPDATE otp_challenges SET consumed_at=now() WHERE id=:id"), params)
     return account
@@ -290,8 +302,67 @@ def confirm_address(data: Confirmation, user: User, db: DB) -> Profile:
     limit(db, f"confirm-code:{user['id']}", 15, 600)
     account = consume_code(data, db, confirm_for=user["id"])
     account.recovery_key_digest = None
+    revoke_codes(db, account.id)
     account.email_verified = True
     return Profile.model_validate(account, from_attributes=True)
+
+
+class ReleaseAddress(Confirmation, Address):
+    pass
+
+
+@router.post("/auth/email-release/start", status_code=202)
+def release_start(
+    data: Address,
+    request: Request,
+    response: Response,
+    db: DB,
+    background: BackgroundTasks,
+) -> Challenge:
+    if not configured():
+        fail(503, "mail_unavailable", "В момента не можем да изпратим код.")
+    limit(db, "release-ip:" + ip(request), 15, 600)
+    limit(db, "release:" + data.email, 1, 60)
+    limit(db, "release-hour:" + data.email, 5, 3600)
+    nonce = secrets.token_urlsafe(32)
+    response.set_cookie(
+        prefix + "release",
+        nonce,
+        max_age=600,
+        secure=not local,
+        httponly=True,
+        samesite="strict",
+    )
+    account = db.scalar(
+        select(Account)
+        .where(
+            Account.email == data.email,
+            Account.email_verified.is_(False),
+            Account.disabled_at.is_(None),
+        )
+        .with_for_update()
+    )
+    if not account:
+        return Challenge(challenge_id=uuid4())
+    return issue_code(db, background, account, binding=digest(nonce + ":" + data.email))
+
+
+@router.post("/auth/email-release/verify", status_code=204)
+def release_verify(data: ReleaseAddress, request: Request, response: Response, db: DB):
+    limit(db, "release-verify:" + ip(request), 60, 600)
+    nonce = request.cookies.get(prefix + "release")
+    if not nonce:
+        invalid_code()
+    account = consume_code(data, db, binding=digest(nonce + ":" + data.email))
+    if account.email != data.email:
+        invalid_code()
+    # The mailbox holder cannot log into or reset the original account.
+    # Its username, password, recovery key and personal history stay intact.
+    revoke_codes(db, account.id)
+    account.email = None
+    response.delete_cookie(
+        prefix + "release", secure=not local, httponly=True, samesite="strict"
+    )
 
 
 def email_conflict(exc):
@@ -519,7 +590,8 @@ def change_avatar(data: Avatar, user: User, db: DB) -> Profile:
     row = (
         db.execute(
             text("""UPDATE users SET avatar_id=:avatar WHERE id=:u AND disabled_at IS NULL
-        RETURNING id,username,first_name,middle_name,last_name,email,avatar_id,gender,email_verified"""),
+        RETURNING id,username,first_name,middle_name,last_name,email,avatar_id,gender,email_verified,
+        recovery_key_digest IS NOT NULL AS has_recovery_key"""),
             {"avatar": data.avatar_id, "u": user["id"]},
         )
         .mappings()
@@ -570,11 +642,18 @@ def logout_all(user: User, db: DB, response: Response):
 def delete_account(data: Password, user: User, db: DB, response: Response):
     limit(db, f"close-account:{user['id']}", 5, 600)
     params = {"u": user["id"]}
+    # Lock tables in stable order, then memberships, then the account. A transfer
+    # waiting on another departure must see its newly assigned role.
+    locked_groups = set(
+        db.scalars(
+            text("""SELECT g.id FROM memberships m JOIN groups g ON g.id=m.group_id
+        WHERE m.user_id=:u AND m.status='active' ORDER BY g.id FOR NO KEY UPDATE OF g"""),
+            params,
+        )
+    )
     db.execute(
-        text("""
-        SELECT g.id FROM memberships m JOIN groups g ON g.id=m.group_id
-        WHERE m.user_id=:u AND m.status='active' ORDER BY g.id FOR UPDATE OF g,m
-    """),
+        text("""SELECT group_id FROM memberships
+        WHERE user_id=:u AND status='active' ORDER BY group_id FOR UPDATE"""),
         params,
     ).all()
     account = db.scalar(
@@ -584,26 +663,18 @@ def delete_account(data: Password, user: User, db: DB, response: Response):
     )
     if not account or not correct_password(account, data.password.get_secret_value()):
         fail(403, "credentials", "Паролата е грешна.")
-    # A concurrent group creation may have committed while acquiring the account lock.
-    if db.scalar(
-        text("""
-        SELECT 1 FROM memberships m JOIN groups g ON g.id=m.group_id
-        WHERE m.user_id=:u AND m.role='owner' AND g.archived_at IS NULL LIMIT 1
-    """),
+    # A new membership may have committed between the first two locks.
+    active = db.execute(
+        text("""SELECT g.id,g.archived_at,m.role FROM memberships m JOIN groups g ON g.id=m.group_id
+        WHERE m.user_id=:u AND m.status='active' ORDER BY g.id"""),
         params,
-    ):
-        fail(
-            409,
-            "group_owner",
-            "Първо архивирай всички трапези, които си създал.",
-        )
-    # Archived tables cannot be restored once their sole owner deletes the account.
-    # Preserve membership rows and other people's personal fortunes.
-    db.execute(
-        text("""DELETE FROM fortune_proposals WHERE user_id=:u OR group_id IN
-        (SELECT group_id FROM memberships WHERE user_id=:u AND role='owner')"""),
-        params,
-    )
+    ).all()
+    if any(row.id not in locked_groups for row in active):
+        fail(409, "membership_changed", "Трапезите ти се промениха. Опитай отново.")
+    for row in active:
+        if row.role == "owner":
+            pass_ownership(db, row.id, user["id"], archived=row.archived_at is not None)
+    db.execute(text("DELETE FROM fortune_proposals WHERE user_id=:u"), params)
     db.execute(text("DELETE FROM otp_challenges WHERE reset_user_id=:u"), params)
     db.execute(text("DELETE FROM sessions WHERE user_id=:u"), params)
     db.execute(
@@ -618,8 +689,7 @@ def delete_account(data: Password, user: User, db: DB, response: Response):
     db.execute(
         text("""
         UPDATE memberships SET status='removed',role='member',updated_at=now()
-        WHERE user_id=:u OR (status='active' AND group_id IN
-          (SELECT group_id FROM memberships WHERE user_id=:u AND role='owner'))
+        WHERE user_id=:u AND status='active'
     """),
         params,
     )

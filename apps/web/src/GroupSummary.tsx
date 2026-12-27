@@ -102,6 +102,23 @@ export function GroupSummary({ group: g }: { group: Group }) {
 }
 type Count = components["schemas"]["DrawCount"];
 type Occasion = components["schemas"]["Event"];
+function occasionLabel(e: Occasion) {
+  const status =
+    e.status === "closed"
+      ? "Приключила"
+      : e.status === "open"
+        ? "На трапезата"
+        : "Насрочена";
+  const start =
+    e.starts_at &&
+    new Date(e.starts_at).toLocaleString("bg-BG", {
+      dateStyle: "short",
+      timeStyle: "short",
+      timeZone: "Europe/Sofia",
+    });
+  return [e.title, status, start].filter(Boolean).join(" · ");
+}
+
 export function GroupCounts({
   base,
   events,
@@ -118,6 +135,15 @@ export function GroupCounts({
     visible.find((e) => e.status === "open") ??
     visible[0];
   if (!event) return null;
+  const seen = new Map<string, number>();
+  const labels = new Map(
+    visible.map((e) => {
+      const label = occasionLabel(e);
+      const n = (seen.get(label) ?? 0) + 1;
+      seen.set(label, n);
+      return [e.id, n === 1 ? label : label + " · №" + n] as const;
+    }),
+  );
   return (
     <section className="card stack counts">
       <h2>
@@ -130,19 +156,7 @@ export function GroupCounts({
           <select value={event.id} onChange={(e) => select(e.target.value)}>
             {visible.map((e) => (
               <option key={e.id} value={e.id}>
-                {e.title} ·{" "}
-                {e.status === "closed"
-                  ? "Приключила"
-                  : e.status === "open"
-                    ? "На трапезата"
-                    : "Насрочена"}
-                {e.starts_at &&
-                  " · " +
-                    new Date(e.starts_at).toLocaleString("bg-BG", {
-                      dateStyle: "short",
-                      timeStyle: "short",
-                      timeZone: "Europe/Sofia",
-                    })}
+                {labels.get(e.id)}
               </option>
             ))}
           </select>
@@ -150,6 +164,9 @@ export function GroupCounts({
       ) : (
         <p>{event.title}</p>
       )}
+      <p className="sr-only" role="status" aria-atomic="true">
+        Показваме парчетата от баницата „{labels.get(event.id)}“.
+      </p>
       <PortionCounts base={base} event={event} />
     </section>
   );

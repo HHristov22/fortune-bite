@@ -23,6 +23,7 @@ class InboxHub:
             uri = database_url(direct=True).set(drivername="postgresql")
             async with await psycopg.AsyncConnection.connect(
                 uri.render_as_string(hide_password=False),
+                application_name="fortunebite-inbox",
                 connect_timeout=4,
                 autocommit=True,
             ) as conn:

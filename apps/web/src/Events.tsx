@@ -1,8 +1,10 @@
 import type { components } from "./api/generated/types";
 import { lastDay } from "./time";
 import { AudioNotice, usePreparation, Recording } from "./Voice";
+import { DraftCleanup } from "./DraftCleanup";
 import { Draw } from "./Draw";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { GroupCounts, Pastry } from "./GroupSummary";
 import {
@@ -71,20 +73,54 @@ function PastEvent({ event: e }: { event: Management | Mine }) {
       ) : (
         <>
           <p>Срокът изтече, преди баницата да бъде поднесена.</p>
-          {e.fortunes.map((f) => (
-            <blockquote className="card" key={f.id}>
-              {f.display_text}
-            </blockquote>
-          ))}
+          {e.is_owner && "member_count" in e ? (
+            <DraftCleanup event={e} />
+          ) : (
+            e.fortunes.map((f) => (
+              <blockquote className="card" key={f.id}>
+                {f.display_text}
+              </blockquote>
+            ))
+          )}
         </>
       )}
     </>
   );
 }
 export function EventList({ base, host }: { base: string; host: boolean }) {
-  const events = useData<Celebration[]>(base + "/events", 5000);
-  const current = events.data?.filter((e) => !e.read_only);
-  const past = events.data?.filter((e) => e.read_only);
+  const events = useData<Celebration[]>(base + "/events?view=current", 5000);
+  const current = events.data;
+  const path = base + "/events?view=past";
+  const archive = useInfiniteQuery({
+    queryKey: [path],
+    initialPageParam: "",
+    enabled: !!current,
+    queryFn: ({ pageParam, signal }) =>
+      api<components["schemas"]["ArchivePage"]>(
+        path + (pageParam ? "&before=" + encodeURIComponent(pageParam) : ""),
+        "GET",
+        undefined,
+        signal,
+      ),
+    getNextPageParam: (last) => last.next_before,
+  });
+  const previous = useRef<Celebration[]>([]);
+  const { refetch } = archive;
+  useEffect(() => {
+    if (!current) return;
+    const active = new Set(current.map((e) => e.id));
+    if (
+      previous.current.some(
+        (e) => base === "/groups/" + e.group_id && !active.has(e.id),
+      )
+    )
+      void refetch();
+    previous.current = current;
+  }, [base, current, refetch]);
+  // An occasion can close between the current list and the archive response.
+  const past = archive.data?.pages.flatMap((page) => page.items) ?? [];
+  const archived = new Set(past.map((e) => e.id));
+  const active = current?.filter((e) => !archived.has(e.id));
   return (
     <>
       <div className="row spread mt-5">
@@ -98,13 +134,23 @@ export function EventList({ base, host }: { base: string; host: boolean }) {
         </Link>
       </div>
       <Feedback error={events.error} busy={events.isPending} />
-      {current?.length === 0 && (
+      {active?.length === 0 && (
         <p>Започни с нова баница за следващия празник.</p>
       )}
-      {current?.map((e) => (
+      {active?.map((e) => (
         <EventCard key={e.id} event={e} host={host} />
       ))}
-      {!!past?.length && (
+      {current && <Feedback error={archive.error} busy={archive.isPending} />}
+      {archive.isError && !archive.isFetchNextPageError && (
+        <button
+          className="secondary self-start"
+          disabled={archive.isFetching}
+          onClick={() => void refetch()}
+        >
+          Зареди миналите празници отново
+        </button>
+      )}
+      {!!past.length && (
         <>
           <h2 className="section-title mt-5">
             <CalendarDays />
@@ -115,8 +161,17 @@ export function EventList({ base, host }: { base: string; host: boolean }) {
           ))}
         </>
       )}
-      {events.data && (
-        <GroupCounts key={base} base={base} events={events.data} />
+      {archive.hasNextPage && (
+        <button
+          className="secondary self-start"
+          disabled={archive.isFetching}
+          onClick={() => void archive.fetchNextPage()}
+        >
+          {archive.isFetchingNextPage ? "Зареждаме…" : "Още минали празници"}
+        </button>
+      )}
+      {active && (
+        <GroupCounts key={base} base={base} events={[...active, ...past]} />
       )}
     </>
   );
@@ -655,7 +710,7 @@ function Controls({ event: e }: { event: Management }) {
                   : "";
               if (
                 confirm(
-                  "Да прибера ли баницата за всички? След това никой няма да може да взема парчета." +
+                  `Да прибера ли „${e.title}“ за всички? ${e.remaining === 1 ? "Остава 1 готово парче" : "Готови парчета за вземане — " + e.remaining}. След това никой няма да може да взема парчета.` +
                     warning,
                 )
               )
@@ -700,6 +755,7 @@ export function Manage({ userId }: { userId: string }) {
       {e.status === "draft" ? (
         <Suspense fallback={<Feedback busy />}>
           <Draft key={e.version} event={e} />
+          <DraftCleanup key={"cleanup-" + e.version} event={e} />
         </Suspense>
       ) : (
         <div className="columns">

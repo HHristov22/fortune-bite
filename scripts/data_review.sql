@@ -1,4 +1,4 @@
--- Run as one read-only query on schema 0019. Return counts only.
+-- Run as one read-only query on schema 0021. Return counts only.
 WITH owners AS (
     SELECT g.id, g.archived_at,
            count(*) FILTER (WHERE m.role='owner' AND u.disabled_at IS NULL) AS owners,

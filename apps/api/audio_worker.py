@@ -11,6 +11,7 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 
 import httpx
+from botocore.exceptions import ClientError
 from imageio_ffmpeg import get_ffmpeg_exe
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -186,6 +187,7 @@ def claim(db):
         join events e on e.id=a.event_id join groups g on g.id=e.group_id
         where {WORKABLE} and a.status='pending' and ((j.status='queued' and j.run_after<=now())
             or (j.status='running' and j.lease_until<=now()))
+        and not exists (select from worker_leases where task='glaslab-backoff' and expires_at>now())
         order by j.run_after,j.id limit 1 for update of j skip locked
     """)
         )
@@ -265,6 +267,16 @@ def finish(db, job, key=None, ms=None, error=None):
                 code=error.code,
             ),
         )
+        if error.code == "glaslab_429":
+            # Other instances and later ticks must respect the same Retry-After.
+            db.execute(
+                text("""
+              INSERT INTO worker_leases(task,token,expires_at)
+              VALUES ('glaslab-backoff',gen_random_uuid(),now()+:delay*interval '1 second')
+              ON CONFLICT(task) DO UPDATE SET expires_at=greatest(worker_leases.expires_at,excluded.expires_at)
+            """),
+                dict(delay=delay),
+            )
         if failed:
             db.execute(
                 text("update audio_assets set status='failed' where id=:asset_id"), job
@@ -290,7 +302,7 @@ def finish(db, job, key=None, ms=None, error=None):
     return True
 
 
-def once(*, background=False):
+def once():
     with Session(engine) as db, db.begin():
         job = claim(db)
     if not job:
@@ -325,9 +337,9 @@ def once(*, background=False):
         seconds=round(time.monotonic() - start, 3),
         error=error.code if error else None,
     )
-    if not background and error and error.code == "glaslab_429":
-        time.sleep(error.delay)
-    return not (background and error and error.code == "glaslab_429")
+    # The next claim observes any recorded backoff. Never block a worker
+    # sleeping through an entire Retry-After, including in local mode.
+    return True
 
 
 def purge():
@@ -344,32 +356,108 @@ def purge():
     log("purge", removed=removed)
 
 
-def cleanup():
+def cleanup(*, seconds=15, batch=500, max_pages=20, resume_only=False):
+    """Persist each page and its orphan candidates atomically, never logging keys."""
+    deadline = time.monotonic() + seconds
+    with engine.connect() as conn:
+        cursor = conn.scalar(
+            text("SELECT scan_cursor FROM maintenance_runs WHERE task='storage-scan'")
+        )
+    if resume_only and not cursor:
+        return
     cutoff = datetime.now(UTC) - timedelta(hours=24)
-    for key, modified in store.objects():
-        if modified >= cutoff or not re.fullmatch(
-            r"(?:[a-f0-9-]{73}\.mp3|upload-[\w-]+)", key
-        ):
-            continue
-        with Session(engine) as db:
-            if db.scalar(
-                text("select 1 from audio_assets where object_key=:k"), {"k": key}
-            ):
-                continue
-        store.delete(key)
+    scanned = queued = 0
+    for _ in range(max_pages):
+        if time.monotonic() >= deadline:
+            break
+        try:
+            entries, cursor = store.object_page(cursor, batch)
+        except ClientError as exc:
+            if not cursor or exc.response["Error"]["Code"] not in {
+                "InvalidToken",
+                "InvalidArgument",
+            }:
+                raise
+            # A provider may invalidate a continuation token between invocations.
+            entries, cursor = store.object_page(None, batch)
+        scanned += len(entries)
+        keys = [
+            key
+            for key, modified in entries
+            if modified < cutoff
+            and re.fullmatch(r"(?:[a-f0-9-]{73}\.mp3|upload-[\w-]+)", key)
+        ]
+        with engine.begin() as conn:
+            if keys:
+                queued += conn.execute(
+                    text("""
+                    INSERT INTO retired_objects(object_key)
+                    SELECT candidate FROM unnest(cast(:keys as text[])) AS f(candidate)
+                    WHERE NOT EXISTS (SELECT FROM audio_assets WHERE object_key=candidate)
+                    ON CONFLICT DO NOTHING
+                """),
+                    dict(keys=keys),
+                ).rowcount
+            conn.execute(
+                text("""
+                INSERT INTO maintenance_runs(task,completed_at,summary,scan_cursor)
+                VALUES ('storage-scan',now(),cast(:stats AS jsonb),:cursor)
+                ON CONFLICT(task) DO UPDATE SET completed_at=now(),
+                    summary=excluded.summary,scan_cursor=excluded.scan_cursor
+                """),
+                dict(
+                    stats=json.dumps(
+                        dict(scanned=scanned, queued=queued, more=bool(cursor))
+                    ),
+                    cursor=cursor,
+                ),
+            )
+        if not cursor:
+            break
+    if queued:
+        flush_retired(strict=True, seconds=max(0, deadline - time.monotonic()))
+    log("storage_scan", scanned=scanned, queued=queued, more=bool(cursor))
 
 
-def metrics():
-    with Session(engine) as db:
-        row = (
-            db.execute(
-                text("""select count(*) queued,coalesce(extract(epoch from now()-min(created_at)),0)::int oldest_seconds
-                              from jobs where status='queued'""")
+def queue_metrics():
+    with engine.connect() as conn:
+        return dict(
+            conn.execute(
+                text(f"""
+            WITH active AS (
+                SELECT j.status,j.run_after,j.lease_until,j.created_at,j.updated_at FROM jobs j
+                JOIN audio_assets a ON a.id=j.asset_id
+                JOIN events e ON e.id=a.event_id JOIN groups g ON g.id=e.group_id
+                WHERE {WORKABLE} AND a.status<>'obsolete'
+            ), deadlines AS (
+                SELECT CASE WHEN status='queued' THEN run_after ELSE lease_until END AS due_at
+                FROM active WHERE status IN ('queued','running')
+            )
+            SELECT count(*) FILTER(WHERE status='queued') AS queued,
+              count(*) FILTER(WHERE status='failed') AS failed_jobs,
+              count(*) FILTER(WHERE status='running') AS running,
+              coalesce(extract(epoch FROM now()-(min(created_at) FILTER(WHERE status='queued'))),0)::int AS oldest_seconds,
+              (SELECT count(*) FROM deadlines WHERE due_at<=now()) AS due,
+              (SELECT greatest(0,extract(epoch FROM now()-min(due_at)))::int FROM deadlines) AS overdue_seconds,
+              coalesce(round(avg(extract(epoch FROM updated_at-created_at)) FILTER(WHERE status='succeeded'),2),0)::float AS mean_ready_seconds,
+              (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()
+                AND application_name='fortunebite-inbox') AS inbox_connections,
+              (SELECT count(*) FROM retired_objects) AS retired_objects,
+              (SELECT count(*) FROM retired_objects WHERE attempts>0) AS deletion_retries,
+              (SELECT greatest(0,extract(epoch FROM now()-min(queued_at)))::int FROM retired_objects) AS oldest_deletion_seconds,
+              (SELECT greatest(0,extract(epoch FROM max(expires_at)-now()))::int FROM worker_leases
+                WHERE task='glaslab-backoff') AS backoff_seconds,
+              EXISTS(SELECT FROM maintenance_runs WHERE task='storage-scan' AND scan_cursor IS NOT NULL) AS scan_pending
+            FROM active
+        """)
             )
             .mappings()
             .one()
         )
-        log("queue", **row)
+
+
+def metrics():
+    log("queue", **queue_metrics())
 
 
 def main():

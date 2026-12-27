@@ -60,19 +60,23 @@ def ready(db, e):
 
 
 def reset(db, asset):
-    db.execute(
-        text(
-            "update audio_assets set status='pending', object_key=null, duration_ms=null where id=:a"
-        ),
-        {"a": asset},
-    )
+    reset_many(db, [asset])
+
+
+def reset_many(db, assets):
+    if not assets:
+        return
     db.execute(
         text("""
-      insert into jobs(asset_id) values(:a)
-      on conflict(asset_id) do update set status='queued',attempts=0,run_after=now(),
-        lease_token=null,lease_until=null,last_error_code=null,updated_at=now()
-    """),
-        {"a": asset},
+        WITH pending AS (
+          UPDATE audio_assets SET status='pending',object_key=null,duration_ms=null
+          WHERE id=ANY(:ids) RETURNING id
+        )
+        INSERT INTO jobs(asset_id) SELECT id FROM pending
+        ON CONFLICT(asset_id) DO UPDATE SET status='queued',attempts=0,run_after=now(),
+            lease_token=null,lease_until=null,last_error_code=null,updated_at=now()
+        """),
+        {"ids": assets},
     )
 
 
@@ -139,26 +143,34 @@ def enqueue_new(db, e, fortune_id=None):
 def enqueue(db, e):
     rows = versions(db, e)
     check_capacity(db, e, len(rows), replacing=True)
+    if any(row.model_revision != MODEL_REVISION for row in rows):
+        fail(
+            409,
+            "model_version",
+            "Не можем да направим нови записи за тази баница с избрания глас.",
+        )
     invalidate(db, e)
-    for row in rows:
-        if row.model_revision != MODEL_REVISION:
-            fail(
-                409,
-                "model_version",
-                "Не можем да направим нови записи за тази баница с избрания глас.",
-            )
-        asset = db.execute(
-            text("""
-          insert into audio_assets(event_id,fortune_id,fingerprint) values(:e,:f,:fp)
-          on conflict(event_id,fortune_id,fingerprint) do update
-            set status=case when audio_assets.object_key is not null then 'ready' else 'pending' end
-          returning id,status,object_key
+    assets = db.execute(
+        text("""
+        INSERT INTO audio_assets(event_id,fortune_id,fingerprint)
+        SELECT :e, f.id, f.fp FROM unnest(cast(:ids as uuid[]),cast(:fps as text[])) AS f(id,fp)
+        ON CONFLICT(event_id,fortune_id,fingerprint) DO UPDATE SET
+          status=CASE WHEN audio_assets.object_key IS NOT NULL THEN 'ready' ELSE 'pending' END
+        RETURNING id,status,object_key
         """),
-            {"e": e, "f": row.fortune_id, "fp": fingerprint(row)},
-        ).one()
-        if asset.status != "ready" or not locally_present(asset.object_key):
-            reset(db, asset.id)
-    return ready(db, e)
+        {
+            "e": e,
+            "ids": [r.fortune_id for r in rows],
+            "fps": [fingerprint(r) for r in rows],
+        },
+    )
+    pending = [
+        asset.id
+        for asset in assets
+        if asset.status != "ready" or not locally_present(asset.object_key)
+    ]
+    reset_many(db, pending)
+    return not pending and ready(db, e)
 
 
 def sample_key(voice):

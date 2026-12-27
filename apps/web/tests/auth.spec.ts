@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { account, button, link, snap, menu, logout } from "./helpers";
 test("account, sign out, new session", async ({ page: p, browserName }) => {
   await p.goto("/");
@@ -74,22 +74,11 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
     await p.getByLabel("Текуща парола").fill("abcdefgh");
     await button(p, "Изпрати код").click();
     await expect(p.getByLabel("Код от имейла")).toBeVisible();
-    let code: string | undefined;
-    await expect
-      .poll(async () => {
-        const res = await p.request.get(
-          "http://127.0.0.1:8025/api/v1/messages",
-        );
-        const { messages } = await res.json();
-        const emailMessage = messages.find(
-          (m: { To: { Address: string }[] }) => m.To[0].Address === email,
-        );
-        code = emailMessage?.Snippet.match(/\b[0-9]{6}\b/)?.[0];
-        return Boolean(code);
-      })
-      .toBe(true);
-    await p.getByLabel("Код от имейла").fill(code!);
+    await p.getByLabel("Код от имейла").fill(await mailboxCode(p, email));
     await button(p, "Потвърди").click();
+    await expect(
+      p.getByText(/Можеш да получиш код на потвърдения/),
+    ).toBeVisible();
     await expect(button(p, "Потвърди имейла")).toHaveCount(0);
     await expect(button(p, "Ключ за възстановяване")).toHaveCount(0);
   }
@@ -159,6 +148,7 @@ test("recover password, sign out everywhere and close account", async ({
   await button(p, "Създай ключ").click();
   const key = await p.locator("dialog code").innerText();
   await button(p, "Готово").click();
+  await expect(p.getByText(/Имаш активен еднократен ключ/)).toBeVisible();
   await logout(p);
   await link(p, "Вход").click();
   await p
@@ -210,4 +200,59 @@ test("email sign-in stays on the same form after a rejected password", async ({
   await expect(
     page.getByLabel("Потребителско име", { exact: true }),
   ).toHaveValue("");
+});
+
+async function mailboxCode(p: Page, address: string) {
+  const host =
+    process.env.E2E_DOCKER === "1" ? "host.docker.internal" : "127.0.0.1";
+  let code: string | undefined;
+  await expect
+    .poll(async () => {
+      const response = await p.request.get(
+        `http://${host}:8025/api/v1/messages`,
+      );
+      const { messages } = await response.json();
+      const message = messages.find(
+        (m: { To: { Address: string }[] }) => m.To[0].Address === address,
+      );
+      if (!message) return false;
+      const letter = await p.request.get(
+        `http://${host}:8025/api/v1/message/${message.ID}`,
+      );
+      code = (await letter.json()).Text.match(/\b[0-9]{6}\b/)?.[0];
+      return Boolean(code);
+    })
+    .toBe(true);
+  return code!;
+}
+
+test("mailbox holder can release a mistaken address without accessing the old profile", async ({
+  page,
+}) => {
+  const previous = await account(page, ["Мария", "Петрова", "Христова"]);
+  await page.goto("/profile");
+  const email = await page.locator(".profile-details p").first().innerText();
+  await logout(page);
+  await link(page, "Създай акаунт").click();
+  await page.getByLabel("Собствено име").fill("Христо");
+  await page.getByLabel("Бащино име").fill("Кирилов");
+  await page.getByLabel("Фамилия").fill("Христов");
+  await page.getByLabel("Пол", { exact: true }).selectOption("male");
+  await page.getByLabel("Имейл", { exact: true }).fill(email);
+  await page.getByLabel("Парола", { exact: true }).fill("new-password");
+  await page.getByRole("radio", { name: "Дядо Коледа", exact: true }).check();
+  await button(page, "Създай акаунт").click();
+  await button(page, "Някой е посочил моя имейл").click();
+  await page.keyboard.press("Escape");
+  await button(page, "Някой е посочил моя имейл").click();
+  await button(page, "Изпрати код").click();
+  await page.getByLabel("Код от имейла").fill(await mailboxCode(page, email));
+  await button(page, "Освободи имейла").click();
+  await expect(page.getByText(/Имейлът е свободен/)).toBeVisible();
+  await expect(page).toHaveURL(/\/register$/);
+  await button(page, "Създай акаунт").click();
+  await expect(page.getByText(/Запомни името си за вход/)).toBeVisible();
+  await page.goto("/profile");
+  await expect(page.getByText("Христо Кирилов Христов")).toBeVisible();
+  await expect(page.getByText(previous, { exact: true })).toHaveCount(0);
 });

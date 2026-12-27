@@ -1,9 +1,8 @@
 import { useId } from "react";
-import artwork from "./banitsa.png";
+import artwork from "./banitsa-hero.jpg";
 
 export function Logo({ compact = false }: { compact?: boolean }) {
   const id = useId();
-  // Reuse the supplied artwork in both layouts without duplicating the bitmap.
   return (
     <svg
       role="img"
@@ -12,7 +11,12 @@ export function Logo({ compact = false }: { compact?: boolean }) {
       viewBox={compact ? "0 0 1570 220" : "46 192 1162 862"}
     >
       <defs>
-        <image id={id} href={artwork} width="1254" height="1254" />
+        <image
+          id={id}
+          href={compact ? "/fortunebite-card.jpg" : artwork}
+          width="1254"
+          height="1254"
+        />
         {/* Key out the dark green so the winter sky shows through. */}
         <filter
           id={id + "-sky"}

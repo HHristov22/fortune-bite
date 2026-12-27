@@ -208,7 +208,12 @@ def test_source_mode_follows_actual_texts_and_audit_is_selective(party):
             text("SELECT action FROM audit_log WHERE event_id=:event ORDER BY id"),
             {"event": details["id"]},
         ).all()
-    assert actions == ["event.writers", "event.writers", "fortune.remove"]
+    assert actions == [
+        "event.writers",
+        "event.writers",
+        "fortune.remove",
+        "event.close",
+    ]
 
 
 def test_review_follows_active_owner_not_legacy_creator(party):
@@ -857,6 +862,7 @@ def test_expired_draft_report_measures_without_deleting(party, monkeypatch, tmp_
     path = party[-1]
     host = start(party)
     check(write(host, path, "Успех!"), 201)
+    check(write(party[0]["hristo"], path, "Идея!"), 201)
     keys = [str(uuid4()) for _ in range(3)]
     audio_store.put(keys[0], b"private-test")
     # Second object is absent and the third cannot be inspected.
@@ -890,6 +896,11 @@ def test_expired_draft_report_measures_without_deleting(party, monkeypatch, tmp_
         "drafts": 1,
         "fortunes": 1,
         "text_bytes": len("Успех!".encode()),
+        "proposals": 1,
+        "proposal_bytes": len("Идея!".encode()),
+        "undated_drafts": 0,
+        "undated_text_bytes": 0,
+        "oldest_undated_days": 0,
         "recordings": 3,
         "measured_audio_bytes": 12,
         "missing": 1,
@@ -898,3 +909,60 @@ def test_expired_draft_report_measures_without_deleting(party, monkeypatch, tmp_
     assert housekeeping.report()["expired_unpublished"] == measured["drafts"]
     assert check(host.get(path + "/manage"))["fortunes"][0]["display_text"] == "Успех!"
     assert audio_store.size(keys[0]) == 12
+
+
+def test_only_owner_can_discard_undated_draft(party):
+    clients, _, _, path = party
+    host = clients["maria"]
+    headers = {"If-Match": "1"}
+    assert clients["guest"].delete(path + "/draft", headers=headers).status_code == 403
+    assert host.delete(path + "/draft", headers={"If-Match": "2"}).status_code == 409
+    assert host.delete(path + "/draft", headers=headers).status_code == 204
+    assert host.get(path + "/manage").status_code == 404
+
+
+def test_expired_review_and_discard(party):
+    clients, _, _, path = party
+    host = start(party, writers={"writer_mode": "review"})
+    check(write(host, path, "Късмет!"), 201)
+    check(write(clients["guest"], path, "Предложение!"), 201)
+    headers = {"If-Match": str(version(host, path))}
+    assert host.delete(path + "/draft", headers=headers).status_code == 409
+    with core.engine.begin() as conn:
+        conn.execute(
+            text("UPDATE events SET ends_at=now() WHERE id=:e"),
+            {"e": path.split("/")[-1]},
+        )
+    assert (
+        check(host.get(path + "/manage"))["proposals"][0]["display_text"]
+        == "Предложение!"
+    )
+    assert not check(clients["yana"].get(path + "/manage"))["proposals"]
+    assert host.delete(path + "/draft", headers=headers).status_code == 204
+
+
+def test_published_event_cannot_be_discarded_and_close_is_audited(party):
+    clients, users, _, path = party
+    host = start(party)
+    check(write(host, path, "Усмивки!"), 201)
+    check(action(host, path, "prepare"))
+    check(action(host, path, "publish"))
+    check(action(clients["guest"], path, "close"))
+    assert (
+        host.delete(
+            path + "/draft", headers={"If-Match": str(version(host, path))}
+        ).status_code
+        == 409
+    )
+    with core.engine.connect() as conn:
+        assert (
+            str(
+                conn.scalar(
+                    text(
+                        "SELECT actor_id FROM audit_log WHERE event_id=:e AND action='event.close'"
+                    ),
+                    {"e": path.split("/")[-1]},
+                )
+            )
+            == users["guest"]
+        )

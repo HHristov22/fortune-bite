@@ -32,7 +32,7 @@ from core import (
     local,
 )
 
-SUPPORTED_REVISIONS = {"0019"}
+SUPPORTED_REVISIONS = {"0021"}
 
 app = FastAPI(
     title="FortuneBite",
@@ -172,8 +172,8 @@ def status():
         }
 
 
-def check_cron(request: Request):
-    secret = env.get("CRON_SECRET", "")
+def check_cron(request: Request, key="CRON_SECRET"):
+    secret = env.get(key, "")
     if len(secret) < 32 or not secrets.compare_digest(
         request.headers.get("authorization", "").encode(), ("Bearer " + secret).encode()
     ):
@@ -187,7 +187,17 @@ def remove_expired_audio(request: Request):
     with housekeeping.lease("expire-recordings") as acquired:
         if not acquired:
             return {"busy": True}
-        return {"deleted": audio_lifecycle.expire_recordings()}
+        return {
+            "deleted": audio_lifecycle.expire_recordings(),
+            "remaining": housekeeping.queue_metrics(),
+        }
+
+
+@app.get("/api/v1/maintenance/audio-tick", include_in_schema=False)
+def audio_tick(request: Request):
+    check_cron(request, "AUDIO_TICK_SECRET")
+    result = housekeeping.audio_tick()
+    return JSONResponse(result, status_code=503 if result.get("failed") else 200)
 
 
 @app.get("/api/v1/maintenance", include_in_schema=False)

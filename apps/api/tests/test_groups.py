@@ -73,7 +73,7 @@ def household(*routers):
             gids = (
                 conn.execute(
                     text(
-                        "SELECT group_id FROM memberships WHERE user_id=ANY(:users) AND role='owner'"
+                        "SELECT DISTINCT group_id FROM memberships WHERE user_id=ANY(:users)"
                     ),
                     {"users": users},
                 )
@@ -350,7 +350,7 @@ def test_only_active_members_can_archive_and_restore(family):
         assert guest.post("/groups/join", json={"code": token}).status_code == 409
 
 
-def test_owner_cannot_leave_and_removal_is_serialized(family):
+def test_only_member_cannot_leave_and_removal_is_serialized(family):
     clients, users = family
     owner, guest = clients["maria"], clients["hristo"]
     group = owner.post("/groups", json={"name": "Край елхата"}).json()

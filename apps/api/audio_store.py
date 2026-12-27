@@ -85,19 +85,42 @@ def delete_many(keys):
     return [key for key in keys if PREFIX + key in confirmed]
 
 
-def objects():
+def object_page(cursor=None, batch=500):
+    """List at most one page. Treat the S3 continuation token as opaque."""
     if local():
-        if directory().exists():
-            for path in directory().iterdir():
-                if path.is_file():
-                    yield path.name, datetime.fromtimestamp(path.stat().st_mtime, UTC)
-    else:
-        client, bucket = remote()
-        for page in client.get_paginator("list_objects_v2").paginate(
-            Bucket=bucket, Prefix=PREFIX
-        ):
-            for entry in page.get("Contents", []):
-                yield entry["Key"][len(PREFIX) :], entry["LastModified"]
+        root = directory()
+        if not root.exists():
+            return [], None
+        names = sorted(
+            p.name for p in root.iterdir() if p.name > (cursor or "") and p.is_file()
+        )
+        entries = []
+        for name in names[:batch]:
+            try:
+                modified = (root / name).stat().st_mtime
+            except FileNotFoundError:
+                continue
+            entries.append((name, datetime.fromtimestamp(modified, UTC)))
+        return entries, names[batch - 1] if len(names) > batch else None
+    client, bucket = remote()
+    args = {"Bucket": bucket, "Prefix": PREFIX, "MaxKeys": batch}
+    if cursor:
+        args["ContinuationToken"] = cursor
+    page = client.list_objects_v2(**args)
+    entries = [
+        (item["Key"][len(PREFIX) :], item["LastModified"])
+        for item in page.get("Contents", [])
+    ]
+    return entries, page.get("NextContinuationToken")
+
+
+def objects():
+    cursor = None
+    while True:
+        entries, cursor = object_page(cursor)
+        yield from entries
+        if not cursor:
+            return
 
 
 def size(key):

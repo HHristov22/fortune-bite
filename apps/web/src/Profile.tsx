@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { LogOut, Trash2 } from "lucide-react";
 import { PasswordField } from "./PasswordField";
 import { Avatar, AvatarPicker } from "./Avatar";
-import { api, client, useAction } from "./api";
+import { api, ApiError, client, useAction } from "./api";
+import { EmailRelease } from "./EmailRelease";
 import { Clipboard, Feedback, Modal } from "./ui";
 import type { components } from "./api/generated/types";
 import "./profile.css";
@@ -99,12 +100,12 @@ export function ProfilePage({ me }: { me: Profile }) {
           </p>
         </div>
       </section>
-      <Security username={me.email_verified ? undefined : me.username} />
+      <Security me={me} />
     </>
   );
 }
 
-function Security({ username }: { username?: string }) {
+function Security({ me }: { me: Profile }) {
   const [deleting, setDeleting] = useState(false);
   const end = () => window.dispatchEvent(new Event("session-ended"));
   const logout = useAction(() => api("/auth/logout-all", "POST"), end);
@@ -115,7 +116,19 @@ function Security({ username }: { username?: string }) {
   return (
     <section className="card stack profile-card">
       <h2>Сигурност</h2>
-      {username && <RecoveryKey username={username} />}
+      <div role="status">
+        <h3>Възстановяване на паролата</h3>
+        <p>
+          {me.email_verified
+            ? "Можеш да получиш код на потвърдения си имейл."
+            : me.has_recovery_key
+              ? "Имаш активен еднократен ключ. Използвай го заедно с потребителското си име."
+              : me.email
+                ? "Все още няма как да си върнеш достъпа, ако забравиш паролата си. Потвърди имейла си или запази ключ за възстановяване."
+                : "Добави имейл и го потвърди или запази ключ за възстановяване."}
+        </p>
+      </div>
+      {!me.email_verified && <RecoveryKey username={me.username} />}
 
       <button
         className="secondary self-start"
@@ -162,9 +175,9 @@ function Security({ username }: { username?: string }) {
               необратимо.
             </p>
             <p>
-              Първо архивирай трапезите, които си създал. След изтриването никой
-              няма да може да ги отвори. Личните късмети на другите ще останат в
-              историята им.
+              На всяка трапеза, която водиш, случаен гост ще поеме твоята роля.
+              Ако на някоя трапеза няма други хора, първо я архивирай. Личните
+              късмети на останалите ще се запазят.
             </p>
             <PasswordField
               name="password"
@@ -234,6 +247,7 @@ function RecoveryKey({ username }: { username: string }) {
                     password: new FormData(ev.currentTarget).get("password"),
                   });
                   setKey(result.recovery_key);
+                  void client.invalidateQueries({ queryKey: ["/me"] });
                 } catch (err) {
                   setError(err as Error);
                 } finally {
@@ -270,6 +284,7 @@ function Details({
   required: boolean;
   done: () => void;
 }) {
+  const [released, setReleased] = useState(false);
   const update = useAction(
     (data: FormData) =>
       api<Profile>("/me/profile", "PATCH", Object.fromEntries(data)),
@@ -283,6 +298,7 @@ function Details({
       className="stack entry"
       onSubmit={(ev) => {
         ev.preventDefault();
+        setReleased(false);
         update.mutate(new FormData(ev.currentTarget));
       }}
     >
@@ -312,6 +328,10 @@ function Details({
           readOnly={me.email_verified}
           maxLength={254}
           defaultValue={me.email ?? ""}
+          onChange={() => {
+            update.reset();
+            setReleased(false);
+          }}
         />
       </label>
       <PasswordField
@@ -319,7 +339,26 @@ function Details({
         autoComplete="current-password"
         label="Текуща парола"
       />
-      <Feedback error={update.error} />
+      <Feedback
+        error={update.error}
+        success={
+          released
+            ? "Имейлът е свободен. Запази промените в профила си."
+            : undefined
+        }
+      />
+      {!me.email_verified &&
+        update.error instanceof ApiError &&
+        update.error.status === 409 &&
+        update.variables && (
+          <EmailRelease
+            email={String(update.variables.get("email"))}
+            onReleased={() => {
+              update.reset();
+              setReleased(true);
+            }}
+          />
+        )}
       <div className="row">
         <button disabled={update.isPending}>Запази</button>
         {!required && (

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from core import DB, User, fail, limit
 from inbox_stream import inbox_events
+from ownership import pass_ownership
 from stock import STOCK_SQL
 
 router = APIRouter(tags=["groups"])
@@ -516,11 +517,7 @@ def deactivate_member(db, g, u):
 def leave_group(g: UUID, db: DB, user: User):
     u = user["id"]
     if membership(db, g, u, lock=True) == "owner":
-        fail(
-            409,
-            "group_owner",
-            "Можеш да архивираш трапезата от настройките.",
-        )
+        pass_ownership(db, g, u)
     deactivate_member(db, g, u)
     audit(db, g, u, "member.leave")
 

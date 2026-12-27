@@ -35,7 +35,7 @@ jobs:
           uv run alembic upgrade head
           uv run python -m catalog
           uv run python -m catalog
-          uv run pytest -q -s
+          TEST_S3_DOCKER=1 uv run pytest -q -s
       - name: Client contract
         run: |
           npm ci --prefix packages/api-client
@@ -53,6 +53,9 @@ jobs:
           npx playwright install --with-deps chromium firefox webkit
           (cd ../api && exec .venv/bin/uvicorn main:app --no-access-log) &
           curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/api/v1/ready
-          npm run e2e
+          for browser in chromium firefox webkit; do
+            docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "TRUNCATE rate_limits"'
+            npm run e2e -- --project="$browser"
+          done
       - if: always()
         run: docker compose down

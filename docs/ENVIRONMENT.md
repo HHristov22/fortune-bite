@@ -12,6 +12,7 @@
 | Resend | MAIL_BACKEND, MAIL_FROM, RESEND_API_KEY, PREVIEW_RECIPIENTS | resend, проверен подател, ограничен ключ за изпращане. За Preview добави само разрешени адреси с малки букви, разделени със запетая без интервали. |
 | Gmail за пилота | MAIL_BACKEND, GMAIL_USER, GMAIL_APP_PASSWORD, PREVIEW_RECIPIENTS | gmail, отделен адрес @gmail.com и защитена парола за приложение. Само за разрешените адреси в Preview. |
 | Аудио | STORAGE_BACKEND, AUDIO_DIR | local и частна директория от apps/api в разработка. В облака s3. |
+| Фонова обработка | AUDIO_TICK_SECRET | Отделен случаен ключ от 32 байта или повече. Същата стойност се задава в Vercel Production и GitHub Actions Secrets. |
 | Поддръжка | CRON_SECRET | Самостоятелна тайна от поне 32 случайни байта за Production. |
 | Частни обекти | AWS_ENDPOINT_URL_S3 или S3_ENDPOINT_URL, AWS_REGION, S3_BUCKET, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY | HTTPS, различни роли за четене и запис. При временни ключове добави AWS_SESSION_TOKEN. |
 | GlasLab | GLASLAB_URL | За worker и Compose. По подразбиране се използва публичният API. Виж [настройките](AUDIO.md). |

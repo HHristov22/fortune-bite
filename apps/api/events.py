@@ -246,19 +246,58 @@ def changed(db, event, u, *, status=None):
     return summary(db, event.id, u)
 
 
-@router.get("/groups/{g}/events", response_model=list[Event])
-def list_events(g: UUID, db: DB, user: User):
+class ArchivePage(BaseModel):
+    items: list[Event]
+    next_before: UUID | None
+
+
+@router.get("/groups/{g}/events", response_model=list[Event] | ArchivePage)
+def list_events(
+    g: UUID,
+    db: DB,
+    user: User,
+    view: Literal["current", "past"] | None = None,
+    before: UUID | None = None,
+):
     u = user["id"]
     membership(db, g, u)
-    return rows(
+    visible = """e.group_id=:g AND (e.status NOT IN ('closed','scheduled','open')
+        OR coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp())"""
+    if view != "past":
+        if before is not None:
+            fail(422, "invalid_cursor", "Избери миналите празници.")
+        active = f"AND NOT {READ_ONLY}" if view == "current" else ""
+        return rows(
+            db, EVENT + f"WHERE {visible} {active} ORDER BY {OCCASION_ORDER}", g=g, u=u
+        )
+
+    # The first ten rows alone reach the lateral portion aggregates. The
+    # eleventh is a lookahead so a full last page needs no empty request.
+    cursor = ""
+    if before is not None:
+        cursor = """AND (coalesce(e.closed_at,e.ends_at),e.id) < (
+            SELECT coalesce(c.closed_at,c.ends_at),c.id FROM events c
+            WHERE c.id=:before AND c.group_id=:g AND
+            (c.status='closed' OR c.ends_at<=clock_timestamp()))"""
+    order = "coalesce(e.closed_at,e.ends_at) DESC,e.id DESC"
+    page = rows(
         db,
-        EVENT
-        + f"""WHERE e.group_id=:g AND (e.status NOT IN ('closed','scheduled','open')
-        OR coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp())
-        ORDER BY {OCCASION_ORDER}""",
+        f"""WITH candidates AS MATERIALIZED (
+            SELECT e.* FROM events e WHERE {visible} AND {READ_ONLY} {cursor}
+            ORDER BY {order} LIMIT 11
+        ), events AS MATERIALIZED (
+            SELECT * FROM candidates e ORDER BY {order} LIMIT 10
+        ), details AS ({EVENT})
+        SELECT d.*,EXISTS(SELECT FROM candidates OFFSET 10) AS has_more
+        FROM details d JOIN events e ON d.id=e.id ORDER BY {order}""",
         g=g,
         u=u,
+        before=before,
     )
+    return {
+        "items": page,
+        "next_before": page[-1].id if page and page[-1].has_more else None,
+    }
 
 
 @router.post("/groups/{g}/events", response_model=Event, status_code=201)
@@ -295,7 +334,7 @@ def readable(db, e, u):
         **event,
         "can_manage": not event.read_only,
         "proposals": proposals(db, e, u, role == "owner")
-        if not event.read_only
+        if not event.read_only or (event.is_owner and event.status != "closed")
         else [],
     }
 
@@ -781,9 +820,37 @@ def close(e: UUID, data: Action, db: DB, user: User):
         WHERE id=:e"""),
         {"e": e, "when": when},
     )
+    audit(db, event.group_id, u, "event.close", event.id)
     result = changed(db, event, u)
     db.commit()
     from audio_lifecycle import flush_retired
 
     flush_retired()
     return result
+
+
+@router.delete("/events/{e}/draft", status_code=204)
+def discard_draft(
+    e: UUID,
+    db: DB,
+    user: User,
+    if_match: Annotated[str, Header(pattern=r'^(?:[0-9]{1,19}|"[0-9]{1,19}")$')],
+):
+    u = user["id"]
+    event = one(db, "SELECT * FROM events WHERE id=:e FOR UPDATE", e=e)
+    if not event:
+        missing()
+    membership(db, event.group_id, u, host=True)
+    if event.version != int(if_match.strip('"')):
+        stale(event.version)
+    expired = event.ends_at and event.ends_at <= db.scalar(
+        text("SELECT clock_timestamp()")
+    )
+    undated = event.status == "draft" and event.ends_at is None
+    if event.status not in {"draft", "collecting", "preparing", "ready"} or not (
+        expired or undated
+    ):
+        conflict("Можеш да изтриеш само изтекла чернова или чернова без дата.")
+    audit(db, event.group_id, u, "draft.discard", e)
+    db.execute(text("DELETE FROM events WHERE id=:e"), {"e": e})
+    db.commit()

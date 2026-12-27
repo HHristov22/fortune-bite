@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 import core
 from migrations.versions import (
     account_recovery,
+    audio_maintenance,
     avatars,
     inbox_notifications,
     membership,
@@ -19,6 +20,7 @@ from migrations.versions import (
     prepare_simplification,
     references,
     registration,
+    release_email,
     simplify_data,
     table_access,
 )
@@ -159,6 +161,8 @@ def test_existing_draws_and_memories_survive_replacing_lists():
                 inbox_notifications,
                 moderation,
                 references,
+                release_email,
+                audio_maintenance,
             ):
                 step.upgrade()
         assert (

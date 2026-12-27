@@ -34,3 +34,11 @@ uv run python -m audio_worker run
 ## Поддръжка
 
 Командите са аргументи на `uv run python -m audio_worker` от apps/api. С metrics провери опашката, с once обработи една задача. Планирай purge за изтеклите поводи и cleanup за осиротелите файлове над 24 часа. Подробности за [гласовете и миграцията](06-VOICE.md) и [тестовете](TESTING.md).
+
+## Обработка след внедряване на 0021
+
+[Работният процес](../.github/workflows/audio.yml) извиква само защитения маршрут за обработка на записи. [GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) задава интервал от 5 минути и допуска забавяне. Маршрутът не разчита на отворен браузър. Ключът AUDIO_TICK_SECRET е отделен от CRON_SECRET. При HTTP 429 важи общо изчакване преди следващия опит. Изтриването обработва порции от 500 файла и отлага проблемните ключове. Прекъснатото обхождане на хранилището продължава от последната запазена страница.
+
+В maintenance_runs провери отчета за audio-tick. За синтеза следи failed_jobs, overdue_seconds, mean_ready_seconds и backoff_seconds. За изтриването провери retired_objects, deletion_retries и oldest_deletion_seconds. При просрочие над 15 минути без активно изчакване или при изтриване, чакащо над 24 часа, маршрутът сигнализира с HTTP 503. Показателят inbox_connections отчита директните връзки за известия в текущата база. Сравнявай го с наличните връзки на Neon.
+
+За тест с реални гласове изпълни ръчно [GlasLab integration](../.github/workflows/glaslab.yml) след публикуването на файла. При тестовете се използват само синтетични текстове върху временна PostgreSQL база.

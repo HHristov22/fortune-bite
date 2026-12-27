@@ -29,6 +29,10 @@ class Account(Base):
     )
     disabled_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
 
+    @property
+    def has_recovery_key(self) -> bool:
+        return self.recovery_key_digest is not None
+
 
 class LoginSession(Base):
     __tablename__ = "sessions"

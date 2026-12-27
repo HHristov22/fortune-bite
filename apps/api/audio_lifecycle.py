@@ -1,5 +1,7 @@
 """Revoke recordings at close and drain the durable deletion queue after commit."""
 
+import time
+
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import text
 
@@ -7,49 +9,68 @@ import audio_store as store
 import core
 
 
-def flush_retired(*, strict=False, batch=500):
-    # The DB trigger records each doomed key before its last reference is lost.
-    # Delete is idempotent and no connection stays checked out during storage I/O.
-    with core.engine.connect() as conn:
-        keys = conn.scalars(
+def _claim_deletions(batch):
+    # Defer the next attempt in the same transaction as the claim. A crashed
+    # caller therefore never holds a lock during I/O or loses the queued key.
+    with core.engine.begin() as conn:
+        return conn.scalars(
             text("""
-            SELECT object_key FROM retired_objects r
-            WHERE NOT EXISTS (SELECT FROM audio_assets WHERE object_key=r.object_key)
-            ORDER BY queued_at LIMIT :batch
-        """),
+            WITH due AS (
+                SELECT object_key FROM retired_objects r
+                WHERE retry_after<=now() AND NOT EXISTS
+                  (SELECT FROM audio_assets WHERE object_key=r.object_key)
+                ORDER BY retry_after,queued_at,object_key LIMIT :batch
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE retired_objects r SET attempts=attempts+1,
+              retry_after=now()+least(60,1<<least(attempts,6))*interval '1 minute'
+            FROM due WHERE r.object_key=due.object_key RETURNING r.object_key
+            """),
             dict(batch=batch),
         ).all()
-    if not keys:
-        return 0
-    deleted = []
+
+
+def flush_retired(*, strict=False, batch=500, seconds=10):
+    """Retry only unconfirmed objects, letting later batches pass failed keys."""
+    if not 1 <= batch <= 1000:
+        raise ValueError("Invalid deletion batch size")
+    deadline = time.monotonic() + seconds
+    total = 0
     error = None
-    if store.local():
-        for key in keys:
+    while time.monotonic() < deadline:
+        keys = _claim_deletions(batch)
+        if not keys:
+            break
+        deleted = []
+        if store.local():
+            for key in keys:
+                try:
+                    store.delete(key)
+                except OSError as exc:
+                    error = exc
+                else:
+                    deleted.append(key)
+        else:
             try:
-                store.delete(key)
-            except OSError as exc:
+                deleted = store.delete_many(keys)
+            except (BotoCoreError, ClientError, OSError) as exc:
                 error = exc
-            else:
-                deleted.append(key)
-    else:
-        try:
-            deleted = store.delete_many(keys)
-        except (BotoCoreError, ClientError, OSError) as exc:
-            error = exc
-    if deleted:
-        with core.engine.begin() as conn:
-            conn.execute(
-                text("DELETE FROM retired_objects WHERE object_key=ANY(:keys)"),
-                {"keys": deleted},
-            )
-    if strict and len(deleted) != len(keys):
-        if error is not None:
-            raise error
-        raise RuntimeError("Not all deletions were confirmed")
-    return len(deleted)
+        if deleted:
+            with core.engine.begin() as conn:
+                total += conn.execute(
+                    text("DELETE FROM retired_objects WHERE object_key=ANY(:keys)"),
+                    {"keys": deleted},
+                ).rowcount
+        if len(deleted) != len(keys) and error is None:
+            error = RuntimeError("Not all deletions were confirmed")
+        if len(keys) < batch:
+            break
+    if strict and error is not None:
+        raise error
+    return total
 
 
-def expire_recordings():
+def expire_recordings(*, strict=True, seconds=10):
     with core.engine.begin() as conn:
         conn.execute(
             text("""
@@ -65,4 +86,4 @@ def expire_recordings():
               AND (e.status='closed' OR e.ends_at<=clock_timestamp())
         """)
         )
-    return flush_retired(strict=True)
+    return flush_retired(strict=strict, seconds=seconds)

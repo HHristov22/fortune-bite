@@ -1,0 +1,25 @@
+name: Process pending recordings
+on:
+  schedule:
+    - cron: "2-59/5 * * * *"
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: production-recordings
+  cancel-in-progress: false
+jobs:
+  tick:
+    if: github.ref == 'refs/heads/main' && github.repository == 'HHristov22/fortune-bite'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Wake the bounded audio worker
+        env:
+          TICK_TOKEN: ${{ secrets.AUDIO_TICK_SECRET }}
+        run: |
+          test -n "$TICK_TOKEN"
+          curl --silent --show-error --fail --max-time 160 \
+            -H "Authorization: Bearer $TICK_TOKEN" \
+            https://fortune-bite.vercel.app/api/v1/maintenance/audio-tick |
+            jq -e 'if .busy then true else (.failed | length == 0) end'
+        shell: bash

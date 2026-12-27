@@ -1,28 +1,28 @@
 import { useEffect } from "react";
 import { api, csrfCookie } from "./api";
 
-// Only interactions extend the lease. Query refreshes and idle tabs never do.
+// No trailing timer. A background tab must not renew an idle session.
+export function activityHandler(touch: () => void) {
+  let next = 0;
+  return (event: Pick<Event, "isTrusted">) => {
+    if (!event.isTrusted || document.hidden) return;
+    const now = performance.now();
+    if (now < next) return;
+    next = now + 30_000;
+    touch();
+  };
+}
+
 export function useActivity(userId?: string) {
   useEffect(() => {
     if (!userId) return;
-    let trailing: number | undefined;
-    let lastSent = 0;
-    const touch = () => {
+    const interact = activityHandler(() => {
       if (!csrfCookie(document.cookie)) {
         window.dispatchEvent(new Event("session-ended"));
         return;
       }
-      lastSent = Date.now();
-      void api("/auth/activity", "POST").catch(() => {
-        lastSent = 0;
-      });
-    };
-    const interact = (event: Event) => {
-      if (!event.isTrusted || document.hidden) return;
-      window.clearTimeout(trailing);
-      if (Date.now() - lastSent > 30000) touch();
-      else trailing = window.setTimeout(touch, 750);
-    };
+      void api("/auth/activity", "POST").catch(() => undefined);
+    });
     const check = () => {
       if (!document.hidden && !csrfCookie(document.cookie))
         window.dispatchEvent(new Event("session-ended"));
@@ -32,12 +32,11 @@ export function useActivity(userId?: string) {
       window.addEventListener(name, interact, { passive: true });
     document.addEventListener("visibilitychange", check);
     const timer = window.setInterval(check, 15000);
-    if (!document.hidden) touch();
+    check();
     return () => {
       for (const name of events) window.removeEventListener(name, interact);
       document.removeEventListener("visibilitychange", check);
       window.clearInterval(timer);
-      window.clearTimeout(trailing);
     };
   }, [userId]);
 }

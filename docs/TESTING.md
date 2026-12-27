@@ -1,24 +1,26 @@
 # Проверки на локалния пилот
 
-Използвай само локална тестова база и Mailpit. След [старта](../README.md) изпълни от корена
+Използвай само локална тестова база и Mailpit. `scripts/qa.sh` създава отделна база за всяко изпълнение и я премахва накрая. Командите browser и firefox стартират собствени процеси на 5190 и 8019. Изпълнявай ги последователно. При E2E_VOICE=1 скриптът пуска и отделен worker. Не изпълнявай npm run e2e или scripts/outage_check.sh директно срещу демото. При проблем с Firefox на macOS ползвай варианта в Docker. След [старта](../README.md) изпълни от корена
 
 ```bash
 python3 scripts/check_kit.py
 docker compose exec -T db psql -U fortune_bite -v ON_ERROR_STOP=1 -f /reference/check.sql
-scripts/outage_check.sh
 scripts/restore_check.sh
 scripts/client.sh
-(cd apps/api && uv run ruff check . && uv run ruff format --check . && uv run pytest -qs)
+(cd apps/api && uv run ruff check . && uv run ruff format --check .)
+scripts/qa.sh -qs
 (cd apps/web && npm run check && npm test && npm run build)
 python3 scripts/check_bundle.py
 python3 scripts/verify_routes.py http://localhost:5189
 ```
 
-За пълното аудио покритие стартирай [тестовия работник с публичния GlasLab API](AUDIO.md) и инсталирай FFmpeg на машината за тестовете. RustFS ползва временен контейнер на локален порт 19867.
+За [пълното аудио покритие](AUDIO.md) инсталирай FFmpeg на машината за тестовете. RustFS ползва временен контейнер на локален порт 19867.
 
 ```bash
-(cd apps/api && REAL_GLASLAB=1 TEST_S3_DOCKER=1 uv run pytest -qs)
-(cd apps/web && npx playwright install && E2E_VOICE=1 npm run e2e)
+REAL_GLASLAB=1 TEST_S3_DOCKER=1 scripts/qa.sh -qs
+(cd apps/web && npx playwright install)
+E2E_VOICE=1 scripts/qa.sh browser --project=chromium
+scripts/qa.sh firefox
 ```
 
 При блокиран локален Firefox използвай [резервната команда с Linux](../apps/web/README.md). Пускай тестовете последователно. При много повторения от един IP изчакай изтичането на лимита за пощата. Playwright оставя тестови профили и писма само в локалната среда. Контролираните самоличности от част от тестовете за права живеят единствено в тестовия процес.
@@ -51,7 +53,7 @@ python3 scripts/verify_routes.py http://localhost:5189
 
 ## Проверка на миграциите
 
-На временна база изпълни миграциите до 0019. tests/test_data.py проверява прехода от по-стари схеми със сесии, потвърдени адреси, код за възстановяване и късмети от вече изтрити поводи. Следи за запазване на активните връзки към късметите, създаване на архивни текстове при изтриване на повода и премахване на последното неизползвано заглавие. Изпълни scripts/restore_check.sh на 0019.
+На временна база изпълни миграциите до 0021. tests/test_data.py проверява прехода от по-стари схеми със сесии, потвърдени адреси, код за възстановяване и късмети от вече изтрити поводи. Следи за запазване на активните връзки към късметите, създаване на архивни текстове при изтриване на повода и премахване на последното неизползвано заглавие. Изпълни scripts/restore_check.sh на 0021.
 
 ## Проверки от схема 0013
 

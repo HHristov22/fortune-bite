@@ -38,10 +38,26 @@ def measure_drafts():
         stats = dict(
             conn.execute(
                 text(f"""
-            WITH expired AS (SELECT id FROM events WHERE {EXPIRED_DRAFT})
-            SELECT (SELECT count(*) FROM expired) AS drafts, count(*) AS fortunes,
-                coalesce(sum(octet_length(display_text)+coalesce(octet_length(spoken_text),0)),0) AS text_bytes
-            FROM fortunes JOIN expired ON expired.id=event_id""")
+            WITH candidates AS (
+              SELECT id,created_at,ends_at IS NULL AS undated
+              FROM events WHERE ({EXPIRED_DRAFT}) OR (status='draft' AND ends_at IS NULL)
+            ), entries AS (
+              SELECT event_id,false AS proposal,display_text,spoken_text FROM fortunes
+              UNION ALL
+              SELECT event_id,true,display_text,spoken_text FROM fortune_proposals
+            ), sizes AS (
+              SELECT undated,proposal,octet_length(display_text)+coalesce(octet_length(spoken_text),0) AS bytes
+              FROM candidates JOIN entries ON id=event_id
+            )
+            SELECT (SELECT count(*) FROM candidates WHERE NOT undated) AS drafts,
+              (SELECT count(*) FROM candidates WHERE undated) AS undated_drafts,
+              (SELECT coalesce(extract(day FROM now()-min(created_at)),0)::int FROM candidates WHERE undated) AS oldest_undated_days,
+              count(*) FILTER(WHERE NOT undated AND NOT proposal) AS fortunes,
+              count(*) FILTER(WHERE NOT undated AND proposal) AS proposals,
+              coalesce(sum(bytes) FILTER(WHERE NOT undated AND NOT proposal),0) AS text_bytes,
+              coalesce(sum(bytes) FILTER(WHERE NOT undated AND proposal),0) AS proposal_bytes,
+              coalesce(sum(bytes) FILTER(WHERE undated),0) AS undated_text_bytes
+            FROM sizes""")
             )
             .mappings()
             .one()
@@ -116,13 +132,65 @@ def lease(task):
                 )
 
 
-def drain(seconds=110):
+def drain(seconds=110, max_jobs=200):
     with lease("audio") as acquired:
         if not acquired:
-            return
+            return 0
+        processed = 0
         deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline and worker.once(background=True):
-            pass
+        while processed < max_jobs and time.monotonic() < deadline and worker.once():
+            processed += 1
+        return processed
+
+
+def scan(*, resume_only=False):
+    with lease("storage-scan") as acquired:
+        if acquired:
+            worker.cleanup(resume_only=resume_only)
+
+
+def queue_metrics():
+    return worker.queue_metrics()
+
+
+def _record(name, result):
+    with engine.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO maintenance_runs(task,completed_at,summary)
+                VALUES(:name,now(),cast(:data AS jsonb))
+                ON CONFLICT(task) DO UPDATE SET completed_at=now(),summary=excluded.summary"""),
+            dict(name=name, data=json.dumps(result)),
+        )
+
+
+def audio_tick():
+    """Called by the authorized scheduler, independent of any open client."""
+    with lease("audio-tick") as acquired:
+        result = dict(busy=not acquired, failed=[], processed=0, deleted=0)
+        if acquired:
+            for name, fn in [
+                ("deleted", worker.expire_recordings),
+                ("processed", lambda: drain(seconds=70, max_jobs=100)),
+                ("storage-scan", lambda: scan(resume_only=True)),
+            ]:
+                try:
+                    value = fn()
+                    if name in result:
+                        result[name] = value
+                except Exception as exc:
+                    result["failed"].append(name)
+                    worker.log(
+                        "maintenance_failure", task=name, code=type(exc).__name__
+                    )
+        remaining = queue_metrics()
+        result["remaining"] = remaining
+        if remaining["oldest_deletion_seconds"] > 86400:
+            result["failed"].append("deletion_overdue")
+        if remaining["overdue_seconds"] > 900 and not remaining["backoff_seconds"]:
+            result["failed"].append("synthesis_overdue")
+        if acquired:
+            _record("audio-tick", result)
+        return result
 
 
 def daily():
@@ -133,7 +201,7 @@ def daily():
         for name, fn in [
             ("retention", prune),
             ("purge", worker.purge),
-            ("cleanup", worker.cleanup),
+            ("cleanup", scan),
             ("voices", worker.sync_voices),
             ("samples", lambda: worker.samples(scheduled=True)),
             ("audio", lambda: drain(30)),
@@ -144,12 +212,7 @@ def daily():
                 failed.append(name)
                 worker.log("maintenance_failure", task=name, code=type(exc).__name__)
         result = dict(failed=failed, remaining=report())
-        with engine.begin() as conn:
-            conn.execute(
-                text("""insert into maintenance_runs values('daily',now(),cast(:data as jsonb))
-             on conflict(task) do update set completed_at=now(),summary=excluded.summary"""),
-                dict(data=json.dumps(result)),
-            )
+        _record("daily", result)
         return result
 
 

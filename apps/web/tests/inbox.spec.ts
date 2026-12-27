@@ -34,7 +34,13 @@ test("live invitation, reusable 24-hour code and table roles", async ({
   await button(host, "Сложи трапеза").click();
   await expect(host.getByText("Поканата е активна 24 часа.")).toBeVisible();
   await button(host, "Готово").click();
-  await button(host, "Покани гости").click();
+  const invite = button(host, "Покани гости");
+  await invite.focus();
+  await host.keyboard.press("Enter");
+  await expect(host.getByRole("dialog")).toBeVisible();
+  await host.keyboard.press("Escape");
+  await expect(invite).toBeFocused();
+  await invite.click();
   await expect(host.getByText("Срок и брой поканени")).toHaveCount(0);
   await host.getByPlaceholder("@hrh....", { exact: true }).fill(name);
   await button(host, "Изпрати покана").click();

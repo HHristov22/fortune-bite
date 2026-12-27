@@ -37,9 +37,9 @@ def artwork_ready() -> bool:
 
 
 def code_letter(
-    code: str, recipient: Recipient, *, confirm_email: bool = False
+    code: str, recipient: Recipient | None, *, confirm_email: bool = False
 ) -> Letter:
-    name = recipient.first_name
+    name = recipient.first_name if recipient else ""
     subject = "Код за смяна на паролата във FortuneBite"
     heading = "Смяна на паролата"
     instruction = (
@@ -49,7 +49,13 @@ def code_letter(
         "Ако заявката не е от теб, пренебрегни писмото. Паролата ти ще остане същата."
     )
 
-    if confirm_email:
+    if recipient is None:
+        # A mailbox may belong to a different person. Never send profile data.
+        subject = "Освобождаване на имейл във FortuneBite"
+        heading = "Освободи имейла си"
+        instruction = "Въведи кода само в прозореца, от който го поиска. Адресът ще се отдели от профила, в който е въведен без потвърждение."
+        notice = "Това действие не дава достъп до профила. Ако не си поискал освобождаване, пренебрегни писмото."
+    elif confirm_email:
         subject = "Потвърди имейла си във FortuneBite"
         heading = "Потвърждаване на имейл"
         instruction = (
@@ -61,7 +67,7 @@ def code_letter(
     assets = {
         "winter": "winter",
         "stitch": "stitch",
-        "portrait": f"avatar-{recipient.avatar_id:02}",
+        "portrait": f"avatar-{recipient.avatar_id:02}" if recipient else "avatar-05",
     }
     ids = {key: make_msgid(domain="fortunebite.invalid")[1:-1] for key in assets}
     html = TEMPLATE.substitute(

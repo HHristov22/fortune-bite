@@ -1,0 +1,22 @@
+name: GlasLab integration
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  voices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v6
+      - name: Test remote voices with synthetic fixtures
+        run: |
+          python3 scripts/init_env.py
+          REAL_GLASLAB=1 scripts/qa.sh -q tests/test_audio.py -k 'six_samples or playback_and_recovery'
+      - if: always()
+        run: docker compose down
