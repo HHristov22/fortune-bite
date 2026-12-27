@@ -67,7 +67,12 @@ def test_private_bucket(monkeypatch):
             == 403
         )
         assert len(list(storage.objects())) == 1
-        storage.delete("sample.mp3")
+        storage.put("second.mp3", b"second")
+        assert storage.delete_many(["sample.mp3", "second.mp3"]) == [
+            "sample.mp3",
+            "second.mp3",
+        ]
+        assert storage.delete_many(["second.mp3"]) == ["second.mp3"]
         assert not list(storage.objects())
     finally:
         storage.remote.cache_clear()

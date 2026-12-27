@@ -12,7 +12,6 @@ from sqlalchemy import text
 import audio_store as store
 from audio_identity import MODEL_REVISION, PROFILE, fingerprint
 from core import DB, User, fail
-from draws import archive_access
 
 router = APIRouter()
 STORAGE_ERRORS = (OSError, BotoCoreError, ClientError, RuntimeError, KeyError)
@@ -23,7 +22,7 @@ def versions(db, e, fortune_id=None):
         db.execute(
             text(
                 """
-      select f.event_id,f.id fortune_id,coalesce(f.spoken_text,f.display_text) AS spoken_text,f.content_version,
+      select f.event_id,f.id fortune_id,f.author_id,coalesce(f.spoken_text,f.display_text) AS spoken_text,f.content_version,
              e.voice_id,e.model_revision,1.00 AS speed,1.00 AS melody,
              a.fingerprint,a.status,a.object_key,a.id asset_id,j.last_error_code
       from events e join fortunes f on e.id=f.event_id
@@ -245,14 +244,14 @@ def sample(v: str, request: Request, db: DB, user: User):
     return serve(request, sample_key(v))
 
 
-def host(db, e, user, lock=False):
+def audio_member(db, e, user, lock=False):
     row = (
         db.execute(
             text(
-                """select e.* from events e join memberships m on m.group_id=e.group_id
+                """select e.*,m.role from events e join memberships m on m.group_id=e.group_id
         join groups g on g.id=e.group_id where e.id=:e and m.user_id=:u and m.status='active'
-        and m.role='owner' and g.archived_at is null
-        and coalesce(e.purge_after,e.ends_at+interval '2160 hours','infinity')>clock_timestamp()"""
+        and g.archived_at is null
+        and e.status<>'closed' and (e.ends_at IS NULL OR e.ends_at>clock_timestamp())"""
                 + (" for update of e" if lock else "")
             ),
             {"e": e, "u": user["id"]},
@@ -288,13 +287,14 @@ class Preparation(BaseModel):
 
 @router.get("/events/{e}/preparation")
 def preparation(e: UUID, db: DB, user: User) -> Preparation:
-    event = host(db, e, user)
+    event = audio_member(db, e, user)
     items = []
     for r in versions(db, e):
         status = r.status if r.fingerprint == fingerprint(r) else "missing"
         url = (
             f"/api/v1/events/{e}/fortunes/{r.fortune_id}/preview"
             if status == "ready"
+            and (event.role == "owner" or r.author_id == user["id"])
             else None
         )
         items.append(
@@ -321,7 +321,7 @@ class Retry(BaseModel):
 
 @router.post("/events/{e}/fortunes/{f}/retry", status_code=202)
 def retry(e: UUID, f: UUID, db: DB, user: User, body: Retry):
-    event = host(db, e, user, True)
+    event = audio_member(db, e, user, True)
     for r in versions(db, e):
         if (
             event.status in ("preparing", "ready", "scheduled", "open")
@@ -365,21 +365,24 @@ def playback(db, e, f, request):
                     db.commit()
                     request.state.repair_audio = True
 
+            if not db.scalar(
+                text("""select true from events where id=:e and status<>'closed'
+                and (ends_at is null or ends_at>clock_timestamp())"""),
+                {"e": e},
+            ):
+                fail(404, "audio_missing", "Няма такъв запис.")
             return serve(request, row.object_key, repair)
     fail(404, "audio_missing", "Няма готов запис.")
 
 
 @router.get("/events/{e}/fortunes/{f}/preview", response_class=Response)
 def preview(e: UUID, f: UUID, request: Request, db: DB, user: User):
-    host(db, e, user)
-    return playback(db, e, f, request)
-
-
-@router.get("/events/{e}/archive/{f}/audio", response_class=Response)
-def archived_audio(e: UUID, f: UUID, request: Request, db: DB, user: User):
-    if archive_access(db, e, user["id"]) != "required":
+    event = audio_member(db, e, user)
+    if event.role != "owner" and not db.scalar(
+        text("select true from fortunes where event_id=:e and id=:f and author_id=:u"),
+        {"e": e, "f": f, "u": user["id"]},
+    ):
         fail(404, "audio_missing", "Няма такъв запис.")
-    db.commit()  # Release shared locks before storage I/O.
     return playback(db, e, f, request)
 
 
@@ -392,8 +395,7 @@ def mine(e: UUID, request: Request, db: DB, user: User, draw_id: UUID | None = N
         join groups g on g.id=e.group_id
         where d.event_id=:e and d.hidden_at is null and d.user_id=:u and m.status='active' and g.archived_at is null
           and (cast(:draw_id as uuid) is null or d.id=:draw_id)
-          and e.audio_mode='required' and e.status in ('open','closed','scheduled')
-          and coalesce(e.purge_after,e.ends_at+interval '2160 hours','infinity')>clock_timestamp()
+          and e.audio_mode='required' and e.status in ('open','scheduled') and e.ends_at>clock_timestamp()
         order by d.drawn_at desc, d.id desc limit 1
     """),
         {"e": e, "u": user["id"], "draw_id": draw_id},

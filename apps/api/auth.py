@@ -2,6 +2,7 @@ import hmac
 import logging
 import secrets
 import smtplib
+from typing import Literal
 from uuid import UUID, uuid4
 
 import httpx
@@ -12,6 +13,7 @@ from fastapi import APIRouter, BackgroundTasks, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 
 from core import DB, User, configured, digest, engine, env, fail, limit, local, prefix
 from mail_delivery import deliver
@@ -65,7 +67,11 @@ class Password(Input):
     password: SecretStr = Field(min_length=8)
 
 
-class Register(Password, Names, Avatar):
+class Details(Address):
+    gender: Literal["male", "female"]
+
+
+class Register(Password, Names, Avatar, Details):
     pass
 
 
@@ -73,9 +79,13 @@ class Login(Password):
     identifier: str = Field(min_length=1, max_length=254)
 
 
-class Verify(Password):
+class Confirmation(Input):
     challenge_id: UUID
     code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+class Verify(Confirmation, Password):
+    pass
 
 
 class RecoveryKey(BaseModel):
@@ -103,15 +113,17 @@ class Profile(Identity):
     middle_name: str
     last_name: str
     email: str | None
+    email_verified: bool
+    gender: Literal["male", "female"] | None
 
 
 def send_code(email, code, recipient: Recipient):
     deliver(email, code_letter(code, recipient), local=local)
 
 
-def signature(cid, code):
+def signature(cid, code, purpose="reset"):
     return hmac.digest(
-        env["OTP_PEPPER"].encode(), f"{cid}:reset:{code}".encode(), "sha256"
+        env["OTP_PEPPER"].encode(), f"{cid}:{purpose}:{code}".encode(), "sha256"
     )
 
 
@@ -121,13 +133,18 @@ def ip(request):
     return request.client.host if request.client else "unknown"
 
 
-def deliver_reset(email, code, cid, recipient: Recipient):
+def deliver_code(email, code, cid, recipient: Recipient, confirm_email):
     # Avoid exposing mail transport latency, delivery failures or recipients
     # to the anonymous caller. Only this one-time code is revoked on failure.
     try:
-        send_code(email, code, recipient)
+        if confirm_email:
+            deliver(
+                email, code_letter(code, recipient, confirm_email=True), local=local
+            )
+        else:
+            send_code(email, code, recipient)
     except (OSError, smtplib.SMTPException, httpx.HTTPError, RuntimeError, KeyError):
-        logging.getLogger("uvicorn.error").warning("password_reset_delivery_failed")
+        logging.getLogger("uvicorn.error").warning("code_delivery_failed")
         with engine.begin() as conn:
             conn.execute(
                 text("UPDATE otp_challenges SET revoked_at=now() WHERE id=:cid"),
@@ -135,11 +152,40 @@ def deliver_reset(email, code, cid, recipient: Recipient):
             )
 
 
+def revoke_codes(db, uid):
+    db.execute(
+        text("""UPDATE otp_challenges SET revoked_at=now() WHERE reset_user_id=:uid
+        AND consumed_at IS NULL AND revoked_at IS NULL"""),
+        {"uid": uid},
+    )
+
+
+def issue_code(db, background, account, *, confirm_email=False):
+    cid = uuid4()
+    code = f"{secrets.randbelow(1000000):06d}"
+    sig = signature(cid, code, "confirm" if confirm_email else "reset")
+    revoke_codes(db, account.id)
+    db.execute(
+        text("""INSERT INTO otp_challenges(id,code_digest,expires_at,reset_user_id)
+        VALUES(:cid,:sig,now()+interval '10 minutes',:uid)"""),
+        dict(cid=cid, sig=sig, uid=account.id),
+    )
+    background.add_task(
+        deliver_code,
+        account.email,
+        code,
+        cid,
+        Recipient(account.first_name, account.avatar_id),
+        confirm_email,
+    )
+    db.commit()
+    return Challenge(challenge_id=cid)
+
+
 @router.post("/auth/reset/start", status_code=202)
 def reset_start(
     data: Address, request: Request, db: DB, background: BackgroundTasks
 ) -> Challenge:
-    """Only legacy accounts enrolled with a verified address can use email reset."""
     if not configured():
         fail(
             503,
@@ -150,54 +196,59 @@ def reset_start(
     limit(db, "start:" + ip(request), 60, 600)
     limit(db, "email:" + email, 10, 3600)
     limit(db, "reset:" + email, 1, 60)
-    cid = uuid4()
-    code = f"{secrets.randbelow(1000000):06d}"
-    params = dict(email=email, cid=cid, sig=signature(cid, code))
-    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:email,0))"), params)
-    account = db.execute(
-        text(
-            "SELECT id,first_name,avatar_id FROM users WHERE email=:email AND disabled_at IS NULL"
-        ),
-        params,
-    ).first()
+    account = db.scalar(
+        select(Account)
+        .where(
+            Account.email == email,
+            Account.email_verified.is_(True),
+            Account.disabled_at.is_(None),
+        )
+        .with_for_update()
+    )
     if not account:
-        return Challenge(challenge_id=cid)
-    db.execute(
-        text("""UPDATE otp_challenges SET revoked_at=now() WHERE email=:email
-        AND consumed_at IS NULL AND revoked_at IS NULL"""),
-        params,
-    )
-    db.execute(
-        text("""INSERT INTO otp_challenges(id,email,code_digest,expires_at,reset_user_id)
-        VALUES(:cid,:email,:sig,now()+interval '10 minutes',:reset_user_id)"""),
-        {**params, "reset_user_id": account.id},
-    )
-    db.commit()
-    background.add_task(
-        deliver_reset,
-        email,
-        code,
-        cid,
-        Recipient(account.first_name, account.avatar_id),
-    )
-    return Challenge(challenge_id=cid)
+        return Challenge(challenge_id=uuid4())
+    return issue_code(db, background, account)
 
 
-@router.post("/auth/reset/verify")
-def reset_verify(
-    data: Verify, request: Request, response: Response, db: DB
-) -> Identity:
+def invalid_code():
+    fail(
+        422,
+        "invalid_code",
+        "Кодът е грешен или вече не важи. Провери го или поискай нов.",
+    )
+
+
+def consume_code(data, db, *, confirm_for=None):
     if not configured():
         fail(503, "mail_unavailable", "В момента не можем да потвърдим кода.")
-    limit(db, "verify:" + ip(request), 120, 600)
-    params = {"id": data.challenge_id}
+    # Always lock the account before the challenge, as in issue_code and deletion.
+    uid = db.scalar(
+        text("SELECT reset_user_id FROM otp_challenges WHERE id=:id"),
+        {"id": data.challenge_id},
+    )
+    if not uid or (confirm_for is not None and uid != confirm_for):
+        invalid_code()
+    account = db.scalar(
+        select(Account)
+        .where(
+            Account.id == uid,
+            Account.disabled_at.is_(None),
+            Account.email.is_not(None),
+            Account.email_verified.is_(confirm_for is None),
+        )
+        .with_for_update()
+    )
+    if not account:
+        invalid_code()
+    params = {"id": data.challenge_id, "uid": uid}
     row = db.execute(
-        text("""SELECT email,code_digest,reset_user_id FROM otp_challenges WHERE id=:id
+        text("""SELECT code_digest FROM otp_challenges WHERE id=:id AND reset_user_id=:uid
         AND revoked_at IS NULL AND consumed_at IS NULL AND attempts<5 AND expires_at>clock_timestamp() FOR UPDATE"""),
         params,
     ).first()
+    purpose = "confirm" if confirm_for is not None else "reset"
     if not row or not secrets.compare_digest(
-        row.code_digest, signature(data.challenge_id, data.code)
+        row.code_digest, signature(data.challenge_id, data.code, purpose)
     ):
         if row:
             db.execute(
@@ -205,28 +256,55 @@ def reset_verify(
                 params,
             )
             db.commit()
-        fail(
-            422,
-            "invalid_code",
-            "Кодът е грешен или вече не важи. Провери го или поискай нов.",
-        )
-    account = db.scalar(
-        select(Account)
-        .where(
-            Account.id == row.reset_user_id,
-            Account.email == row.email,
-            Account.disabled_at.is_(None),
-        )
-        .with_for_update()
-    )
-    if not account:
-        fail(
-            422,
-            "invalid_code",
-            "Кодът е грешен или вече не важи. Провери го или поискай нов.",
-        )
+        invalid_code()
     db.execute(text("UPDATE otp_challenges SET consumed_at=now() WHERE id=:id"), params)
+    return account
+
+
+@router.post("/auth/reset/verify")
+def reset_verify(
+    data: Verify, request: Request, response: Response, db: DB
+) -> Identity:
+    limit(db, "verify:" + ip(request), 120, 600)
+    account = consume_code(data, db)
     return reset_credentials(db, request, response, account, data.password)
+
+
+@router.post("/me/email/start", status_code=202)
+def request_confirmation(
+    data: Password, user: User, db: DB, background: BackgroundTasks
+) -> Challenge:
+    if not configured():
+        fail(503, "mail_unavailable", "В момента не можем да изпратим код.")
+    limit(db, f"confirm:{user['id']}", 1, 60)
+    if user["email"]:
+        limit(db, "email:" + user["email"], 10, 3600)
+    account = check_owner(db, user, data.password)
+    if account.email_verified or not account.email or account.email != user["email"]:
+        fail(409, "confirmation", "Провери имейла в профила си.")
+    return issue_code(db, background, account, confirm_email=True)
+
+
+@router.post("/me/email/verify")
+def confirm_address(data: Confirmation, user: User, db: DB) -> Profile:
+    limit(db, f"confirm-code:{user['id']}", 15, 600)
+    account = consume_code(data, db, confirm_for=user["id"])
+    account.recovery_key_digest = None
+    account.email_verified = True
+    return Profile.model_validate(account, from_attributes=True)
+
+
+def email_conflict(exc):
+    if (
+        getattr(exc.orig, "sqlstate", None) == "23505"
+        and exc.orig.diag.constraint_name == "users_email_key"
+    ):
+        fail(
+            409,
+            "email",
+            "Този имейл вече се използва. Влез в профила си или избери друг имейл.",
+        )
+    raise exc
 
 
 @router.post("/auth/register", status_code=201)
@@ -240,6 +318,8 @@ def register(data: Register, request: Request, response: Response, db: DB) -> Id
                 insert(Account)
                 .values(
                     username=username,
+                    gender=data.gender,
+                    email=data.email,
                     password_hash=hashed,
                     first_name=data.first_name,
                     middle_name=data.middle_name,
@@ -256,6 +336,8 @@ def register(data: Register, request: Request, response: Response, db: DB) -> Id
         username = reserve_username(
             data.first_name, data.middle_name, data.last_name, attempt
         )
+    except IntegrityError as exc:
+        email_conflict(exc)
     except UsernameUnavailable:
         fail(503, "username", "Опитай отново след малко.")
     account = db.scalar(select(Account).where(Account.username == username))
@@ -274,7 +356,7 @@ def account_for_auth(db, request, identifier: str, purpose: str) -> Account | No
     value = identifier.strip().lower()
     limit(db, purpose + "-ip:" + ip(request), 60, 600)
     if purpose == "password" and "@" in value and not value.startswith("@"):
-        # Only legacy accounts have a verified email. Both login identifiers
+        # Email here is only a login identifier. Both login identifiers
         # must share the same attempt budget, even with mixed case or @ prefixes.
         try:
             email = Address(email=value).email
@@ -305,17 +387,43 @@ def login(data: Login, request: Request, response: Response, db: DB) -> Identity
     return issue_session(db, request, response, account)
 
 
-@router.post("/me/recovery-key")
-def new_recovery_key(data: Password, user: User, db: DB) -> RecoveryKey:
-    limit(db, f"key-issue:{user['id']}", 5, 600)
+def check_owner(db, user, password):
+    limit(db, f"profile-password:{user['id']}", 10, 600)
     account = db.scalar(
         select(Account)
         .where(Account.id == user["id"], Account.disabled_at.is_(None))
         .with_for_update()
     )
-    if not account or not correct_password(account, data.password.get_secret_value()):
+    if not account or not correct_password(account, password.get_secret_value()):
         fail(403, "credentials", "Паролата е грешна.")
-    if account.email is not None:
+    return account
+
+
+class EditProfile(Details, Password):
+    pass
+
+
+@router.patch("/me/profile")
+def edit_profile(data: EditProfile, user: User, db: DB) -> Profile:
+    account = check_owner(db, user, data.password)
+    if data.email != account.email:
+        if account.email_verified:
+            fail(409, "verified_email", "Този имейл вече е потвърден.")
+        revoke_codes(db, account.id)
+        account.email = data.email
+    account.gender = data.gender
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        email_conflict(exc)
+    return Profile.model_validate(account, from_attributes=True)
+
+
+@router.post("/me/recovery-key")
+def new_recovery_key(data: Password, user: User, db: DB) -> RecoveryKey:
+    limit(db, f"key-issue:{user['id']}", 5, 600)
+    account = check_owner(db, user, data.password)
+    if account.email_verified:
         fail(
             409,
             "verified_email",
@@ -330,7 +438,7 @@ def new_recovery_key(data: Password, user: User, db: DB) -> RecoveryKey:
 def recover(data: Recover, request: Request, response: Response, db: DB) -> Identity:
     account = account_for_auth(db, request, data.identifier, "recover")
     expected = (
-        account.recovery_key_digest if account and account.email is None else None
+        account.recovery_key_digest if account and not account.email_verified else None
     )
     provided = digest(data.recovery_key.get_secret_value().strip())
     if not secrets.compare_digest(expected or bytes(32), provided) or not expected:
@@ -343,6 +451,7 @@ def recover(data: Recover, request: Request, response: Response, db: DB) -> Iden
 
 
 def reset_credentials(db, request, response, account, password):
+    revoke_codes(db, account.id)
     account.recovery_key_digest = None
     account.password_hash = hasher.hash(password.get_secret_value())
     revoke_everywhere(db, account.id)
@@ -410,7 +519,7 @@ def change_avatar(data: Avatar, user: User, db: DB) -> Profile:
     row = (
         db.execute(
             text("""UPDATE users SET avatar_id=:avatar WHERE id=:u AND disabled_at IS NULL
-        RETURNING id,username,first_name,middle_name,last_name,email,avatar_id"""),
+        RETURNING id,username,first_name,middle_name,last_name,email,avatar_id,gender,email_verified"""),
             {"avatar": data.avatar_id, "u": user["id"]},
         )
         .mappings()
@@ -460,13 +569,7 @@ def logout_all(user: User, db: DB, response: Response):
 @router.delete("/me", status_code=204)
 def delete_account(data: Password, user: User, db: DB, response: Response):
     limit(db, f"close-account:{user['id']}", 5, 600)
-    params = {"u": user["id"], "email": user["email"]}
-    # Match the locking order of recovery and table changes.
-    if params["email"] is not None:
-        db.execute(
-            text("SELECT pg_advisory_xact_lock(hashtextextended(:email,0))"), params
-        )
-        db.execute(text("DELETE FROM otp_challenges WHERE email=:email"), params)
+    params = {"u": user["id"]}
     db.execute(
         text("""
         SELECT g.id FROM memberships m JOIN groups g ON g.id=m.group_id
@@ -497,10 +600,11 @@ def delete_account(data: Password, user: User, db: DB, response: Response):
     # Archived tables cannot be restored once their sole owner deletes the account.
     # Preserve membership rows and other people's personal fortunes.
     db.execute(
-        text("""DELETE FROM event_writers WHERE user_id=:u OR group_id IN
+        text("""DELETE FROM fortune_proposals WHERE user_id=:u OR group_id IN
         (SELECT group_id FROM memberships WHERE user_id=:u AND role='owner')"""),
         params,
     )
+    db.execute(text("DELETE FROM otp_challenges WHERE reset_user_id=:u"), params)
     db.execute(text("DELETE FROM sessions WHERE user_id=:u"), params)
     db.execute(
         text("DELETE FROM personal_invites WHERE user_id=:u OR invited_by=:u"), params
@@ -523,13 +627,10 @@ def delete_account(data: Password, user: User, db: DB, response: Response):
     db.execute(
         text("""
         UPDATE users SET disabled_at=clock_timestamp(),
-          username='deleted-'||id::text,email=NULL,recovery_key_digest=NULL,
+          username='deleted-'||id::text,email=NULL,email_verified=false,gender=NULL,recovery_key_digest=NULL,
           first_name='Изтрит',middle_name='—',last_name='профил',avatar_id=1,password_hash=NULL
         WHERE id=:u
     """),
         params,
-    )
-    db.execute(
-        text("UPDATE fortunes SET author_username=NULL WHERE author_id=:u"), params
     )
     clear_cookies(response)

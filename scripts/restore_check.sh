@@ -22,9 +22,12 @@ SELECT count(*) AS total_draws FROM draws;
 DO $$
 BEGIN
  IF (SELECT count(*) FROM builtin_fortunes WHERE active) <> 210 OR
-    NOT EXISTS (SELECT FROM alembic_version WHERE version_num='0015') OR
+    NOT EXISTS (SELECT FROM alembic_version WHERE version_num='0019') OR
     EXISTS (SELECT FROM draws d JOIN users u ON u.id=d.user_id LEFT JOIN personal_fortunes p ON p.draw_id=d.id
-      WHERE d.hidden_at IS NULL AND u.disabled_at IS NULL AND (p.draw_id IS NULL OR p.recipient_id<>d.user_id)) OR
+      WHERE d.hidden_at IS NULL AND u.disabled_at IS NULL AND (p.draw_id IS NULL OR p.recipient_id<>d.user_id
+         OR p.event_id<>d.event_id OR p.fortune_id IS DISTINCT FROM d.fortune_id)) OR
+    EXISTS (SELECT FROM archived_occasions a WHERE NOT EXISTS (
+      SELECT FROM personal_fortunes p WHERE p.archive_id=a.id)) OR
     EXISTS (SELECT FROM personal_fortunes p JOIN users u ON u.id=p.recipient_id WHERE u.disabled_at IS NOT NULL) OR
     EXISTS (SELECT FROM users WHERE avatar_id IS NULL OR avatar_id NOT BETWEEN 1 AND 20) OR
     EXISTS (SELECT FROM draws GROUP BY event_id,fortune_id HAVING count(*)>1) THEN

@@ -12,7 +12,7 @@ type DraftData = Pick<
   Management,
   | "group_id"
   | "writer_mode"
-  | "writer_ids"
+  | "is_owner"
   | "title"
   | "ends_at"
   | "audio_mode"
@@ -22,7 +22,7 @@ type DraftData = Pick<
   Partial<Pick<Management, "id" | "version">>;
 export default function Draft({ event: e }: { event: DraftData }) {
   const nav = useNavigate();
-  const { rules, field, valid } = useWriters(e);
+  const { rules, field } = useWriters(e);
   const privateText =
     e.audio_mode === "text_only" &&
     e.fortunes.some((f) => f.source === "manual");
@@ -30,7 +30,10 @@ export default function Draft({ event: e }: { event: DraftData }) {
   const save = useAction(async (f: FormData) => {
     const collect = f.has("collect");
     f.delete("collect");
-    const settings = { ...Object.fromEntries(f), writers: rules };
+    const settings = {
+      ...Object.fromEntries(f),
+      writers: e.is_owner ? rules : undefined,
+    };
     if (!e.id) {
       const created = await api<Celebration>(
         "/groups/" + e.group_id + "/events",
@@ -49,7 +52,7 @@ export default function Draft({ event: e }: { event: DraftData }) {
         expected_version: draft.version,
       });
   });
-  const blocked = !valid || save.isPending;
+  const blocked = save.isPending;
   return (
     <form
       className="columns"

@@ -50,8 +50,8 @@ def fixture():
     events = [uuid4(), uuid4()]
     with engine.begin() as c:
         c.execute(
-            text("""INSERT INTO users(id,email,username,first_name,middle_name,last_name,avatar_id)
-        VALUES(:id,:email,:name,'А','Б','В',1)"""),
+            text("""INSERT INTO users(id,email,username,first_name,middle_name,last_name,avatar_id,gender)
+        VALUES(:id,:email,:name,'А','Б','В',1,'male')"""),
             [
                 dict(
                     id=u,
@@ -93,7 +93,7 @@ def fixture():
             )
             c.execute(
                 text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
-            SELECT :e,:g,:u,'Текст '||i,'Текст '||i,'текст '||i FROM generate_series(1,100) i"""),
+            SELECT :e,:g,:u,'Текст '||i,'Текст '||i,encode(sha256(convert_to('текст '||i,'UTF8')),'hex') FROM generate_series(1,100) i"""),
                 p,
             )
     try:
@@ -265,6 +265,18 @@ def test_private_history_after_removal_and_purge():
         url = f"{base}/events/{e}"
         key = {"request_id": str(uuid4())}
         result = c.post(url + "/draw", headers=headers[1], json=key).json()
+        reference = base + "/history?draw=" + result["draw_id"]
+        assert c.get(reference, headers=headers[0]).json() == []
+        assert (
+            c.get(reference, headers=headers[1]).json()[0]["display_text"]
+            == result["display_text"]
+        )
+        with engine.connect() as conn:
+            assert conn.scalar(
+                text("""select fortune_id is not null and archived_text is null
+                from personal_fortunes where draw_id=:id"""),
+                dict(id=result["draw_id"]),
+            )
         item = base + "/history/" + result["draw_id"]
         assert c.delete(item, headers=headers[0]).status_code == 404
         assert c.delete(item, headers=headers[1]).status_code == 204

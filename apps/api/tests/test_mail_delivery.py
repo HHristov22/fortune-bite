@@ -70,7 +70,9 @@ def test_gmail_reset_code(gmail):
 
 def test_gmail_status_with_old_resend_settings(gmail):
     with patch.object(main, "engine") as db:
-        db.connect.return_value.__enter__.return_value.scalar.return_value = "0015"
+        db.connect.return_value.__enter__.return_value.scalar.return_value = max(
+            main.SUPPORTED_REVISIONS
+        )
         assert main.status() == {"database": True, "mail": "configured"}
 
 
@@ -79,7 +81,9 @@ def test_missing_credentials_do_not_disable_existing_sessions(gmail, monkeypatch
     assert not core.configured()
     assert core.configured(require_mail=False)
     with patch.object(main, "engine") as db:
-        db.connect.return_value.__enter__.return_value.scalar.return_value = "0015"
+        db.connect.return_value.__enter__.return_value.scalar.return_value = max(
+            main.SUPPORTED_REVISIONS
+        )
         assert main.ready() == {"ready": True}
         assert main.status() == {"database": True, "mail": "unavailable"}
     with pytest.raises(RuntimeError):
@@ -145,8 +149,8 @@ def test_gmail_rejection_revokes_reset_without_leaking_address(monkeypatch):
     monkeypatch.setattr(auth, "deliver", reject)
     with core.engine.begin() as conn:
         uid = conn.scalar(
-            text("""INSERT INTO users(email, first_name,middle_name,last_name,username,avatar_id)
-            VALUES(:email, 'Тест','Петров','Иванов','gml0135',1) RETURNING id"""),
+            text("""INSERT INTO users(email, first_name,middle_name,last_name,username,avatar_id,gender,email_verified)
+            VALUES(:email, 'Тест','Петров','Иванов','gml0135',1,'male',true) RETURNING id"""),
             {"email": address},
         )
     try:
@@ -160,9 +164,9 @@ def test_gmail_rejection_revokes_reset_without_leaking_address(monkeypatch):
         with core.engine.begin() as conn:
             assert conn.scalar(
                 text(
-                    "SELECT revoked_at IS NOT NULL FROM otp_challenges WHERE email=:email"
+                    "SELECT revoked_at IS NOT NULL FROM otp_challenges WHERE reset_user_id=:uid"
                 ),
-                {"email": address},
+                {"uid": uid},
             )
     finally:
         with core.engine.begin() as conn:

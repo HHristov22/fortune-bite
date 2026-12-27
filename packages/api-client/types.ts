@@ -81,10 +81,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Reset Start
-         * @description Only legacy accounts enrolled with a verified address can use email reset.
-         */
+        /** Reset Start */
         post: operations["reset_start_api_v1_auth_reset_start_post"];
         delete?: never;
         options?: never;
@@ -103,6 +100,40 @@ export interface paths {
         put?: never;
         /** Reset Verify */
         post: operations["reset_verify_api_v1_auth_reset_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/email/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request Confirmation */
+        post: operations["request_confirmation_api_v1_me_email_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/email/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Address */
+        post: operations["confirm_address_api_v1_me_email_verify_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -141,6 +172,23 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit Profile */
+        patch: operations["edit_profile_api_v1_me_profile_patch"];
         trace?: never;
     };
     "/api/v1/me/recovery-key": {
@@ -505,6 +553,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/invitations/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Invitation Stream */
+        get: operations["invitation_stream_api_v1_invitations_stream_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/groups/{g}/invitations/{i}": {
         parameters: {
             query?: never;
@@ -688,6 +753,57 @@ export interface paths {
         /** Add Fortune */
         post: operations["add_fortune_api_v1_events__e__fortunes_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{e}/proposals/{p}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve */
+        post: operations["approve_api_v1_events__e__proposals__p__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{e}/proposals/{p}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject */
+        post: operations["reject_api_v1_events__e__proposals__p__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/{e}/proposals/{p}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Withdraw */
+        delete: operations["withdraw_api_v1_events__e__proposals__p__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -966,23 +1082,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/events/{e}/archive/{f}/audio": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Archived Audio */
-        get: operations["archived_audio_api_v1_events__e__archive__f__audio_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/events/{e}/me/audio": {
         parameters: {
             query?: never;
@@ -1093,12 +1192,6 @@ export interface components {
              * Format: date-time
              */
             expires_at: string;
-            /** Uses */
-            uses: number;
-            /** Max Uses */
-            max_uses: number | null;
-            /** Revoked At */
-            revoked_at: string | null;
         };
         /** Collect */
         Collect: {
@@ -1114,6 +1207,16 @@ export interface components {
              * @default false
              */
             draft: boolean;
+        };
+        /** Confirmation */
+        Confirmation: {
+            /**
+             * Challenge Id
+             * Format: uuid
+             */
+            challenge_id: string;
+            /** Code */
+            code: string;
         };
         /** Contributions */
         Contributions: {
@@ -1170,6 +1273,15 @@ export interface components {
             can_write: boolean;
             /** Read Only */
             read_only: boolean;
+            /**
+             * Writer Mode
+             * @enum {string}
+             */
+            writer_mode: "review" | "all";
+            /** Is Owner */
+            is_owner: boolean;
+            /** Proposals */
+            proposals: components["schemas"]["Proposal"][];
             /** Fortunes */
             fortunes: components["schemas"]["Fortune"][];
             /** Can Add */
@@ -1212,6 +1324,21 @@ export interface components {
             ends_on?: string | null;
             /** Audio Mode */
             audio_mode?: ("required" | "text_only") | null;
+        };
+        /** EditProfile */
+        EditProfile: {
+            /**
+             * Password
+             * Format: password
+             */
+            password: string;
+            /** Email */
+            email: string;
+            /**
+             * Gender
+             * @enum {string}
+             */
+            gender: "male" | "female";
         };
         /** EditSettings */
         EditSettings: {
@@ -1277,6 +1404,13 @@ export interface components {
             can_write: boolean;
             /** Read Only */
             read_only: boolean;
+            /**
+             * Writer Mode
+             * @enum {string}
+             */
+            writer_mode: "review" | "all";
+            /** Is Owner */
+            is_owner: boolean;
         };
         /** Fill */
         Fill: {
@@ -1340,6 +1474,13 @@ export interface components {
             can_write: boolean;
             /** Read Only */
             read_only: boolean;
+            /**
+             * Writer Mode
+             * @enum {string}
+             */
+            writer_mode: "review" | "all";
+            /** Is Owner */
+            is_owner: boolean;
             /** Added */
             added: number;
         };
@@ -1392,8 +1533,11 @@ export interface components {
              * @enum {string}
              */
             role: "owner" | "member";
-            /** Invitation Count */
-            invitation_count: number;
+            /**
+             * Role Label
+             * @enum {string}
+             */
+            role_label: "Чорбаджия" | "Чорбаджийка" | "Гост" | "Гостенка";
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1578,9 +1722,11 @@ export interface components {
              * Writer Mode
              * @enum {string}
              */
-            writer_mode: "self" | "all" | "selected";
-            /** Writer Ids */
-            writer_ids: string[];
+            writer_mode: "review" | "all";
+            /** Is Owner */
+            is_owner: boolean;
+            /** Proposals */
+            proposals: components["schemas"]["Proposal"][];
             /** Member Count */
             member_count: number;
             /** Fortunes */
@@ -1608,6 +1754,11 @@ export interface components {
              * @enum {string}
              */
             role: "owner" | "member";
+            /**
+             * Role Label
+             * @enum {string}
+             */
+            role_label: "Чорбаджия" | "Чорбаджийка" | "Гост" | "Гостенка";
         };
         /** NearestEvent */
         NearestEvent: {
@@ -1638,15 +1789,7 @@ export interface components {
             failed: number;
         };
         /** NewCode */
-        NewCode: {
-            /**
-             * Expires In Days
-             * @default 7
-             */
-            expires_in_days: number;
-            /** Max Uses */
-            max_uses?: number | null;
-        };
+        NewCode: Record<string, never>;
         /** NewEvent */
         NewEvent: {
             /** Title */
@@ -1690,8 +1833,11 @@ export interface components {
              * @enum {string}
              */
             role: "owner" | "member";
-            /** Invitation Count */
-            invitation_count: number;
+            /**
+             * Role Label
+             * @enum {string}
+             */
+            role_label: "Чорбаджия" | "Чорбаджийка" | "Гост" | "Гостенка";
             /** Code */
             code: string;
         };
@@ -1780,6 +1926,24 @@ export interface components {
             last_name: string;
             /** Email */
             email: string | null;
+            /** Email Verified */
+            email_verified: boolean;
+            /** Gender */
+            gender: ("male" | "female") | null;
+        };
+        /** Proposal */
+        Proposal: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Display Text */
+            display_text: string;
+            /** Spoken Text */
+            spoken_text: string | null;
+            /** Author Username */
+            author_username: string;
         };
         /** Publish */
         Publish: {
@@ -1819,6 +1983,13 @@ export interface components {
         };
         /** Register */
         Register: {
+            /** Email */
+            email: string;
+            /**
+             * Gender
+             * @enum {string}
+             */
+            gender: "male" | "female";
             /** Avatar Id */
             avatar_id: number;
             /** First Name */
@@ -1891,9 +2062,7 @@ export interface components {
              * Writer Mode
              * @enum {string}
              */
-            writer_mode: "self" | "all" | "selected";
-            /** Writer Ids */
-            writer_ids?: string[];
+            writer_mode: "review" | "all";
             /** Expected Version */
             expected_version: number;
         };
@@ -1965,9 +2134,7 @@ export interface components {
              * Writer Mode
              * @enum {string}
              */
-            writer_mode: "self" | "all" | "selected";
-            /** Writer Ids */
-            writer_ids?: string[];
+            writer_mode: "review" | "all";
         };
     };
     responses: never;
@@ -2135,6 +2302,72 @@ export interface operations {
             };
         };
     };
+    request_confirmation_api_v1_me_email_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Password"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Challenge"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_address_api_v1_me_email_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Confirmation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     register_api_v1_auth_register_post: {
         parameters: {
             query?: never;
@@ -2188,6 +2421,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Identity"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_profile_api_v1_me_profile_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditProfile"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
                 };
             };
             /** @description Validation Error */
@@ -2944,6 +3210,26 @@ export interface operations {
             };
         };
     };
+    invitation_stream_api_v1_invitations_stream_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Refresh the signed-in user's inbox on each sync event. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+        };
+    };
     revoke_invitation_api_v1_groups__g__invitations__i__delete: {
         parameters: {
             query?: never;
@@ -3333,6 +3619,102 @@ export interface operations {
             };
         };
     };
+    approve_api_v1_events__e__proposals__p__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+                p: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_api_v1_events__e__proposals__p__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+                p: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    withdraw_api_v1_events__e__proposals__p__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+                p: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     remove_fortune_api_v1_events__e__fortunes__f__delete: {
         parameters: {
             query?: never;
@@ -3623,6 +4005,7 @@ export interface operations {
             query?: {
                 event?: string | null;
                 before?: string | null;
+                draw?: string | null;
                 limit?: number;
             };
             header?: never;
@@ -3872,36 +4255,6 @@ export interface operations {
         };
     };
     preview_api_v1_events__e__fortunes__f__preview_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                e: string;
-                f: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    archived_audio_api_v1_events__e__archive__f__audio_get: {
         parameters: {
             query?: never;
             header?: never;

@@ -1,96 +1,40 @@
 import { useState } from "react";
-import { Person } from "./Avatar";
-import { api, client, useAction, useData } from "./api";
-import type { Member } from "./Groups";
+import { Check, X } from "lucide-react";
+import { api, client, useAction } from "./api";
 import type { Management, Celebration } from "./Events";
 import { Feedback, Modal } from "./ui";
 
-type Rules = Pick<Management, "writer_mode" | "writer_ids">;
+type Rules = Pick<Management, "writer_mode" | "is_owner">;
 
-export function useWriters(e: Rules & Pick<Management, "group_id">) {
+export function useWriters(e: Rules) {
   const [mode, setMode] = useState(e.writer_mode);
-  const needsMembers = mode === "selected";
-  const members = useData<Member[]>(
-    "/groups/" + e.group_id + "/members",
-    undefined,
-    needsMembers,
-  );
-  const [chosen, setChosen] = useState(e.writer_ids);
-  const ids =
-    members.data?.filter((m) => chosen.includes(m.id)).map((m) => m.id) ?? [];
-  const rules: Rules = {
-    writer_mode: mode,
-    writer_ids: mode === "selected" ? ids : [],
-  };
-  const valid =
-    mode !== "selected" ||
-    (ids.length > 0 && ids.length <= 200 && !members.error);
+  const rules = { writer_mode: mode };
   const field = (
     <fieldset className="stack">
-      <label>
-        Кой добавя късмети?
-        <select
-          value={mode}
-          onChange={(ev) => setMode(ev.target.value as typeof mode)}
-        >
-          <option value="self">Само аз</option>
-          <option value="all">Всички на трапезата</option>
-          <option value="selected">Избрани хора</option>
-        </select>
-      </label>
-      {needsMembers && (
-        <Feedback busy={members.isPending} error={members.error} />
+      {e.is_owner ? (
+        <label>
+          Как да добавяме късмети?
+          <select
+            value={mode}
+            onChange={(ev) => setMode(ev.target.value as typeof mode)}
+          >
+            <option value="review">С моето одобрение</option>
+            <option value="all">Свободно</option>
+          </select>
+        </label>
+      ) : (
+        <h2>Късмети {mode === "review" ? "с одобрение" : "за всеки"}</h2>
       )}
-      {mode === "selected" && members.data && (
-        <>
-          <p>Ако искаш и ти да добавяш късмети, отбележи и своето име.</p>
-          <Choices
-            members={members.data ?? []}
-            selected={ids}
-            set={setChosen}
-          />
-          {!ids.length && <p role="status">Избери поне един човек.</p>}
-          {ids.length > 200 && (
-            <p role="alert">
-              Избери до 200 души или посочи „Всички на трапезата“.
-            </p>
-          )}
-        </>
-      )}
+      <p>
+        {mode === "all"
+          ? "Всеки на трапезата добавя късмети направо в баницата."
+          : e.is_owner
+            ? "Ти решаваш кои предложения от гостите да влязат в баницата."
+            : "Всеки може да предложи късмет. След одобрение той влиза в баницата."}
+      </p>
     </fieldset>
   );
-  return { rules, field, valid };
-}
-
-function Choices({
-  members,
-  selected,
-  set,
-}: {
-  members: Member[];
-  selected: string[];
-  set: (ids: string[]) => void;
-}) {
-  return (
-    <div className="stack max-h-80 overflow-y-auto p-1">
-      {members.map((m) => (
-        <label key={m.id} className="row participant">
-          <input
-            type="checkbox"
-            checked={selected.includes(m.id)}
-            onChange={(ev) =>
-              set(
-                ev.target.checked
-                  ? [...selected, m.id]
-                  : selected.filter((id) => id !== m.id),
-              )
-            }
-          />
-          <Person person={m} />
-        </label>
-      ))}
-    </div>
-  );
+  return { rules, field };
 }
 
 export function ChangeWriters({
@@ -100,7 +44,7 @@ export function ChangeWriters({
   event: Management;
   close: () => void;
 }) {
-  const { rules, field, valid } = useWriters(e);
+  const { rules, field } = useWriters(e);
   const save = useAction(
     () =>
       api<Celebration>("/events/" + e.id + "/writers", "PUT", {
@@ -112,24 +56,107 @@ export function ChangeWriters({
       void client.cancelQueries({ queryKey });
       client.setQueryData<Management>(queryKey, (current) =>
         current && saved.version >= current.version
-          ? { ...current, ...saved, ...rules }
+          ? { ...current, ...saved }
           : current,
       );
       close();
     },
   );
   return (
-    <Modal title="Автори на късмети" onClose={close}>
+    <Modal title="Късмети в баницата" onClose={close}>
       <div className="stack">
         {field}
+        {e.proposals.length > 0 && rules.writer_mode === "all" && (
+          <p>Вече изпратените предложения ще изчакат решението ти.</p>
+        )}
         <Feedback error={save.error} />
         <button
-          disabled={!valid || save.isPending}
+          disabled={save.isPending}
           onClick={() => save.mutate(undefined)}
         >
           Запази избора
         </button>
       </div>
     </Modal>
+  );
+}
+
+type Review = Pick<
+  Management,
+  "id" | "is_owner" | "proposals" | "status" | "count"
+>;
+type Decision = { id: string; action: "approve" | "reject" | "withdraw" };
+
+export function Proposals({ event: e }: { event: Review }) {
+  const review = useAction(({ id, action }: Decision) => {
+    const base = "/events/" + e.id + "/proposals/" + id;
+    return action === "withdraw"
+      ? api(base, "DELETE")
+      : api(base + "/" + action, "POST");
+  });
+  const [expanded, setExpanded] = useState(false);
+  if (!e.proposals.length) return null;
+  const shown = expanded ? e.proposals : e.proposals.slice(0, 3);
+  const full = e.count >= 200;
+  const preparing = e.status === "preparing";
+  return (
+    <section className="card stack">
+      <h2>
+        {e.is_owner ? "За одобрение" : "Чакат одобрение"} · {e.proposals.length}
+      </h2>
+      {e.is_owner && (full || preparing) && (
+        <p>
+          {full
+            ? "Баницата е пълна."
+            : "Ще можеш да одобриш предложенията след подготовката."}
+        </p>
+      )}
+      <Feedback error={review.error} />
+      {shown.map(({ id, display_text, spoken_text, author_username }) => (
+        <div className="entry grid gap-2" key={id}>
+          <p>{display_text}</p>
+          {spoken_text && <p>За прочит · {spoken_text}</p>}
+          {e.is_owner && <b>От @{author_username}</b>}
+          <div className="row">
+            {e.is_owner ? (
+              <>
+                <button
+                  disabled={review.isPending || full || preparing}
+                  onClick={() => review.mutate({ id, action: "approve" })}
+                >
+                  <Check />
+                  Одобри
+                </button>
+                <button
+                  className="quiet"
+                  disabled={review.isPending}
+                  onClick={() => review.mutate({ id, action: "reject" })}
+                >
+                  <X />
+                  Откажи
+                </button>
+              </>
+            ) : (
+              <button
+                className="quiet"
+                disabled={review.isPending}
+                onClick={() => review.mutate({ id, action: "withdraw" })}
+              >
+                Оттегли
+              </button>
+            )}
+          </div>
+        </div>
+      ))}
+      {e.proposals.length > 3 && (
+        <button
+          className="secondary"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? "Покажи по-малко" : "Виж всички предложения"}
+        </button>
+      )}
+    </section>
   );
 }

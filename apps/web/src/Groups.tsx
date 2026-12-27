@@ -78,7 +78,7 @@ export function Dashboard() {
 }
 
 export function Inbox() {
-  const inbox = useData<Invite[]>("/invitations", 10000);
+  const inbox = useData<Invite[]>("/invitations");
   const nav = useNavigate();
   const answer = useAction(
     (path: string) => api<Joined | undefined>(path, "POST"),
@@ -185,10 +185,7 @@ function Issued({ code, close }: { code: string; close: () => void }) {
   return (
     <Modal title="Код за трапезата" onClose={close}>
       <div className="stack">
-        <p>
-          Копирай кода, преди да затвориш прозореца. За нов код избери „Покани
-          гости“.
-        </p>
+        <p>Поканата е активна 24 часа.</p>
         <div className="row">
           <strong className="text-xl">{code}</strong>
           <Clipboard value={code} />
@@ -214,7 +211,6 @@ function Issued({ code, close }: { code: string; close: () => void }) {
             aria-label="QR код за трапезата"
           />
         </Suspense>
-        <p>Всеки с този код може да седне на трапезата.</p>
         {"share" in navigator && (
           <button className="secondary" onClick={share}>
             <Share2 />
@@ -342,7 +338,7 @@ function InviteByName({ path }: { path: string }) {
             send.reset();
           }}
           pattern="@?[a-zA-Z]{3}[0-9]{4}"
-          placeholder="@hrh2212"
+          placeholder="@hrh...."
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}
@@ -377,7 +373,7 @@ function InviteByName({ path }: { path: string }) {
   );
 }
 
-function Members({ base }: { base: string }) {
+function Members({ base, host }: { base: string; host: boolean }) {
   const path = base + "/members";
   const members = useData<Member[]>(path);
   const remove = useAction((id: string) =>
@@ -391,11 +387,10 @@ function Members({ base }: { base: string }) {
         error={members.error || remove.error}
       />
       {members.data?.map((m) => (
-        <div className="entry row spread" key={m.id}>
+        <div className="entry table-member" key={m.id}>
           <Person person={m} />
-          {m.role === "owner" ? (
-            <Role role={m.role} />
-          ) : (
+          <Role role={m.role} label={m.role_label} />
+          {host && m.role !== "owner" && (
             <button
               className="quiet"
               disabled={remove.isPending}
@@ -415,66 +410,36 @@ function Members({ base }: { base: string }) {
 
 function Codes({ base }: { base: string }) {
   const path = base + "/codes";
-  const codes = useData<Code[]>(path);
-  const create = useAction((f: FormData) =>
-    api<{ code: string }>(path, "POST", {
-      expires_in_days: Number(f.get("days")),
-      max_uses: Number(f.get("uses")) || null,
-    }),
-  );
-  const revoke = useAction((id: string) => api(path + "/" + id, "DELETE"));
-  const active = codes.data?.filter(
-    (c) =>
-      !c.revoked_at &&
-      Date.parse(c.expires_at) > Date.now() &&
-      (c.max_uses === null || c.uses < c.max_uses),
-  );
+  const create = useAction(() => api<{ code: string }>(path, "POST"));
   return (
     <section className="entry stack">
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault();
-          create.mutate(new FormData(e.currentTarget));
-        }}
+      <button
+        className="secondary"
+        disabled={create.isPending}
+        onClick={() => create.mutate(undefined)}
       >
-        <button className="secondary" disabled={create.isPending}>
-          <QrCode />
-          Създай нов код
-        </button>
-        <details>
-          <summary className="cursor-pointer font-bold">
-            Срок и брой поканени
-          </summary>
-          <div className="stack mt-3">
-            <label>
-              Колко дни да важи кодът?
-              <input
-                name="days"
-                type="number"
-                min={1}
-                max={90}
-                required
-                defaultValue="7"
-              />
-            </label>
-            <label>
-              Колко души могат да го използват?
-              <input
-                name="uses"
-                type="number"
-                min={1}
-                max={10000}
-                placeholder="Без ограничение"
-              />
-            </label>
-          </div>
-        </details>
-      </form>
+        <QrCode />
+        Генерирай код
+      </button>
       {create.data && (
         <Issued code={create.data.code} close={() => create.reset()} />
       )}
-      <Feedback error={create.error || codes.error || revoke.error} />
+      <Feedback error={create.error} />
+    </section>
+  );
+}
+
+function ActiveCodes({ base }: { base: string }) {
+  const path = base + "/codes";
+  const codes = useData<Code[]>(path);
+  const revoke = useAction((id: string) => api(path + "/" + id, "DELETE"));
+  const active = codes.data?.filter(
+    (c) => Date.parse(c.expires_at) > Date.now(),
+  );
+  if (!active?.length && !codes.error && !revoke.error) return null;
+  return (
+    <section className="card stack">
+      <Feedback error={codes.error || revoke.error} />
       {!!active?.length && (
         <details>
           <summary className="cursor-pointer font-bold">
@@ -482,17 +447,9 @@ function Codes({ base }: { base: string }) {
           </summary>
           {active.map((c) => (
             <div className="entry" key={c.id}>
-              <p>
-                От @{c.created_by} · до {date(c.expires_at)}
-              </p>
               <div className="row spread">
                 <span>
-                  {c.max_uses === null
-                    ? "Използван " + c.uses + (c.uses === 1 ? " път" : " пъти")
-                    : (c.max_uses - c.uses === 1 ? "Остава " : "Остават ") +
-                      (c.max_uses - c.uses) +
-                      " от " +
-                      c.max_uses}
+                  От @{c.created_by} · до {date(c.expires_at)}
                 </span>
                 <button
                   className="quiet"
@@ -530,7 +487,7 @@ function ArchiveGroup({ group }: { group: Group }) {
               „{group.name}“ ще се скрие за всички. Поканите и кодовете ще бъдат
               отменени. Крайните дати на празниците остават същите.
             </p>
-            <p>Можеш да върнеш трапезата от „Моите трапези“.</p>
+            <p>Всеки на трапезата може да я върне от „Моите трапези“.</p>
             <Feedback error={archive.error} />
             <button
               disabled={archive.isPending}
@@ -563,7 +520,7 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
       </>
     );
   const host = g.role === "owner";
-  if (manage && host)
+  if (manage)
     return (
       <>
         <Back to={base}>{g.name}</Back>
@@ -571,11 +528,11 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
         <div className="columns">
           <div className="stack">
             <SettingsForm group={g} />
-            <AudioOverview base={base} />
+            <ActiveCodes base={base} />
             <ArchiveGroup group={g} />
           </div>
           <div className="stack">
-            <Members base={base} />
+            <Members base={base} host={host} />
           </div>
         </div>
       </>
@@ -587,56 +544,22 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
         <div>
           <h1>{g.name}</h1>
           <div className="row group-meta">
-            <Role role={g.role} />
+            <Role role={g.role} label={g.role_label} />
             <span>{kinds[g.kind]}</span>
           </div>
         </div>
         <div className="page-actions">
           <Inviter base={base} />
-          {host && (
-            <Link className="btn secondary" to={base + "/manage"}>
-              <Settings />
-              Настройки
-            </Link>
-          )}
+          <Link className="btn secondary" to={base + "/manage"}>
+            <Settings />
+            Настройки
+          </Link>
         </div>
       </div>
       <EventList base={base} host={host} />
       <GroupCounts base={base} />
       {!host && <LeaveTable base={base} name={g.name} />}
     </>
-  );
-}
-
-function AudioOverview({ base }: { base: string }) {
-  const state = useData<components["schemas"]["AudioOverview"]>(
-    base + "/audio-status",
-    30000,
-  );
-  const audio = state.data;
-  return (
-    <section className="card stack">
-      <h2>Озвучаване</h2>
-      <Feedback busy={state.isPending} error={state.error} />
-      {audio && (
-        <>
-          <p>
-            Готови записи <strong>{audio.ready}</strong> · В подготовка{" "}
-            <strong>{audio.pending}</strong> · Неуспешни{" "}
-            <strong>{audio.failed}</strong>
-          </p>
-          {audio.failed > 0 && <Link to={base}>Към трапезата</Link>}
-        </>
-      )}
-      <button
-        type="button"
-        className="secondary"
-        disabled={state.isFetching}
-        onClick={() => void state.refetch()}
-      >
-        Провери отново
-      </button>
-    </section>
   );
 }
 
@@ -666,8 +589,7 @@ function LeaveTable({ base, name }: { base: string; name: string }) {
           <div className="stack">
             <p>
               Ще напуснеш „{name}“. Поканите и кодовете ти за тази трапеза ще
-              спрат да важат. Текстовете остават в „Моите късмети“, но няма да
-              можеш да слушаш записите.
+              спрат да важат.
             </p>
             <p>За да се върнеш, ще ти трябва нов код или нова покана.</p>
             <Feedback error={leave.error} />

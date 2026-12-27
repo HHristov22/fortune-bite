@@ -5,7 +5,7 @@ flowchart LR
  Browser[Браузър] --> Gateway[Vercel Services]
  Gateway -->|Страници| Web[React + Vite]
  Gateway -->|/api/v1| API[FastAPI]
- API --> Mail[Възстановяване по имейл за стари профили]
+ API --> Mail[Потвърждение на адрес и възстановяване]
  API <--> DB[(PostgreSQL 17 / Neon)]
  API --> Worker[Python worker във Vercel]
  Cron[Vercel Cron] --> API
@@ -24,9 +24,9 @@ flowchart LR
 
 ## Таблици
 
-`users`, `otp_challenges`, `sessions`, `voices`, `groups`, `memberships`, `invites`, `personal_invites`, `events`, `builtin_fortunes`, `fortunes`, `draws`, `audio_assets`, `jobs`, `audit_log`, `rate_limits`, `event_writers`, `personal_fortunes`, `maintenance_runs`, `worker_leases`, `retired_objects`. Служебната alembic_version следи версията на схемата.
+`users`, `otp_challenges`, `sessions`, `voices`, `groups`, `memberships`, `invites`, `personal_invites`, `events`, `builtin_fortunes`, `fortunes`, `draws`, `audio_assets`, `jobs`, `audit_log`, `rate_limits`, `fortune_proposals`, `archived_occasions`, `personal_fortunes`, `maintenance_runs`, `worker_leases`, `retired_objects`. Служебната alembic_version следи версията на схемата.
 
-В [схема 0015](TABLE-REVIEW.md) всеки draw свързва повод и членство чрез една и съща група. При запис се проверява актуалното членство. Само избраните автори се пазят в event_writers.
+В [схема 0019](TABLE-REVIEW.md) съставните външни ключове свързват автора на предложението с членство в същата трапеза и личния късмет с парче в същата баница. При запис се проверява членството. Имената се извличат по ID. Хешът на нормализирания текст служи за откриване на повторения. Съдържанието за четене остава в оригинал.
 
 ## HTTP операции
 
@@ -40,8 +40,11 @@ flowchart LR
 | `/events/{e}/process` | POST |
 | `/auth/reset/start` | POST |
 | `/auth/reset/verify` | POST |
+| `/me/email/start` | POST |
+| `/me/email/verify` | POST |
 | `/auth/register` | POST |
 | `/auth/login` | POST |
+| `/me/profile` | PATCH |
 | `/me/recovery-key` | POST |
 | `/auth/recover` | POST |
 | `/auth/activity` | POST |
@@ -63,6 +66,7 @@ flowchart LR
 | `/groups/{g}/members/{u}` | PATCH |
 | `/groups/{g}/invitations` | POST, GET |
 | `/invitations` | GET |
+| `/invitations/stream` | GET |
 | `/groups/{g}/invitations/{i}` | DELETE |
 | `/invitations/{i}/accept` | POST |
 | `/invitations/{i}/decline` | POST |
@@ -74,6 +78,9 @@ flowchart LR
 | `/events/{e}/collect` | POST |
 | `/events/{e}/contributions/me` | GET |
 | `/events/{e}/fortunes` | POST |
+| `/events/{e}/proposals/{p}/approve` | POST |
+| `/events/{e}/proposals/{p}/reject` | POST |
+| `/events/{e}/proposals/{p}` | DELETE |
 | `/events/{e}/fortunes/{f}` | PATCH, DELETE |
 | `/events/{e}/fill-builtin` | POST |
 | `/events/{e}/prepare` | POST |
@@ -90,10 +97,9 @@ flowchart LR
 | `/events/{e}/preparation` | GET |
 | `/events/{e}/fortunes/{f}/retry` | POST |
 | `/events/{e}/fortunes/{f}/preview` | GET |
-| `/events/{e}/archive/{f}/audio` | GET |
 | `/events/{e}/me/audio` | GET |
 
-Защитен GET /maintenance се извиква от Vercel Cron. Новите тегления записват личното копие чрез тригер в същата транзакция. При изтриване от историята draws.hidden_at запазва разпределението. След 90 дни се почиства приключилият повод с аудиото. Личният текст остава до изтриване.
+Vercel Cron извиква защитените GET /maintenance, /maintenance/audio-summer и /maintenance/audio-winter. При приключване спираме достъпа до аудиото и поставяме файловете в опашка за изтриване. При теглене тригер записва препратка към късмета в същата транзакция. При изтриване от историята draws.hidden_at запазва разпределението. При почистване на повода след 90 дни тригер запазва личния текст и общо заглавие за повода.
 
 ## Аватари и имена
 
@@ -101,6 +107,8 @@ flowchart LR
 
 ## Трапези и статистика
 
-За потребителите групата е трапеза, а всеки повод има своя баница. Само създателят управлява трапезата. Всеки активен член може да кани. При напускане заключваме трапезата, проверяваме ролята и прекратяваме членството, правата за добавяне и поканите в една транзакция. Пазим историята. От схема 0013 споделеният архив е достъпен само след края на публикувания повод и не разкрива получатели.
+Ролята зависи от членството на конкретната трапеза. Според пола в профила създателят е Чорбаджия или Чорбаджийка, а останалите са Гост или Гостенка. Всички могат да канят и да управляват трапезата. Само създателят премахва гости, избира режима на добавяне и решава кои предложения да приеме. При напускане отменяме чакащите предложения и покани на госта. Личната история остава. Споделеният архив показва текст и автор без получател.
+
+При промяна на покана PostgreSQL изпраща UUID на получателя след COMMIT. Един LISTEN на цикъл за асинхронно изпълнение обслужва абонатите. Защитеният SSE поток подава само сигнал за обновяване. Браузърът зарежда поканите през сесията. Връзката се подновява след 50 секунди. При прекъсване има резервна проверка на 20 секунди.
 
 Компонентът PageAnalytics използва Vercel Web Analytics само на публичния адрес. Приема само посещения на познати пътища, обобщава динамичните сегменти и премахва параметрите и фрагментите. Пропуска посещения с подробен външен адрес на препращащата страница. Не извикваме identify, group или track. При смяна на домейна прегледай разрешения адрес в PageAnalytics и тестовете.

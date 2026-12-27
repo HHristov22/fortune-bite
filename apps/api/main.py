@@ -13,6 +13,7 @@ from starlette.background import BackgroundTask
 from starlette.exceptions import HTTPException
 
 import audio
+import audio_lifecycle
 import auth
 import draws
 import events
@@ -31,7 +32,7 @@ from core import (
     local,
 )
 
-SUPPORTED_REVISIONS = {"0014", "0015"}
+SUPPORTED_REVISIONS = {"0019"}
 
 app = FastAPI(
     title="FortuneBite",
@@ -69,7 +70,14 @@ async def observe(request, call_next):
             and response.status_code < 300
             and request.url.path.startswith("/api/v1/events/")
             and request.url.path.endswith(
-                ("/prepare", "/fortunes", "/fill-builtin", "/retry", "/process")
+                (
+                    "/prepare",
+                    "/fortunes",
+                    "/fill-builtin",
+                    "/retry",
+                    "/process",
+                    "/approve",
+                )
             )
         )
     ):
@@ -164,13 +172,27 @@ def status():
         }
 
 
-@app.get("/api/v1/maintenance", include_in_schema=False)
-def maintenance(request: Request):
+def check_cron(request: Request):
     secret = env.get("CRON_SECRET", "")
     if len(secret) < 32 or not secrets.compare_digest(
         request.headers.get("authorization", "").encode(), ("Bearer " + secret).encode()
     ):
         fail(403, "forbidden", "Нямаш достъп.")
+
+
+@app.get("/api/v1/maintenance/audio-summer", include_in_schema=False)
+@app.get("/api/v1/maintenance/audio-winter", include_in_schema=False)
+def remove_expired_audio(request: Request):
+    check_cron(request)
+    with housekeeping.lease("expire-recordings") as acquired:
+        if not acquired:
+            return {"busy": True}
+        return {"deleted": audio_lifecycle.expire_recordings()}
+
+
+@app.get("/api/v1/maintenance", include_in_schema=False)
+def maintenance(request: Request):
+    check_cron(request)
     result = housekeeping.daily()
     return JSONResponse(result, status_code=503 if result.get("failed") else 200)
 
@@ -180,7 +202,7 @@ api = APIRouter(prefix="/api/v1", dependencies=[Depends(authenticate)])
 
 @api.post("/events/{e}/process", status_code=202)
 def process_audio(e: UUID, db: DB, user: User):
-    audio.host(db, e, user, lock=True)
+    audio.audio_member(db, e, user, lock=True)
     limit(db, "audio-kick:" + str(user["id"]), 30, 60)
     return {"scheduled": cloud}
 

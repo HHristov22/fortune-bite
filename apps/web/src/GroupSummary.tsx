@@ -22,16 +22,18 @@ export const kinds = {
   community: "Общност",
 };
 const symbols = { family: House, friends: HeartHandshake, community: Globe2 };
-export const roles = {
-  owner: "Чорбаджия",
-  member: "Другар",
-};
-export function Role({ role }: { role: Group["role"] }) {
+export function Role({
+  role,
+  label,
+}: {
+  role: Group["role"];
+  label: Group["role_label"];
+}) {
   const Symbol = role === "member" ? UserRound : Crown;
   return (
     <span className={"role-label " + role}>
       <Symbol />
-      {roles[role]}
+      {label}
     </span>
   );
 }
@@ -58,7 +60,7 @@ export function GroupSummary({ group: g }: { group: Group }) {
           <Kind />
           {kinds[g.kind]}
         </span>
-        <Role role={g.role} />
+        <Role role={g.role} label={g.role_label} />
       </div>
       <h2>{g.name}</h2>
       {event ? (
@@ -73,7 +75,7 @@ export function GroupSummary({ group: g }: { group: Group }) {
                   : event.pending
                     ? null
                     : event.failed
-                      ? "Още няма готови записи."
+                      ? "Баницата още не е готова."
                       : "Останаха само трохи!"
                 : "Баницата още не е поднесена."}
             </p>
@@ -86,9 +88,6 @@ export function GroupSummary({ group: g }: { group: Group }) {
                 Подготвяме още {event.pending}{" "}
                 {event.pending === 1 ? "парче" : "парчета"}.
               </p>
-            )}
-            {event.failed > 0 && g.role === "owner" && (
-              <p>Късмети без запис · {event.failed}</p>
             )}
           </div>
         </div>
@@ -117,7 +116,7 @@ export function GroupCounts({ base }: { base: string }) {
     <section className="card stack counts">
       <h2>
         <UsersRound />
-        Кой колко парчета взе?
+        Кой колко парчета е изял?
       </h2>
       {!!visible?.length && (
         <label>

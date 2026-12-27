@@ -16,7 +16,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 import audio_store as store
-from audio import MODEL_REVISION, fingerprint, invalidate, ready, sample_key, versions
+from audio import MODEL_REVISION, fingerprint, ready, sample_key, versions
+from audio_lifecycle import expire_recordings, flush_retired
 from core import engine
 
 
@@ -172,8 +173,8 @@ def samples(*, scheduled=False):
 
 
 WORKABLE = """g.archived_at IS NULL AND e.audio_mode='required'
- AND e.status IN ('preparing','ready','scheduled','open','closed')
- AND coalesce(e.purge_after,e.ends_at+interval '2160 hours','infinity')>clock_timestamp()"""
+ AND e.status IN ('preparing','ready','scheduled','open')
+ AND (e.ends_at IS NULL OR e.ends_at>clock_timestamp())"""
 
 
 def claim(db):
@@ -308,8 +309,16 @@ def once(*, background=False):
         error = Failure(type(exc).__name__)
     with Session(engine) as db, db.begin():
         saved = finish(db, job, key, ms, error)
+        if not saved and not error:
+            # The occasion may have closed while GlasLab was rendering.
+            db.execute(
+                text(
+                    "INSERT INTO retired_objects(object_key) VALUES(:key) ON CONFLICT DO NOTHING"
+                ),
+                {"key": key},
+            )
     if not saved and not error:
-        store.delete(key)
+        flush_retired()
     log(
         "synthesis",
         saved=saved,
@@ -322,53 +331,17 @@ def once(*, background=False):
 
 
 def purge():
-    # Keep object references until every delete succeeds. Interrupted runs can repeat safely.
+    expire_recordings()
     with engine.begin() as conn:
-        conn.execute(
+        removed = conn.execute(
             text("""
-            update events set status='closed',closed_at=ends_at,version=version+1,
-            purge_after=ends_at+interval '2160 hours'
-            where status in ('scheduled','open') and ends_at<=clock_timestamp()
-        """)
-        )
-        expired = conn.scalars(
-            text("""
-            select id from events where status='closed' and purge_after<=clock_timestamp()
-            order by purge_after limit 100
-        """)
-        ).all()
-    removed = failed = 0
-    for event_id in expired:
-        params = {"e": event_id}
-        with engine.begin() as conn:
-            if not conn.scalar(
-                text("""select id from events where id=:e and status='closed'
-                and purge_after<=clock_timestamp() for update skip locked"""),
-                params,
-            ):
-                continue
-            invalidate(conn, event_id)
-            keys = conn.scalars(
-                text("""select object_key from audio_assets where event_id=:e
-                    and object_key is not null"""),
-                params,
-            ).all()
-        try:
-            for key in keys:
-                store.delete(key)
-        except Exception as error:  # noqa: BLE001 - storage errors may include private URLs
-            failed += 1
-            log("purge_error", code=type(error).__name__)
-            continue
-        with engine.begin() as conn:
-            removed += conn.execute(
-                text("""delete from events where id=:e and status='closed'
-                and purge_after<=clock_timestamp()"""),
-                params,
-            ).rowcount
-    log("purge", removed=removed, failed=failed)
-    if failed:
-        raise RuntimeError("Incomplete purge. Check storage and retry.")
+            DELETE FROM events WHERE id IN (
+              SELECT id FROM events WHERE status='closed' AND purge_after<=clock_timestamp()
+              ORDER BY purge_after LIMIT 100 FOR UPDATE SKIP LOCKED
+            )
+            """)
+        ).rowcount
+    log("purge", removed=removed)
 
 
 def cleanup():
@@ -415,8 +388,12 @@ def main():
             "purge": purge,
             "metrics": metrics,
         }[command]()
+    next_cleanup = 0.0
     while True:
         try:
+            if time.monotonic() >= next_cleanup:
+                next_cleanup = time.monotonic() + 30
+                expire_recordings()
             if not once():
                 time.sleep(2)
         except Exception as exc:  # noqa: BLE001 - worker boundary must redact private errors

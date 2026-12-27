@@ -11,9 +11,14 @@ from sqlalchemy.exc import IntegrityError
 import core
 from migrations.versions import (
     account_recovery,
+    avatars,
+    inbox_notifications,
     membership,
+    moderation,
     passwords,
     prepare_simplification,
+    references,
+    registration,
     simplify_data,
     table_access,
 )
@@ -139,12 +144,71 @@ def test_existing_draws_and_memories_survive_replacing_lists():
             AND table_name IN ('groups','users','events','otp_challenges')""").scalar()
             == 0
         )
+        # A legacy, already purged memory must stay readable without guessing
+        # a table ID by name. New draws remain joined to the original piece.
+        conn.exec_driver_sql("""
+            INSERT INTO personal_fortunes(draw_id,recipient_id,event_id,event_title,group_name,display_text,drawn_at,source)
+            SELECT gen_random_uuid(),id,gen_random_uuid(),'Стар повод','Тест','преди',now(),'manual'
+            FROM users WHERE username='abc0001';
+            UPDATE users SET email=NULL WHERE username='def0002';
+        """)
+        with Operations.context(MigrationContext.configure(conn)):
+            for step in (
+                avatars,
+                registration,
+                inbox_notifications,
+                moderation,
+                references,
+            ):
+                step.upgrade()
+        assert (
+            conn.exec_driver_sql(
+                "select count(*) from users where email_verified"
+            ).scalar()
+            == 1
+        )
+        assert (
+            conn.exec_driver_sql(
+                "select count(*) from otp_challenges where code_digest='current' and revoked_at is null"
+            ).scalar()
+            == 1
+        )
+        assert (
+            conn.exec_driver_sql(
+                "select count(*) from archived_occasions where group_id is null and legacy_group_name='Тест'"
+            ).scalar()
+            == 1
+        )
+        assert (
+            conn.exec_driver_sql(
+                "select count(*) from personal_fortunes where fortune_id is not null and archived_text is null"
+            ).scalar()
+            == 1
+        )
+        assert (
+            conn.exec_driver_sql(
+                "select count(*) from fortunes where length(normalized_key)=64"
+            ).scalar()
+            == 2
+        )
         conn.exec_driver_sql("""
             INSERT INTO draws(event_id,user_id,fortune_id)
                 SELECT event_id,author_id,id FROM fortunes WHERE display_text='b';
-            DELETE FROM events;
         """)
+        with pytest.raises(IntegrityError), conn.begin_nested():
+            conn.exec_driver_sql("UPDATE fortunes SET display_text='modified'")
+        conn.exec_driver_sql("DELETE FROM events")
         assert conn.exec_driver_sql("select count(*) from draws").scalar() == 0
+        assert {
+            r[0]
+            for r in conn.exec_driver_sql("select archived_text from personal_fortunes")
+        } == {"a", "b", "преди"}
         assert (
-            conn.exec_driver_sql("select count(*) from personal_fortunes").scalar() == 2
+            conn.exec_driver_sql("select count(*) from archived_occasions").scalar()
+            == 2
+        )
+        conn.exec_driver_sql("DELETE FROM personal_fortunes")
+        assert (
+            conn.exec_driver_sql("select count(*) from archived_occasions").scalar()
+            == 0
         )

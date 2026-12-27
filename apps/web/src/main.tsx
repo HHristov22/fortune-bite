@@ -121,7 +121,6 @@ function App() {
       />
       <main key={pathname} className="content stack" tabIndex={-1}>
         {registered &&
-          !me.email &&
           (pathname === "/groups" || pathname === "/groups/join") && (
             <section role="status" className="card new-account">
               <div className="row spread">
@@ -132,44 +131,48 @@ function App() {
                 <Clipboard value={"@" + me.username} />
               </div>
               <Link className="link" to="/profile">
-                Запази ключ за възстановяване
+                Настройки на профила
               </Link>
             </section>
           )}
-        <Routes>
-          <Route
-            path="/groups"
-            element={
-              invitation ? (
-                <Navigate to="/groups/join" replace />
-              ) : (
-                <Dashboard />
-              )
-            }
-          />
-          <Route path="/groups/new" element={<SettingsForm />} />
-          <Route
-            path="/groups/join"
-            element={
-              <Join invitation={invitation} clearInvitation={setInvitation} />
-            }
-          />
-          <Route path="/groups/:groupId" element={<GroupPage />} />
-          <Route
-            path="/groups/:groupId/manage"
-            element={<GroupPage manage />}
-          />
-          <Route path="/groups/:groupId/events/new" element={<NewEvent />} />
-          <Route
-            path="/events/:eventId/manage"
-            element={<Manage userId={me.id} />}
-          />
-          <Route path="/events/:eventId" element={<EventPage />} />
-          <Route path="/profile" element={<ProfilePage me={me} />} />
-          <Route path="/history" element={<History />} />
-          <Route path="/invitations" element={<Inbox />} />
-          <Route path="*" element={<Navigate to="/groups" replace />} />
-        </Routes>
+        {(!me.email || !me.gender) && pathname !== "/profile" ? (
+          <Navigate to="/profile" replace />
+        ) : (
+          <Routes>
+            <Route
+              path="/groups"
+              element={
+                invitation ? (
+                  <Navigate to="/groups/join" replace />
+                ) : (
+                  <Dashboard />
+                )
+              }
+            />
+            <Route path="/groups/new" element={<SettingsForm />} />
+            <Route
+              path="/groups/join"
+              element={
+                <Join invitation={invitation} clearInvitation={setInvitation} />
+              }
+            />
+            <Route path="/groups/:groupId" element={<GroupPage />} />
+            <Route
+              path="/groups/:groupId/manage"
+              element={<GroupPage manage />}
+            />
+            <Route path="/groups/:groupId/events/new" element={<NewEvent />} />
+            <Route
+              path="/events/:eventId/manage"
+              element={<Manage userId={me.id} />}
+            />
+            <Route path="/events/:eventId" element={<EventPage />} />
+            <Route path="/profile" element={<ProfilePage me={me} />} />
+            <Route path="/history" element={<History />} />
+            <Route path="/invitations" element={<Inbox />} />
+            <Route path="*" element={<Navigate to="/groups" replace />} />
+          </Routes>
+        )}
       </main>
     </div>
   );

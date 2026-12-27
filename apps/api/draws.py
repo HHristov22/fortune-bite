@@ -62,11 +62,12 @@ class Personal(BaseModel):
 
 
 RESULT_SQL = """
-SELECT d.request_id,d.id AS draw_id,d.event_id,f.display_text,f.author_username,d.drawn_at,
+SELECT d.request_id,d.id AS draw_id,d.event_id,f.display_text,a.username AS author_username,d.drawn_at,
 CASE WHEN f.builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source,
-CASE WHEN e.audio_mode='required' THEN '/api/v1/events/' || e.id || '/me/audio?draw_id=' || d.id END AS audio_url,
+CASE WHEN e.audio_mode='required' AND e.status IN ('open','scheduled') AND e.ends_at>clock_timestamp() THEN '/api/v1/events/' || e.id || '/me/audio?draw_id=' || d.id END AS audio_url,
 e.title,g.name AS group_name,COALESCE(e.purge_after,e.ends_at+interval '2160 hours') AS available_until
 FROM draws d JOIN fortunes f ON f.event_id=d.event_id AND f.id=d.fortune_id
+LEFT JOIN users a ON a.id=f.author_id AND a.disabled_at IS NULL
 JOIN events e ON e.id=d.event_id JOIN groups g ON e.group_id=g.id
 JOIN memberships m ON m.group_id=g.id AND m.user_id=d.user_id
 WHERE d.user_id=:u AND d.hidden_at IS NULL AND m.status='active' AND g.archived_at IS NULL
@@ -94,18 +95,16 @@ def archive_access(db, e, u):
 
 @router.get("/events/{e}/archive")
 def archive(e: UUID, db: DB, user: User) -> list[ArchivedFortune]:
-    mode = archive_access(db, e, user["id"])
+    archive_access(db, e, user["id"])
     # Do not join draws. The same list includes both claimed and unclaimed texts.
     return (
         db.execute(
-            text("""SELECT f.display_text, f.author_username,
+            text("""SELECT f.display_text, u.username AS author_username,
           CASE WHEN f.builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source,
-          CASE WHEN :audio AND EXISTS (
-            SELECT FROM audio_assets a
-            WHERE a.event_id=f.event_id AND a.fortune_id=f.id AND a.status='ready'
-          ) THEN '/api/v1/events/' || f.event_id || '/archive/' || f.id || '/audio' END AS audio_url
-          FROM fortunes f WHERE f.event_id=:e ORDER BY f.id"""),
-            {"e": e, "audio": mode == "required"},
+          NULL::text AS audio_url
+          FROM fortunes f LEFT JOIN users u ON u.id=f.author_id AND u.disabled_at IS NULL
+          WHERE f.event_id=:e ORDER BY f.id"""),
+            {"e": e},
         )
         .mappings()
         .all()
@@ -118,31 +117,38 @@ def history(
     user: User,
     event: UUID | None = None,
     before: UUID | None = None,
+    draw: UUID | None = None,
     limit: int = Query(40, ge=1, le=100),
 ) -> list[History]:
     # An operational draw is optional. Only link back while access still exists.
     return (
         db.execute(
             text("""
-    SELECT p.draw_id,p.event_id,p.display_text,p.source,p.drawn_at,a.username AS author_username,
-      p.event_title AS title,p.group_name,
-      (g.id IS NOT NULL AND m.user_id IS NOT NULL AND d.id IS NOT NULL) AS accessible,
-      CASE WHEN g.id IS NOT NULL AND m.user_id IS NOT NULL AND d.id IS NOT NULL AND e.audio_mode='required'
-         THEN '/api/v1/events/' || e.id || '/me/audio?draw_id=' || d.id END AS audio_url,
-      CASE WHEN g.id IS NOT NULL AND m.user_id IS NOT NULL AND d.id IS NOT NULL AND e.audio_mode='required'
-         THEN coalesce(e.purge_after,e.ends_at+interval '2160 hours') END AS available_until
+    SELECT p.draw_id,p.event_id,coalesce(f.display_text,p.archived_text) AS display_text,
+      p.source,p.drawn_at,a.username AS author_username,
+      coalesce(e.title,o.title) AS title, coalesce(g.name,o.legacy_group_name,'Трапеза') AS group_name,
+      (g.archived_at IS NULL AND m.user_id IS NOT NULL AND d.id IS NOT NULL
+       AND coalesce(e.purge_after,e.ends_at+interval '2160 hours','infinity')>clock_timestamp()) AS accessible,
+      CASE WHEN g.archived_at IS NULL AND m.user_id IS NOT NULL AND d.id IS NOT NULL
+        AND e.audio_mode='required' AND e.status IN ('open','scheduled') AND e.ends_at>clock_timestamp()
+        THEN '/api/v1/events/' || e.id || '/me/audio?draw_id=' || d.id END AS audio_url,
+      CASE WHEN e.status IN ('open','scheduled') AND e.audio_mode='required' AND e.ends_at>clock_timestamp()
+        AND m.user_id IS NOT NULL AND g.archived_at IS NULL THEN e.ends_at END AS available_until
     FROM personal_fortunes p
+    LEFT JOIN fortunes f ON f.event_id=p.event_id AND f.id=p.fortune_id
+    LEFT JOIN archived_occasions o ON o.id=p.archive_id
     LEFT JOIN users a ON a.id=p.author_id AND a.disabled_at IS NULL
-    LEFT JOIN draws d ON d.id=p.draw_id AND d.hidden_at IS NULL
-    LEFT JOIN events e ON e.id=d.event_id AND coalesce(e.purge_after,e.ends_at+interval '2160 hours')>now()
-    LEFT JOIN groups g ON g.id=e.group_id AND g.archived_at IS NULL
+    LEFT JOIN draws d ON d.id=p.draw_id AND d.user_id=p.recipient_id AND d.hidden_at IS NULL
+    LEFT JOIN events e ON e.id=f.event_id
+    LEFT JOIN groups g ON g.id=coalesce(e.group_id,o.group_id)
     LEFT JOIN memberships m ON m.group_id=g.id AND m.user_id=p.recipient_id AND m.status='active'
     WHERE p.recipient_id=:u AND (CAST(:event AS uuid) IS NULL OR p.event_id=:event)
+      AND (CAST(:draw AS uuid) IS NULL OR p.draw_id=:draw)
       AND (CAST(:before AS uuid) IS NULL OR (p.drawn_at,p.draw_id)<(
           SELECT drawn_at,draw_id FROM personal_fortunes WHERE draw_id=:before AND recipient_id=:u))
     ORDER BY p.drawn_at DESC,p.draw_id DESC LIMIT :limit
     """),
-            dict(u=user["id"], event=event, before=before, limit=limit),
+            dict(u=user["id"], event=event, draw=draw, before=before, limit=limit),
         )
         .mappings()
         .all()

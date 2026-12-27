@@ -6,7 +6,7 @@
 |---|---|---|
 | API | APP_ENV, APP_ORIGIN | development, preview или production и точен origin без завършваща наклонена черта. В облака само HTTPS. |
 | Локална БД | POSTGRES_HOST, POSTGRES_PORT, POSTGRES_USER, POSTGRES_DB, POSTGRES_PASSWORD | От коренния .env за API и Compose |
-| Neon | DATABASE_URL, DATABASE_URL_UNPOOLED | TLS с sslmode=require или verify-full. Pooled адрес за API, директен само за Alembic. |
+| Neon | DATABASE_URL, DATABASE_URL_UNPOOLED | TLS с sslmode=require или verify-full. Pooled адрес за API, директен за Alembic и LISTEN за поканите. |
 | Защита | OTP_PEPPER, INVITE_PEPPER | Два независими случайни ключа от поне 32 байта за всяка среда |
 | Локална поща | MAIL_BACKEND, SMTP_HOST, SMTP_PORT, SMTP_FROM | mailpit, локален SMTP на 1025 |
 | Resend | MAIL_BACKEND, MAIL_FROM, RESEND_API_KEY, PREVIEW_RECIPIENTS | resend, проверен подател, ограничен ключ за изпращане. За Preview добави само разрешени адреси с малки букви, разделени със запетая без интервали. |
@@ -22,4 +22,4 @@ Vercel задава VERCEL и VERCEL_ENV. Не ги подменяй при пу
 
 ## Настройки от схема 0013 насам
 
-INVITE_PEPPER остава задължителен. OTP_PEPPER и пощенският доставчик обслужват възстановяването на старите профили с имейл. Регистрацията и входът работят и при недостъпна поща. Ключовете за възстановяване се издават в профила и не са променливи на средата.
+INVITE_PEPPER остава задължителен. OTP_PEPPER и пощенският доставчик обслужват потвърждаване на адрес и възстановяване на парола. Регистрацията и входът работят и при недостъпна поща. Ключовете за възстановяване се издават в профила и не са променливи на средата.

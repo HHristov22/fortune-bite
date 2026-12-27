@@ -1,0 +1,22 @@
+.signup .signup-email {
+  grid-column: 1 / -1;
+}
+.profile-card .profile-details {
+  display: grid;
+  gap: 0.25rem;
+  overflow-wrap: anywhere;
+}
+.profile-card .profile-handle strong,
+.account-summary p {
+  color: #075644;
+  font-weight: 750;
+}
+.profile-card .profile-handle strong {
+  font-size: 1.35rem;
+}
+.profile-card .profile-handle {
+  padding: 1rem;
+  border: 1px solid #c8dfcc;
+  background: #eef7ef;
+  border-radius: 1rem;
+}

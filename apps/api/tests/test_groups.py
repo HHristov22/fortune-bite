@@ -1,5 +1,6 @@
 """Integration tests with real transactions, isolated household and controlled identity."""
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from secrets import choice, randbelow
@@ -15,6 +16,7 @@ from sqlalchemy import text
 import core
 import draws
 import groups
+from inbox_stream import inbox_events, subscribe
 
 
 def race(*calls):
@@ -40,9 +42,13 @@ def household(*routers):
             )
             identities[actor] = dict(
                 conn.execute(
-                    text("""INSERT INTO users(email,first_name,middle_name,last_name,username,avatar_id)
-                VALUES(:email,'Тест','Примерен','Потребител',:username,12) RETURNING id,username"""),
-                    {"email": f"{uuid4()}@example.test", "username": name},
+                    text("""INSERT INTO users(email,first_name,middle_name,last_name,username,avatar_id,gender)
+                VALUES(:email,'Тест','Примерен','Потребител',:username,12,:gender) RETURNING id,username"""),
+                    {
+                        "email": f"{uuid4()}@example.test",
+                        "username": name,
+                        "gender": "female" if actor in ("maria", "yana") else "male",
+                    },
                 )
                 .mappings()
                 .one()
@@ -132,10 +138,10 @@ def test_private_invitations_and_roles(family):
     assert "code" not in owner.get(path).json()
     assert member.post("/groups/join", json={"code": group["code"]}).status_code == 200
     assert owner.get(path + "/audio-status").json()["ready"] == 0
-    assert member.get(path + "/audio-status").status_code == 403
+    assert member.get(path + "/audio-status").status_code == 200
     assert target.get(path + "/audio-status").status_code == 404
-    assert member.get(path + "/members").status_code == 403
-    assert member.patch(path, json={"name": "Чужда"}).status_code == 403
+    assert member.get(path + "/members").status_code == 200
+    assert member.patch(path, json={"name": "При приятели"}).status_code == 200
 
     def invite(name):
         return member.post(path + "/invitations", json={"username": name})
@@ -158,7 +164,7 @@ def test_private_invitations_and_roles(family):
     target_url = path + "/members/" + str(users["yana"]["id"])
     for action in ("promote", "demote", "transfer"):
         assert owner.patch(target_url, json={"action": action}).status_code == 422
-    assert target.patch(path, json={"name": "Семейство"}).status_code == 403
+    assert target.patch(path, json={"name": "Семейство"}).status_code == 200
     assert member.patch(target_url, json={"action": "remove"}).status_code == 403
     owner_url = path + "/members/" + str(users["maria"]["id"])
     assert owner.patch(owner_url, json={"action": "remove"}).status_code == 403
@@ -172,15 +178,25 @@ def test_code_limits_and_invite_race(family):
     owner, member, target = clients["maria"], clients["hristo"], clients["yana"]
     group = owner.post("/groups", json={"name": "Семейство"}).json()
     path = "/groups/" + group["id"]
-    code = owner.post(path + "/codes", json={"max_uses": 1}).json()
+    for options in ({"max_uses": 1}, {"expires_in_days": 7}):
+        assert owner.post(path + "/codes", json=options).status_code == 422
+    code = owner.post(path + "/codes").json()
 
     def join(client, token):
         return client.post("/groups/join", json={"code": token})
 
     assert join(member, code["code"]).status_code == 200
     assert join(member, code["code"]).status_code == 200
-    assert join(target, code["code"]).status_code == 409
-    assert owner.get(path + "/codes").json()[0]["uses"] == 1
+    guest = clients["guest"]
+    assert join(guest, code["code"]).status_code == 200
+    with core.engine.connect() as conn:
+        assert conn.execute(
+            text(
+                """select uses,max_uses,expires_at-created_at=interval '24 hours' from invites where id=:id"""
+            ),
+            {"id": code["id"]},
+        ).one() == (2, None, True)
+    assert guest.delete(path + "/membership").is_success
     assert owner.delete(path + "/codes/" + code["id"]).status_code == 204
     assert join(member, code["code"]).status_code == 409
     expired = owner.post(path + "/codes", json={}).json()
@@ -217,7 +233,7 @@ def test_member_identity_visible_only_in_active_group(family):
     keys = {"username", "first_name", "last_name", "avatar_id"}
     for viewer, route, extra in [
         (member, "/counts", {"draw_count"}),
-        (owner, "/members", {"id", "role"}),
+        (owner, "/members", {"id", "role", "role_label"}),
     ]:
         rows = viewer.get(path + route).json()
         assert len(rows) == 2
@@ -258,7 +274,7 @@ def test_named_voice_selection():
         )
 
 
-def test_any_member_can_invite_but_cannot_manage_others_codes(family):
+def test_codes_are_shared_but_named_invites_are_private(family):
     clients, users = family
     owner, member, guest, outsider = (
         clients[i] for i in ("maria", "hristo", "yana", "outsider")
@@ -269,19 +285,19 @@ def test_any_member_can_invite_but_cannot_manage_others_codes(family):
     assert outsider.post(codes, json={}).status_code == 404
     assert outsider.get(codes).status_code == 404
     assert member.post("/groups/join", json={"code": group["code"]}).is_success
-    assert member.get(codes).json() == []
+    assert len(member.get(codes).json()) == 1
     issued = member.post(codes, json={}).json()
     token = codes + "/" + issued["id"]
     assert guest.post("/groups/join", json={"code": issued["code"]}).is_success
-    assert guest.get(codes).json() == []
-    assert guest.delete(token).status_code == 404
+    assert len(guest.get(codes).json()) == 2
+    assert outsider.delete(token).status_code == 404
     issued_codes = member.get(codes).json()
-    assert len(issued_codes) == 1
+    assert len(issued_codes) == 2
     assert issued_codes[0]["id"] == issued["id"]
     assert issued_codes[0]["created_by"] == users["hristo"]["username"]
     assert "code" not in issued_codes[0] and "code_digest" not in issued_codes[0]
     assert len(owner.get(codes).json()) == 2
-    assert member.delete(token).status_code == 204
+    assert guest.delete(token).status_code == 204
     assert (
         outsider.post("/groups/join", json={"code": issued["code"]}).status_code == 409
     )
@@ -293,11 +309,12 @@ def test_any_member_can_invite_but_cannot_manage_others_codes(family):
     ).json()
     assert member.get(sent).json() == []
     assert member.delete(sent + "/" + invitation["id"]).status_code == 404
-    assert len(owner.get(sent).json()) == 1
+    assert owner.get(sent).json() == []
+    assert owner.delete(sent + "/" + invitation["id"]).status_code == 404
     assert guest.delete(sent + "/" + invitation["id"]).status_code == 204
 
 
-def test_only_owner_can_archive_and_restore(family):
+def test_only_active_members_can_archive_and_restore(family):
     clients, users = family
     owner, member, guest = (clients[i] for i in ("maria", "yana", "guest"))
     group = owner.post("/groups", json={"name": "Трапеза"}).json()
@@ -308,15 +325,24 @@ def test_only_owner_can_archive_and_restore(family):
     ).is_success
     code = member.post(path + "/codes", json={}).json()["code"]
     assert len(guest.get("/invitations").json()) == 1
-    assert member.post(path + "/archive").status_code == 403
-    assert owner.post(path + "/archive").status_code == 204
+    former = clients["hristo"]
+    assert former.post("/groups/join", json={"code": group["code"]}).is_success
+    assert former.delete(path + "/membership").is_success
+    assert former.post(path + "/archive").status_code == 404
+    assert guest.post(path + "/archive").status_code == 404
+    assert member.post(path + "/archive").status_code == 204
     assert member.get(path).status_code == 404
     assert member.post(path + "/codes", json={}).status_code == 404
     assert not guest.get("/invitations").json()
     assert not owner.get("/groups").json()
-    assert not member.get("/groups/archived").json()
+    assert not former.get("/groups/archived").json()
+    assert not guest.get("/groups/archived").json()
+    assert member.get("/groups/archived").json()[0]["id"] == group["id"]
     assert owner.get("/groups/archived").json()[0]["id"] == group["id"]
-    assert member.post(path + "/restore").status_code == 404
+    assert former.post(path + "/restore").status_code == 404
+    assert guest.post(path + "/restore").status_code == 404
+    assert member.post(path + "/restore").is_success
+    assert owner.post(path + "/archive").is_success
     assert owner.post(path + "/restore").is_success
     assert member.get(path).is_success
     assert not guest.get("/invitations").json()
@@ -372,7 +398,7 @@ def test_active_group_counts_and_reentry(family, depart):
         )
         params["f"] = conn.scalar(
             text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
-          VALUES(:e,:g,:host,'Успех','Успех','успех') RETURNING id"""),
+          VALUES(:e,:g,:host,'Успех','Успех',encode(sha256(convert_to('успех','UTF8')),'hex')) RETURNING id"""),
             params,
         )
         conn.execute(
@@ -383,7 +409,8 @@ def test_active_group_counts_and_reentry(family, depart):
         )
         conn.execute(
             text(
-                "INSERT INTO event_writers(event_id,user_id,group_id) VALUES(:e,:participant,:g)"
+                """INSERT INTO fortune_proposals(event_id,user_id,group_id,display_text,normalized_key)
+                VALUES(:e,:participant,:g,'Късмет',encode(sha256(convert_to('късмет','UTF8')),'hex'))"""
             ),
             params,
         )
@@ -417,5 +444,100 @@ def test_active_group_counts_and_reentry(family, depart):
     assert sorted(r["draw_count"] for r in member.get(scoped).json()) == [0, 0, 1]
     with core.engine.connect() as conn:
         assert not conn.scalar(
-            text("SELECT count(*) FROM event_writers WHERE event_id=:e"), params
+            text("SELECT count(*) FROM fortune_proposals WHERE event_id=:e"), params
         )
+
+
+def test_role_label_depends_on_table_and_current_profile(family):
+    clients, users = family
+    female, male = clients["maria"], clients["hristo"]
+    for host, guest, owner_label, member_label in [
+        (female, male, "Чорбаджийка", "Гост"),
+        (male, female, "Чорбаджия", "Гостенка"),
+    ]:
+        group = host.post("/groups", json={"name": "Обща маса"}).json()
+        path = "/groups/" + group["id"]
+        assert group["role_label"] == owner_label
+        assert guest.post("/groups/join", json={"code": group["code"]}).is_success
+        assert guest.get(path).json()["role_label"] == member_label
+        assert {m["role_label"] for m in guest.get(path + "/members").json()} == {
+            owner_label,
+            member_label,
+        }
+    with core.engine.begin() as conn:
+        conn.execute(
+            text("update users set gender='male' where id=:u"),
+            {"u": users["maria"]["id"]},
+        )
+    assert {g["role_label"] for g in female.get("/groups").json()} == {
+        "Чорбаджия",
+        "Гост",
+    }
+
+
+def test_shared_invite_rate_limit_and_expiry(family):
+    clients, users = family
+    host = clients["maria"]
+    group = host.post("/groups", json={"name": "24 часа"}).json()
+    path = "/groups/" + group["id"]
+    invitation = host.post(
+        path + "/invitations", json={"username": users["hristo"]["username"]}
+    ).json()
+    with core.engine.connect() as conn:
+        assert conn.scalar(
+            text(
+                """select expires_at-created_at=interval '24 hours' from personal_invites where id=:i"""
+            ),
+            {"i": invitation["id"]},
+        )
+    for _ in range(13):
+        assert host.post(path + "/codes").status_code == 201
+    blocked = host.post(
+        path + "/invitations", json={"username": users["yana"]["username"]}
+    )
+    assert blocked.status_code == 429
+    assert 0 < int(blocked.headers["retry-after"]) <= 60
+    assert host.post(path + "/codes").status_code == 429
+    assert clients["yana"].get("/invitations").json() == []
+
+
+def test_realtime_hints_only_reach_recipient_after_commit(family):
+    clients, users = family
+    host = clients["maria"]
+    path = (
+        "/groups/"
+        + host.post("/groups", json={"name": "Събиране"}).json()["id"]
+        + "/invitations"
+    )
+    recipient = users["hristo"]
+
+    async def verify():
+        async with subscribe(str(users["yana"]["id"])) as (hub, unrelated):
+            updates = inbox_events(str(recipient["id"]))
+            try:
+                assert "data: sync" in await asyncio.wait_for(anext(updates), 5)
+                assert not hub.closed
+                # No commit means no notification.
+                with core.engine.connect() as conn:
+                    conn.execute(
+                        text("select pg_notify('fortunebite_inbox',:u)"),
+                        {"u": str(users["yana"]["id"])},
+                    )
+                result = await asyncio.to_thread(
+                    host.post, path, json={"username": recipient["username"]}
+                )
+                assert result.status_code == 201
+                assert await asyncio.wait_for(anext(updates), 3) == "data: sync\n\n"
+                assert not unrelated.is_set()
+                assert (
+                    await asyncio.to_thread(
+                        host.delete, path + "/" + result.json()["id"]
+                    )
+                ).is_success
+                assert await asyncio.wait_for(anext(updates), 3) == "data: sync\n\n"
+                assert not unrelated.is_set()
+            finally:
+                await updates.aclose()
+        assert hub.task.done()
+
+    asyncio.run(verify())

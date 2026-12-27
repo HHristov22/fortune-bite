@@ -1,4 +1,4 @@
--- Run as one read-only query on schemas 0013–0015. Return counts only.
+-- Run as one read-only query on schema 0019. Return counts only.
 WITH owners AS (
     SELECT g.id, g.archived_at,
            count(*) FILTER (WHERE m.role='owner' AND u.disabled_at IS NULL) AS owners,
@@ -15,16 +15,16 @@ WHERE owners<>1 AND (archived_at IS NULL OR members>0)
 UNION ALL SELECT 'empty_archives', count(*) FROM owners WHERE archived_at IS NOT NULL AND members=0
 UNION ALL SELECT 'invalid_active_members', count(*) FROM memberships m JOIN users u ON u.id=m.user_id
 WHERE m.status='active' AND u.disabled_at IS NOT NULL
-UNION ALL SELECT 'stale_writer_permissions', count(*) FROM event_writers w
-JOIN events e ON e.id=w.event_id JOIN memberships m ON m.group_id=w.group_id AND m.user_id=w.user_id
-WHERE e.writer_mode<>'selected' OR m.status<>'active'
+UNION ALL SELECT 'stale_proposals', count(*) FROM fortune_proposals w
+JOIN memberships m ON m.group_id=w.group_id AND m.user_id=w.user_id
+WHERE m.status<>'active'
 UNION ALL SELECT 'wrong_capacity', count(*) FROM sizes WHERE n>200 OR target_count<>greatest(1,n)
 UNION ALL SELECT 'missing_or_mismatched_copies', count(*) FROM draws d
 JOIN users u ON u.id=d.user_id JOIN fortunes f ON f.id=d.fortune_id
 LEFT JOIN personal_fortunes p ON p.draw_id=d.id
 WHERE d.hidden_at IS NULL AND u.disabled_at IS NULL
 AND (p.draw_id IS NULL OR p.recipient_id<>d.user_id OR p.event_id<>d.event_id
-     OR p.display_text<>f.display_text OR p.drawn_at<>d.drawn_at)
+     OR p.fortune_id IS DISTINCT FROM f.id OR p.drawn_at<>d.drawn_at)
 UNION ALL SELECT 'unexpected_retained_copies', count(*) FROM personal_fortunes p
 JOIN users u ON u.id=p.recipient_id LEFT JOIN users a ON a.id=p.author_id
 LEFT JOIN draws d ON d.id=p.draw_id
@@ -37,6 +37,8 @@ UNION ALL SELECT 'unpublished_over_90_days', count(*) FROM events
 WHERE status IN ('draft','collecting','preparing','ready') AND created_at<now()-interval '90 days'
 UNION ALL SELECT 'past_purge_deadline', count(*) FROM events
 WHERE status IN ('scheduled','open','closed') AND coalesce(purge_after,ends_at+interval '2160 hours')<=now()
+UNION ALL SELECT 'expired_audio', count(*) FROM audio_assets a JOIN events e ON e.id=a.event_id
+WHERE e.status='closed' OR e.ends_at<=now()
 UNION ALL SELECT 'failed_jobs', count(*) FROM jobs WHERE status='failed'
 UNION ALL SELECT 'objects_waiting_over_24h', count(*) FROM retired_objects WHERE queued_at<now()-interval '24 hours'
 UNION ALL SELECT 'partial_maintenance_failure', count(*) FROM maintenance_runs

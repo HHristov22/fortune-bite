@@ -119,7 +119,7 @@ def session_user(request: Request, db: DB):
         return None
     row = (
         db.execute(
-            text("""SELECT u.id, u.username, u.avatar_id, u.email,u.first_name,u.middle_name,u.last_name,
+            text("""SELECT u.id, u.username, u.avatar_id, u.email, u.gender, u.email_verified, u.first_name,u.middle_name,u.last_name,
         s.id AS session_id, s.csrf_digest
         FROM sessions s JOIN users u ON u.id=s.user_id
         WHERE token_digest=:token AND s.revoked_at IS NULL AND u.disabled_at IS NULL
@@ -190,7 +190,16 @@ def authenticate(request: Request, db: DB):
 def current_user(request: Request):
     if not request.state.user:
         fail(401, "unauthorized", "Влез в профила си.")
-    return request.state.user
+    user = request.state.user
+    # A legacy account may still read its data and update its profile.
+    if (
+        (not user["email"] or not user["gender"])
+        and request.method not in {"GET", "HEAD", "OPTIONS"}
+        and request.url.path.removeprefix("/api/v1/").partition("/")[0]
+        not in {"auth", "me"}
+    ):
+        fail(403, "profile_incomplete", "Попълни имейла и пола си в профила.")
+    return user
 
 
 User = Annotated[dict, Depends(current_user)]

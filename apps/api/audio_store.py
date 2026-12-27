@@ -75,6 +75,16 @@ def delete(key):
         client.delete_object(**args)
 
 
+def delete_many(keys):
+    """Report only confirmed deletions. Missing keys are safe to delete again."""
+    client, bucket = remote()
+    response = client.delete_objects(
+        Bucket=bucket, Delete={"Objects": [{"Key": PREFIX + key} for key in keys]}
+    )
+    confirmed = {item["Key"] for item in response.get("Deleted", [])}
+    return [key for key in keys if PREFIX + key in confirmed]
+
+
 def objects():
     if local():
         if directory().exists():

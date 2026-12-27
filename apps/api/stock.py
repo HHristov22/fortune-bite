@@ -20,7 +20,7 @@ SELECT count(*) AS added,
        count(*) FILTER (WHERE NOT drawn AND NOT playable AND failed) AS failed
 FROM (
     SELECT f.builtin_id, {DRAWN} AS drawn,
-       (e.audio_mode='text_only' OR {RECORDED}) AS playable,
+       (e.status='closed' OR e.ends_at<=clock_timestamp() OR e.audio_mode='text_only' OR {RECORDED}) AS playable,
        EXISTS (SELECT FROM audio_assets a WHERE a.event_id=f.event_id
            AND a.fortune_id=f.id AND a.status='failed') AS failed
     FROM fortunes f WHERE f.event_id=e.id

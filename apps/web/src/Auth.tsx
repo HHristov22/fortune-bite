@@ -19,6 +19,8 @@ const schema = z.object({
   first_name: name.optional(),
   middle_name: name.optional(),
   last_name: name.optional(),
+  email: z.string().trim().email("Въведи валиден имейл.").max(254).optional(),
+  gender: z.enum(["male", "female"]).optional(),
   identifier: z
     .string()
     .trim()
@@ -51,7 +53,7 @@ export function Auth({
   } = useForm<z.infer<typeof schema>>({ resolver: zodResolver(schema) });
   const [error, setError] = useState<Error>();
   const [recover, setRecover] = useState(false);
-  const [legacy, setLegacy] = useState(false);
+  const [byEmail, setByEmail] = useState(false);
   const [avatarId, setAvatarId] = useState<number>();
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
@@ -84,7 +86,7 @@ export function Auth({
     popup
       .querySelector<HTMLInputElement>("input")
       ?.focus({ preventScroll: true });
-  }, [legacy, recover]);
+  }, [byEmail, recover]);
   function beginRequest() {
     request.current?.abort();
     request.current = new AbortController();
@@ -151,11 +153,12 @@ export function Auth({
           <X />
         </button>
       </div>
-      {legacy ? (
+      {byEmail ? (
         <Recovery
+          byKey={() => setByEmail(false)}
           initial={getValues("identifier")}
           back={() => {
-            setLegacy(false);
+            setByEmail(false);
             setRecover(false);
           }}
         />
@@ -163,29 +166,64 @@ export function Auth({
         <KeyRecovery
           initial={getValues("identifier")}
           back={() => setRecover(false)}
-          legacy={() => setLegacy(true)}
+          byEmail={() => setByEmail(true)}
         />
       ) : (
         <form className="stack card" onSubmit={submit}>
           <fieldset className="auth-inputs" disabled={isSubmitting}>
             <div className="auth-fields">
               {signup ? (
-                fields.map(([key, label, auto]) => (
-                  <label key={key}>
-                    {label}
-                    <input
-                      {...register(key)}
+                <>
+                  {fields.map(([key, label, auto]) => (
+                    <label key={key}>
+                      {label}
+                      <input
+                        {...register(key)}
+                        required
+                        autoComplete={auto}
+                        aria-invalid={Boolean(errors[key])}
+                      />
+                      {errors[key] && (
+                        <span className="error" role="alert">
+                          {errors[key].message}
+                        </span>
+                      )}
+                    </label>
+                  ))}
+                  <label>
+                    Пол
+                    <select
+                      aria-label="Пол"
                       required
-                      autoComplete={auto}
-                      aria-invalid={Boolean(errors[key])}
+                      defaultValue=""
+                      {...register("gender")}
+                    >
+                      <option disabled value="">
+                        Избери
+                      </option>
+                      <option value="female">Жена</option>
+                      <option value="male">Мъж</option>
+                    </select>
+                  </label>
+                  <label className="signup-email">
+                    Имейл
+                    <input
+                      type="email"
+                      autoComplete="email"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      required
+                      maxLength={254}
+                      aria-invalid={Boolean(errors.email)}
+                      {...register("email")}
                     />
-                    {errors[key] && (
+                    {errors.email && (
                       <span className="error" role="alert">
-                        {errors[key].message}
+                        {errors.email.message}
                       </span>
                     )}
                   </label>
-                ))
+                </>
               ) : (
                 <label>
                   Потребителско име или имейл
@@ -195,7 +233,7 @@ export function Auth({
                     autoCapitalize="none"
                     spellCheck={false}
                     {...register("identifier")}
-                    placeholder="@hrh2212 или name@example.com"
+                    placeholder="@hrh.... или name@example.com"
                     autoCorrect="off"
                     maxLength={254}
                   />
@@ -213,10 +251,7 @@ export function Auth({
                 aria-describedby={signup ? "password-hint" : undefined}
               />
               {signup ? (
-                <p id="password-hint">
-                  Поне 8 знака. Ще получиш потребителско име веднага след
-                  регистрацията.
-                </p>
+                <p id="password-hint">Поне 8 знака.</p>
               ) : (
                 <button
                   className="quiet justify-self-end"
@@ -224,7 +259,7 @@ export function Auth({
                   disabled={isSubmitting}
                   onClick={() => {
                     setError(undefined);
-                    setLegacy(Boolean(emailInput(getValues("identifier"))));
+                    setByEmail(Boolean(emailInput(getValues("identifier"))));
                     setRecover(true);
                   }}
                 >
@@ -264,11 +299,11 @@ export function Auth({
 function KeyRecovery({
   initial,
   back,
-  legacy,
+  byEmail,
 }: {
   initial?: string;
   back: () => void;
-  legacy: () => void;
+  byEmail: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error>();
@@ -309,7 +344,7 @@ function KeyRecovery({
           autoComplete="username"
           required
           autoCapitalize="none"
-          defaultValue={initial}
+          defaultValue={emailInput(initial) ? "" : initial}
         />
       </label>
       <label>
@@ -337,9 +372,9 @@ function KeyRecovery({
         disabled={busy}
         type="button"
         className="secondary"
-        onClick={legacy}
+        onClick={byEmail}
       >
-        Регистрирах се с имейл
+        Имам потвърден имейл
       </button>
       <button disabled={busy} type="button" className="quiet" onClick={back}>
         Обратно към входа
@@ -348,7 +383,15 @@ function KeyRecovery({
   );
 }
 
-function Recovery({ back, initial }: { back: () => void; initial?: string }) {
+function Recovery({
+  back,
+  initial,
+  byKey,
+}: {
+  back: () => void;
+  initial?: string;
+  byKey: () => void;
+}) {
   const [address, setAddress] = useState(() => emailInput(initial));
   const [challenge, setChallenge] = useState<Challenge>();
   const [busy, setBusy] = useState(false);
@@ -411,7 +454,7 @@ function Recovery({ back, initial }: { back: () => void; initial?: string }) {
     >
       {!challenge ? (
         <>
-          <p>Въведи имейла, с който си се регистрирал.</p>
+          <p>Въведи потвърдения имейл от профила си.</p>
           <label>
             Имейл
             <input
@@ -426,7 +469,7 @@ function Recovery({ back, initial }: { back: () => void; initial?: string }) {
       ) : (
         <>
           <p>
-            Ако има профил с адрес <strong>{address}</strong>, ще получиш код.
+            Ако адресът <strong>{address}</strong> е потвърден, ще получиш код.
             Той важи {Math.ceil(challenge.expires_in / 60)} минути.
           </p>
           <label key={challenge.challenge_id}>
@@ -455,6 +498,14 @@ function Recovery({ back, initial }: { back: () => void; initial?: string }) {
       <Feedback error={error} />
       <button disabled={busy}>
         {busy ? "Момент…" : challenge ? "Запази и влез" : "Изпрати код"}
+      </button>
+      <button
+        disabled={busy}
+        type="button"
+        className="secondary"
+        onClick={byKey}
+      >
+        Имам ключ за възстановяване
       </button>
       {challenge && (
         <button

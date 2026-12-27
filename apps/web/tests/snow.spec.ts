@@ -25,6 +25,8 @@ test("snow responds to pointer, dialog navigation and reduced motion", async ({
   await snap(page, "signup-wide");
   for (const label of ["Собствено име", "Бащино име", "Фамилия"])
     await page.getByLabel(label).fill("Иван");
+  await page.getByLabel("Имейл", { exact: true }).fill("ivan@example.test");
+  await page.getByLabel("Пол", { exact: true }).selectOption("male");
   await page.getByLabel("Парола", { exact: true }).fill("abcdefgh");
   await button(page, "Създай акаунт").click();
   await expect(page.getByText("Избери аватар.")).toBeVisible();

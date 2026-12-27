@@ -1,5 +1,6 @@
 """Run 'uv run python -m catalog' from apps/api after migrations."""
 
+import hashlib
 import json
 from pathlib import Path
 from unicodedata import normalize
@@ -13,7 +14,8 @@ NAMESPACE = UUID("ed230fce-ee2d-44c2-953d-b5cb22b82f08")
 
 
 def canonical(value: str) -> str:
-    return " ".join(normalize("NFC", value).split()).casefold()
+    normalized = " ".join(normalize("NFC", value).split()).casefold()
+    return hashlib.sha256(normalized.encode()).hexdigest()
 
 
 def import_catalog(conn):

@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { account, button, link, snap } from "./helpers";
 
-test("a host can invite just one writer, revoke writing, and reopen to all", async ({
+test("moderated guest suggestions require approval, and open mode adds directly", async ({
   browser,
 }) => {
   const host = await browser.newPage({ viewport: { width: 390, height: 840 } });
@@ -22,58 +22,66 @@ test("a host can invite just one writer, revoke writing, and reopen to all", asy
   await link(host, "Нова баница").click();
   await host.getByLabel("За какъв повод?").fill("Нова година");
   await host.getByLabel("Как да поднесем късметите?").selectOption("text_only");
-  const policy = host.getByLabel("Кой добавя късмети?");
-  await expect(policy).toHaveValue("self");
-  await policy.selectOption("selected");
-  await expect(button(host, "Започни да събираш късмети")).toBeDisabled();
-  await host
-    .locator("fieldset")
-    .filter({ has: policy })
-    .getByRole("checkbox", { name: /Яна Николова/ })
-    .check();
+  const policy = host.getByLabel("Как да добавяме късмети?");
+  await expect(policy).toHaveValue("review");
   await button(host, "Започни да събираш късмети").click();
-  const manage = host.getByRole("button", { name: /Кой добавя/ });
-  await expect(manage).toContainText("Избрани хора");
-  await expect(button(host, "Добави късмети")).toHaveCount(0);
+  await expect(button(host, "С моето одобрение")).toBeVisible();
   await writer.bringToFront();
   await writer.reload();
   await link(writer, "Отвори").click();
-  await button(writer, "Добави късмети").click();
-  await button(writer, "Напиши късмет").click();
+  await expect(link(writer, "Управление")).toBeVisible();
+  await expect(button(writer, "Добави късмети")).toHaveCount(0);
+  await button(writer, "Предложи късмет").click();
   await writer.getByLabel("Текст на късмета").fill("Смях и слънце!");
-  await button(writer, "Добави късмет").click();
-  await expect(
-    writer.getByText("Смях и слънце!", { exact: true }),
-  ).toBeVisible();
-  await expect(button(writer, "Редактирай")).toBeVisible();
-  await expect(host.getByText("Смях и слънце!", { exact: true })).toBeVisible({
-    timeout: 8000,
-  });
+  await button(writer, "Изпрати за одобрение").click();
+  await expect(writer.getByText("Чакат одобрение · 1")).toBeVisible();
+  await expect(writer.getByText("Добавени късмети · 0")).toBeVisible();
+  await expect(button(writer, "Одобри")).toHaveCount(0);
+  await snap(writer, "proposal");
   await host.bringToFront();
-  await manage.click();
-  await policy.selectOption("self");
-  await button(host, "Запази избора").click();
-  await expect(button(host, "Добави късмети")).toBeVisible();
+  await expect(host.getByText("За одобрение · 1")).toBeVisible({
+    timeout: 10000,
+  });
+  await snap(host, "approval");
+  await button(host, "Одобри").click();
+  await expect(host.getByText("Добавени късмети · 1")).toBeVisible();
+  await expect(host.getByText("За одобрение · 1")).toHaveCount(0);
   await writer.bringToFront();
   await writer.reload();
   await expect(
     writer.getByText("Смях и слънце!", { exact: true }),
   ).toBeVisible();
-  await expect(button(writer, "Добави късмети")).toHaveCount(0);
   await expect(button(writer, "Редактирай")).toHaveCount(0);
+  await button(writer, "Предложи късмет").click();
+  await writer.getByLabel("Текст на късмета").fill("Изненада!");
+  await button(writer, "Изпрати за одобрение").click();
+  await expect(writer.getByText("Чакат одобрение · 1")).toBeVisible();
   await host.bringToFront();
-  await manage.click();
+  await host.reload();
+  await expect(button(host, "Откажи")).toBeVisible({ timeout: 10000 });
+  await button(host, "Откажи").click();
+  await expect(host.getByText("Изненада!", { exact: true })).toHaveCount(0);
+  await button(host, "С моето одобрение").click();
   await policy.selectOption("all");
   await button(host, "Запази избора").click();
-  await expect(manage).toContainText("Всички на трапезата");
+  await expect(button(host, "Свободно добавяне")).toBeVisible();
   await writer.bringToFront();
   await writer.reload();
-  await expect(button(writer, "Добави късмети")).toBeVisible();
+  await button(writer, "Добави късмети").click();
+  await button(writer, "Напиши късмет").click();
+  await writer.getByLabel("Текст на късмета").fill("Късмет за всички!");
+  await button(writer, "Добави късмет").click();
+  await expect(writer.getByText("Добавени късмети · 2")).toBeVisible();
+  await link(writer, "Управление").click();
+  await expect(button(writer, "Свободно добавяне")).toHaveCount(0);
+  await button(writer, "Подготви баницата").click();
+  await button(writer, "Поднеси сега").click();
+  await expect(link(writer, "Към баницата")).toBeVisible();
   await writer.close();
   await host.close();
 });
 
-test("a late member can draw without permission to write", async ({
+test("a late guest can draw in review mode without approval", async ({
   browser,
 }) => {
   const host = await browser.newPage({ viewport: { width: 390, height: 840 } });
@@ -89,7 +97,9 @@ test("a late member can draw without permission to write", async ({
   await link(host, "Нова баница").click();
   await host.getByLabel("За какъв повод?").fill("Отворена баница");
   await host.getByLabel("Как да поднесем късметите?").selectOption("text_only");
-  await expect(host.getByLabel("Кой добавя късмети?")).toHaveValue("self");
+  await expect(host.getByLabel("Как да добавяме късмети?")).toHaveValue(
+    "review",
+  );
   await expect(host.getByText(/Кой тегли/)).toHaveCount(0);
   await expect(host.getByRole("checkbox")).toHaveCount(0);
   const edit = host.waitForRequest(
@@ -101,7 +111,7 @@ test("a late member can draw without permission to write", async ({
   await expect(host.getByText("Добавени късмети · 1")).toBeVisible();
   await button(host, "Подготви баницата").click();
   await button(host, "Поднеси сега").click();
-  await expect(host.getByText("Взеха си парче · 0 от 1")).toBeVisible();
+  await expect(host.getByText("Опитаха баницата · 0 от 1")).toBeVisible();
   await guest.bringToFront();
   await account(guest, ["Яна", "Петрова", "Николова"]);
   await link(guest, "Седни на трапезата").click();
@@ -109,13 +119,13 @@ test("a late member can draw without permission to write", async ({
   await button(guest, "Седни на трапезата").click();
   await link(guest, "Отвори").click();
   await expect(button(guest, "Вземи си парче")).toBeVisible();
-  await expect(button(guest, "Добави късмети")).toHaveCount(0);
+  await expect(button(guest, "Предложи късмет")).toBeVisible();
   await button(guest, "Вземи си парче").click();
   await expect(guest.locator("blockquote")).toBeVisible();
   const fortune = await guest.locator("blockquote").innerText();
   await host.bringToFront();
   await host.reload();
-  await expect(host.getByText("Взеха си парче · 1 от 2")).toBeVisible();
+  await expect(host.getByText("Опитаха баницата · 1 от 2")).toBeVisible();
   host.once("dialog", (dialog) => dialog.accept());
   await button(host, "Прибери баницата").click();
   await expect(host.locator("blockquote")).toHaveText(fortune);

@@ -68,7 +68,7 @@ test("three independent members", async ({ browser }) => {
     0,
   );
   await expect(member.getByRole("button", { name: "Премахни" })).toBeVisible();
-  await expect(m.getByText("Чорбаджия", { exact: true })).toBeVisible();
+  await expect(m.getByText("Чорбаджийка", { exact: true })).toBeVisible();
   await snap(m, "settings");
   await link(m, "Христови").click();
 
@@ -78,7 +78,7 @@ test("three independent members", async ({ browser }) => {
   await expect(
     m.getByText(/неподнесената баница остава заключена/),
   ).toBeVisible();
-  const notice = m.getByText(/Външна услуга озвучава/);
+  const notice = m.getByText(/За озвучаване изпращаме/);
   await expect(notice).toBeVisible();
   if (!audio) {
     await m.getByLabel("Как да поднесем късметите?").selectOption("text_only");
@@ -92,7 +92,7 @@ test("three independent members", async ({ browser }) => {
       'input[type="datetime-local"],input[type="time"],input[name="starts_at"]',
     ),
   ).toHaveCount(0);
-  await m.getByLabel("Кой добавя късмети?").selectOption("all");
+  await m.getByLabel("Как да добавяме късмети?").selectOption("all");
   for (const width of [360, 390, 768, 1024, 1440]) {
     await m.setViewportSize({ width, height: 860 });
     await snap(m, "draft" + width);
@@ -103,7 +103,7 @@ test("three independent members", async ({ browser }) => {
   await link(y, "Отвори").click();
   await expect(button(y, "Добави късмети")).toBeVisible();
   await expect(y.getByRole("textbox")).toHaveCount(0);
-  await expect(link(y, "Управление")).toHaveCount(0);
+  await expect(link(y, "Управление")).toBeVisible();
   await h.reload();
   await link(h, "Отвори").click();
   for (const [p, text] of [
@@ -144,7 +144,7 @@ test("three independent members", async ({ browser }) => {
   await expect(h.getByText("Баницата е на трапезата!")).toBeVisible();
   await snap(h, "active-groups");
   await h.getByRole("link", { name: /Христови/ }).click();
-  await expect(h.getByText("Другар", { exact: true })).toBeVisible();
+  await expect(h.getByText("Гост", { exact: true })).toBeVisible();
   await expect(link(h, "Отвори")).toBeVisible();
   await snap(h, "active-group");
   await link(h, "Отвори").click();
@@ -265,11 +265,11 @@ test("three independent members", async ({ browser }) => {
   await expect(h.getByLabel("Код за трапезата")).toHaveValue(otherCode);
   await expect(h).toHaveURL(/groups\/join$/);
   await button(h, "Седни на трапезата").click();
-  await expect(h.getByText("Другар", { exact: true })).toBeVisible();
-  await expect(link(h, "Настройки")).toHaveCount(0);
+  await expect(h.getByText("Гост", { exact: true })).toBeVisible();
+  await expect(link(h, "Настройки")).toBeVisible();
   await h.goto("/groups");
-  await expect(h.getByRole("link", { name: /Приятели.*Другар/ })).toBeVisible();
-  await expect(h.getByRole("link", { name: /Другар.*Христови/ })).toBeVisible();
+  await expect(h.getByRole("link", { name: /Приятели.*Гост/ })).toBeVisible();
+  await expect(h.getByRole("link", { name: /Гост.*Христови/ })).toBeVisible();
   await snap(h, "two-groups");
   await logout(h);
   await expect(link(h, "Вход")).toBeVisible();
@@ -278,7 +278,7 @@ test("three independent members", async ({ browser }) => {
   });
   await account(second, friend);
   await second.setViewportSize({ width: 1440, height: 950 });
-  await expect(second.getByText("Другар", { exact: true })).toHaveCount(2);
+  await expect(second.getByText("Гост", { exact: true })).toHaveCount(2);
   await snap(second, "two-groups-wide");
   await second.setViewportSize({ width: 768, height: 900 });
   await menu(second);
@@ -287,7 +287,7 @@ test("three independent members", async ({ browser }) => {
   await second.close();
   expect(results.size).toBe(3);
   await m.goto(manage);
-  await expect(m.getByText("Взеха си парче · 3 от 3")).toBeVisible();
+  await expect(m.getByText("Опитаха баницата · 3 от 3")).toBeVisible();
   m.once("dialog", (dialog) => dialog.accept());
   await button(m, "Прибери баницата").click();
   await expect(m.locator("blockquote")).toHaveCount(6);
@@ -295,11 +295,11 @@ test("three independent members", async ({ browser }) => {
   await expect(y.locator("blockquote")).toHaveCount(6);
   await expect(link(y, "Управление")).toHaveCount(0);
   await expect(button(y, "Още едно парче")).toHaveCount(0);
-  if (audio) {
-    await y.bringToFront();
-    await button(y, "Чуй късмета").first().click();
-    await expect(button(y, "Пауза")).toBeVisible();
-  }
+  await expect(y.locator("audio")).toHaveCount(0);
+  await y.goto("/history");
+  await expect(y.locator("blockquote")).toHaveCount(1);
+  await expect(y.locator("audio")).toHaveCount(0);
+  await expect(y.getByText(/90 дни/)).toHaveCount(0);
   await Promise.all([m, h, y].map((p) => p.close()));
 });
 
@@ -350,9 +350,9 @@ test("join after sign-in, archive, restore and invite as a member", async ({
   await expect(button(owner, "Предай домакинството")).toHaveCount(0);
   await expect(button(owner, "Архивирай трапезата")).toBeVisible();
   await guest.goto(groupUrl);
-  await expect(link(guest, "Настройки")).toHaveCount(0);
+  await expect(link(guest, "Настройки")).toBeVisible();
   await button(guest, "Покани гости").click();
-  await button(guest, "Създай нов код").click();
+  await button(guest, "Генерирай код").click();
   await expect(
     guest.getByRole("img", { name: "QR код за трапезата" }),
   ).toBeVisible();

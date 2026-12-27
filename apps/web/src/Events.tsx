@@ -1,6 +1,6 @@
 import type { components } from "./api/generated/types";
 import { lastDay } from "./time";
-import { Listen, AudioNotice, usePreparation, Recording } from "./Voice";
+import { AudioNotice, usePreparation, Recording } from "./Voice";
 import { Draw } from "./Draw";
 import { lazy, Suspense, useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { api, useAction, useData } from "./api";
 import { Back, Feedback, Modal } from "./ui";
-import { ChangeWriters } from "./Writers";
+import { ChangeWriters, Proposals } from "./Writers";
 
 const Draft = lazy(() => import("./Draft"));
 
@@ -53,7 +53,7 @@ function PastEvent({ event: e }: { event: Management | Mine }) {
           <h2>Късметите от баницата</h2>
           <Feedback error={archive.error} busy={archive.isPending} />
           {archive.data?.map((f, i) => (
-            <article key={f.audio_url ?? i} className="card stack">
+            <article key={i} className="card stack">
               <blockquote>{f.display_text}</blockquote>
               <div className="row spread">
                 <strong>
@@ -63,9 +63,6 @@ function PastEvent({ event: e }: { event: Management | Mine }) {
                       ? "От @" + f.author_username
                       : "Без подпис"}
                 </strong>
-                {f.audio_url && (
-                  <Listen url={f.audio_url} label="Чуй късмета" />
-                )}
               </div>
             </article>
           ))}
@@ -95,20 +92,14 @@ export function EventList({ base, host }: { base: string; host: boolean }) {
           <CalendarDays />
           Поводи
         </h2>
-        {host && (
-          <Link className="btn secondary" to={base + "/events/new"}>
-            <Plus />
-            Нова баница
-          </Link>
-        )}
+        <Link className="btn secondary" to={base + "/events/new"}>
+          <Plus />
+          Нова баница
+        </Link>
       </div>
       <Feedback error={events.error} busy={events.isPending} />
       {current?.length === 0 && (
-        <p>
-          {host
-            ? "Започни с нова баница за следващия празник."
-            : "Чакаме чорбаджията да приготви нова баница."}
-        </p>
+        <p>Започни с нова баница за следващия празник.</p>
       )}
       {current?.map((e) => (
         <EventCard key={e.id} event={e} host={host} />
@@ -164,7 +155,7 @@ function EventCard({ event: e, host }: { event: Celebration; host: boolean }) {
         )}
       </div>
       <div className="row">
-        {host && !e.read_only && (
+        {!e.read_only && (
           <Link className="btn secondary" to={"/events/" + e.id + "/manage"}>
             <Settings2 />
             Управление
@@ -192,24 +183,21 @@ export function NewEvent() {
     <>
       <Back to={base}>Към трапезата</Back>
       <h1>Нова баница</h1>
-      {group.role === "owner" ? (
-        <Suspense fallback={<Feedback busy />}>
-          <Draft
-            event={{
-              group_id: group.id,
-              writer_mode: "self",
-              writer_ids: [],
-              title: "",
-              ends_at: null,
-              audio_mode: "required",
-              voice_id: group.default_voice_id,
-              fortunes: [],
-            }}
-          />
-        </Suspense>
-      ) : (
-        <p>Само чорбаджията може да приготви нова баница.</p>
-      )}
+
+      <Suspense fallback={<Feedback busy />}>
+        <Draft
+          event={{
+            group_id: group.id,
+            writer_mode: "review",
+            is_owner: group.role === "owner",
+            title: "",
+            ends_at: null,
+            audio_mode: "required",
+            voice_id: group.default_voice_id,
+            fortunes: [],
+          }}
+        />
+      </Suspense>
     </>
   );
 }
@@ -239,6 +227,7 @@ function Counter({ event: e }: { event: Celebration }) {
 function AddFortunes({ event: e }: { event: Celebration }) {
   const [step, show] = useState<"choice" | "write" | "builtin">();
   const close = () => show(undefined);
+  const review = e.writer_mode === "review" && !e.is_owner;
   const base = "/events/" + e.id;
   const fill = useAction(
     (count: number) =>
@@ -256,9 +245,9 @@ function AddFortunes({ event: e }: { event: Celebration }) {
     return null;
   return (
     <>
-      <button onClick={() => show("choice")}>
+      <button onClick={() => show(review ? "write" : "choice")}>
         <Plus />
-        Добави късмети
+        {review ? "Предложи късмет" : "Добави късмети"}
       </button>
       {step && (
         <Modal
@@ -271,7 +260,7 @@ function AddFortunes({ event: e }: { event: Celebration }) {
           }
           onClose={close}
         >
-          {step === "choice" && (
+          {step === "choice" && !review && (
             <div className="stack">
               <button onClick={() => show("write")}>
                 <PencilLine />
@@ -294,9 +283,13 @@ function AddFortunes({ event: e }: { event: Celebration }) {
               base={base}
               withAudio={e.audio_mode === "required"}
               onDone={close}
+              review={review}
             />
           )}
-          {step === "builtin" && (
+          {review && step !== "write" && (
+            <button onClick={() => show("write")}>Предложи късмет</button>
+          )}
+          {step === "builtin" && !review && (
             <form
               className="stack"
               onSubmit={(ev) => {
@@ -332,7 +325,9 @@ function Editor({
   item,
   onDone,
   withAudio,
+  review = false,
 }: {
+  review?: boolean;
   base: string;
   item?: Fortune;
   onDone?: () => void;
@@ -392,15 +387,20 @@ function Editor({
       )}
       {withAudio && <AudioNotice />}
       <p>
-        Под късмета ще пише твоето @име. След края на празника всички на
-        трапезата ще могат да го прочетат.
+        {review
+          ? "Късметът ще влезе в баницата след одобрение."
+          : "Под късмета ще пише твоето @име."}
       </p>
       <Feedback
         error={save.error}
         success={save.isSuccess ? "Късметът е записан." : ""}
       />
       <button disabled={save.isPending || !display.trim()}>
-        {item ? "Запази промените" : "Добави късмет"}
+        {item
+          ? "Запази промените"
+          : review
+            ? "Изпрати за одобрение"
+            : "Добави късмет"}
       </button>
     </form>
   );
@@ -430,7 +430,7 @@ function Writings({
   );
   return (
     <section className="card stack">
-      <h2>{userId ? "Всички късмети" : "Моите текстове"}</h2>
+      <h2>{userId && e.is_owner ? "Всички късмети" : "Моите текстове"}</h2>
       <Feedback error={remove.error || recordings.error} />
       {recordings.data && (
         <p role="status">
@@ -443,7 +443,13 @@ function Writings({
             ` · Неуспешни записи ${recordings.data.failed}`}
         </p>
       )}
-      {!e.fortunes.length && <p>Все още няма добавени късмети.</p>}
+      {!e.fortunes.length && (
+        <p>
+          {e.is_owner
+            ? "Все още няма добавени късмети."
+            : "Още нямаш свои късмети в баницата."}
+        </p>
+      )}
       {e.fortunes.map((f) => (
         <div key={f.id} className="entry">
           <p>{f.display_text}</p>
@@ -465,11 +471,13 @@ function Writings({
             ))}
           {e.status === "collecting" && (userId || e.can_write) && (
             <div className="row">
-              {e.can_write && (!userId || f.author_id === userId) && (
-                <button className="quiet" onClick={() => set(f)}>
-                  Редактирай
-                </button>
-              )}
+              {e.can_write &&
+                (e.is_owner || e.writer_mode === "all") &&
+                (!userId || f.author_id === userId) && (
+                  <button className="quiet" onClick={() => set(f)}>
+                    Редактирай
+                  </button>
+                )}
               <button
                 className="quiet"
                 disabled={remove.isPending}
@@ -505,12 +513,7 @@ function Controls({ event: e }: { event: Management }) {
   const published = e.status === "open" || e.status === "scheduled";
   const [permissions, showPermissions] = useState(false);
   const suggested = Math.min(e.member_count, 200) - e.count;
-  const writers =
-    e.writer_mode === "self"
-      ? "Само аз"
-      : e.writer_mode === "all"
-        ? "Всички на трапезата"
-        : "Избрани хора · " + e.writer_ids.length;
+  const review = e.writer_mode === "review" && !e.is_owner;
   return (
     <section className="card stack">
       {published ? (
@@ -526,31 +529,32 @@ function Controls({ event: e }: { event: Management }) {
       )}
       {e.status === "open" || e.status === "closed" ? (
         <p>
-          Взеха си парче · {e.drawn_count} от {e.member_count}
+          Опитаха баницата · {e.drawn_count} от {e.member_count}
         </p>
       ) : (
         <p>На трапезата · {e.member_count}</p>
       )}
       {e.status !== "closed" && (
         <>
-          <button className="secondary" onClick={() => showPermissions(true)}>
-            <Settings2 />
-            Кой добавя? · {writers}
-          </button>
-          {permissions && (
+          {e.is_owner && (
+            <button className="secondary" onClick={() => showPermissions(true)}>
+              <Settings2 />
+              {e.writer_mode === "review"
+                ? "С моето одобрение"
+                : "Свободно добавяне"}
+            </button>
+          )}
+          {permissions && e.is_owner && (
             <ChangeWriters event={e} close={() => showPermissions(false)} />
           )}
           <AddFortunes event={e} />
         </>
       )}
-      {published && e.can_write && e.audio_mode === "required" && (
-        <p>Новите късмети ще са достъпни, когато записите им са готови.</p>
-      )}
       <Feedback error={action.error} busy={action.isPending} />
       <fieldset disabled={action.isPending} className="stack">
         {e.status === "collecting" && (
           <>
-            {suggested > 0 && e.can_write && (
+            {suggested > 0 && e.can_write && !review && (
               <>
                 <p>
                   {e.member_count > 200
@@ -687,7 +691,10 @@ export function Manage({ userId }: { userId: string }) {
         </Suspense>
       ) : (
         <div className="columns">
-          <Controls event={e} />
+          <div className="stack">
+            <Proposals event={e} />
+            <Controls event={e} />
+          </div>
           <Writings key={e.status} event={e} userId={userId} />
         </div>
       )}
@@ -711,23 +718,23 @@ export function EventPage() {
       {e.status === "collecting" && (
         <section className="card stack">
           <Counter event={e} />
-          <p>
-            Щом чорбаджията поднесе баницата, всеки на трапезата може да си
-            вземе парче.
-          </p>
+          <p>Щом поднесем баницата, всеки може да си вземе парче.</p>
         </section>
       )}
       {["preparing", "ready"].includes(e.status) && (
         <p className="card" role="status">
           {e.status === "preparing"
             ? "Скоро ще можеш да чуеш своя късмет."
-            : "Баницата е готова. Чакаме чорбаджията да я поднесе."}
+            : "Баницата е готова за поднасяне."}
         </p>
       )}
-      {!e.can_manage && e.can_add && <AddFortunes event={e} />}
-      {!e.can_manage && e.fortunes.length > 0 && <Writings event={e} />}
-      {["scheduled", "open", "closed"].includes(e.status) && (
+      {["scheduled", "open"].includes(e.status) && (
         <Draw key={base} base={base} />
+      )}
+      {e.can_add && <AddFortunes event={e} />}
+      {e.status !== "draft" && <Proposals event={e} />}
+      {e.fortunes.length > 0 && e.status === "collecting" && (
+        <Writings event={e} />
       )}
     </>
   );

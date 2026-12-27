@@ -7,6 +7,8 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
@@ -18,6 +20,18 @@ import audio_worker as worker
 import core
 import draws
 import events
+from migrations.versions import (
+    account_recovery,
+    avatars,
+    inbox_notifications,
+    moderation,
+    passwords,
+    prepare_simplification,
+    references,
+    registration,
+    simplify_data,
+    table_access,
+)
 
 
 def recording(signal):
@@ -139,6 +153,20 @@ def queue(monkeypatch, tmp_path):
                 insert into fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
                 select id,group_id,created_by,'Радост!','Радост!','радост!' from events;
             """)
+            with Operations.context(MigrationContext.configure(conn)):
+                for step in (
+                    passwords,
+                    avatars,
+                    account_recovery,
+                    table_access,
+                    prepare_simplification,
+                    simplify_data,
+                    registration,
+                    inbox_notifications,
+                    moderation,
+                    references,
+                ):
+                    step.upgrade()
             assert not audio.enqueue(conn, event)
             users = dict(
                 conn.execute(text("select role,user_id from memberships")).all()
@@ -181,13 +209,7 @@ def test_workers_and_crash(queue):
         worker.finish(conn, job, error=worker.Failure("glaslab_401", True))
         assert conn.scalar(text("select status from jobs")) == "failed"
     path = f"/events/{event}/fortunes/{job['fortune_id']}/retry"
-    assert client.post(path, json={}, headers={"actor": "member"}).status_code == 404
-    with engine.begin() as conn:
-        conn.exec_driver_sql("update events set ends_at=now()")
-    assert client.post(path, json={}).status_code == 409
-    with engine.begin() as conn:
-        conn.exec_driver_sql("update events set ends_at=null")
-    assert client.post(path, json={}).status_code == 202
+    assert client.post(path, json={}, headers={"actor": "member"}).status_code == 202
     assert client.post(path, json={}).status_code == 409
     with engine.begin() as conn:
         old = worker.claim(conn)
@@ -230,7 +252,10 @@ def test_playback_and_recovery(queue, monkeypatch, real):
         conn.exec_driver_sql(
             "update events set status='collecting',ends_at=now()+interval '1 day'"
         )
-    prepared = client.post(f"/events/{event}/prepare", json={"expected_version": 1})
+        version = conn.scalar(text("select version from events"))
+    prepared = client.post(
+        f"/events/{event}/prepare", json={"expected_version": version}
+    )
     assert prepared.status_code == 202, prepared.text
     assert worker.once()
     assert not worker.once()
@@ -317,55 +342,80 @@ def test_purge_after_automatic_close(queue, monkeypatch):
     member = {"actor": "member"}
     with engine.begin() as conn:
         fortune = conn.scalar(text("select id from fortunes"))
-    audio_path = f"{archive}/{fortune}/audio"
-    assert client.get(archive, headers=member).status_code == 404
-    assert client.get(audio_path, headers=member).status_code == 404
-    with engine.begin() as conn:
-        conn.exec_driver_sql("""
-            update events set status='open',ends_at=now()-interval '89 days';
-            insert into draws(event_id,user_id,fortune_id)
-            select event_id,author_id,id from fortunes;
-        """)
         key = conn.scalar(text("select object_key from audio_assets"))
-    result = client.get(archive, headers=member).json()
-    assert result[0]["audio_url"] == "/api/v1" + audio_path
-    assert client.get(f"{archive}/{uuid4()}/audio", headers=member).status_code == 404
-    assert client.get(audio_path, headers=member).status_code == 200
-    with engine.begin() as conn:
         conn.exec_driver_sql(
-            "update memberships set status='removed' where role='member'"
+            "update events set status='open',ends_at=now()+interval '1 day'"
         )
-    assert client.get(audio_path, headers=member).status_code == 404
-    with engine.begin() as conn:
-        conn.exec_driver_sql(
-            "update memberships set status='active' where role='member'"
-        )
-    worker.purge()
-    assert client.get(audio_path, headers=member).status_code == 200
-    assert client.get(f"/events/{event}/me/audio").status_code == 200
-    with engine.begin() as conn:
-        assert conn.scalar(text("select status from events")) == "closed"
-        conn.exec_driver_sql("update events set purge_after=now()-interval '1 second'")
-    assert client.get(f"/events/{event}/me/audio").status_code == 404
+    result = client.post(f"/events/{event}/draw", json={}).json()
+    path = result["audio_url"].removeprefix("/api/v1")
+    preview = f"/events/{event}/fortunes/{fortune}/preview"
+    assert client.get(path).status_code == client.get(preview).status_code == 200
     assert client.get(archive, headers=member).status_code == 404
-    assert client.get(audio_path, headers=member).status_code == 404
+    with engine.begin() as conn:
+        # Simulate the passage of time without an UPDATE touching an audio trigger.
+        conn.exec_driver_sql("alter table events disable trigger close_audio")
+        conn.exec_driver_sql("update events set ends_at=now()-interval '89 days'")
+        conn.exec_driver_sql("alter table events enable trigger close_audio")
+    assert store.size(key) > 0
+    assert client.get(path).status_code == client.get(preview).status_code == 404
+    assert client.get(f"{archive}/{fortune}/audio", headers=member).status_code == 404
+    assert client.get(archive, headers=member).json()[0]["audio_url"] is None
+    assert client.get("/history").json()[0]["audio_url"] is None
+    assert client.get(f"/events/{event}/me").json()["result"]["audio_url"] is None
 
     def unavailable(key):
         raise OSError
 
     with monkeypatch.context() as patch:
         patch.setattr(store, "delete", unavailable)
-        with pytest.raises(RuntimeError):
+        with pytest.raises(OSError):
             worker.purge()
     with engine.begin() as conn:
-        assert conn.scalar(text("select count(*) from events")) == 1
-    worker.purge()
+        assert conn.scalar(text("select status from events")) == "closed"
+        assert conn.scalar(text("select count(*) from audio_assets")) == 0
+        assert conn.scalar(text("select count(*) from jobs")) == 0
+        assert conn.scalar(text("select count(*) from retired_objects")) == 1
     worker.purge()
     with pytest.raises(FileNotFoundError):
         store.size(key)
+    assert client.get(archive, headers=member).json()[0]["display_text"] == "Радост!"
+    with engine.begin() as conn:
+        assert conn.scalar(text("select count(*) from retired_objects")) == 0
+        conn.exec_driver_sql("update events set purge_after=now()-interval '1 second'")
+    assert client.get(archive, headers=member).status_code == 404
+    worker.purge()
+    worker.purge()
+    assert client.get("/history").json()[0]["display_text"] == "Радост!"
     with engine.begin() as conn:
         for table in ("events", "draws", "audio_assets", "jobs", "fortunes"):
             assert conn.scalar(text(f"select count(*) from {table}")) == 0
+
+
+def test_manual_close_immediately_removes_recordings(queue, monkeypatch):
+    engine, event, client = queue
+    monkeypatch.setattr(
+        worker,
+        "synthesize",
+        lambda row: worker.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
+    )
+    assert worker.once()
+    with engine.begin() as conn:
+        version = conn.scalar(
+            text(
+                "update events set status='open', ends_at=now()+interval '1 day' returning version"
+            )
+        )
+        key = conn.scalar(text("select object_key from audio_assets"))
+    assert store.size(key) > 0
+    r = client.post(
+        f"/events/{event}/close",
+        json={"expected_version": version},
+        headers={"actor": "member"},
+    )
+    assert r.status_code == 200, r.text
+    with pytest.raises(FileNotFoundError):
+        store.size(key)
+    assert client.get(f"/events/{event}/archive").json()[0]["display_text"] == "Радост!"
 
 
 def test_live_append_preserves_recordings_and_lease(queue, monkeypatch):
@@ -556,20 +606,41 @@ def test_cron_is_private(monkeypatch):
     token = uuid4().hex
     monkeypatch.setenv("CRON_SECRET", token)
     monkeypatch.setattr(main.housekeeping, "daily", lambda: {"failed": []})
+    monkeypatch.setattr(main.audio_lifecycle, "expire_recordings", lambda: 1)
     with TestClient(main.app) as client:
-        for header in ["", "Bearer bogus", "Basic " + token]:
+        for suffix in ["", "/audio-summer", "/audio-winter"]:
+            path = "/api/v1/maintenance" + suffix
+            for header in ["", "Bearer bogus", "Basic " + token]:
+                assert (
+                    client.get(path, headers={"authorization": header}).status_code
+                    == 403
+                )
             assert (
                 client.get(
-                    "/api/v1/maintenance", headers={"authorization": header}
+                    path, headers={"authorization": "Bearer " + token}
                 ).status_code
-                == 403
+                == 200
             )
-        assert (
-            client.get(
-                "/api/v1/maintenance", headers={"authorization": "Bearer " + token}
-            ).status_code
-            == 200
+
+
+def test_partial_storage_failure_retries_only_unconfirmed_keys(queue, monkeypatch):
+    from audio_lifecycle import flush_retired
+
+    engine, _, _ = queue
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "insert into retired_objects(object_key) values ('ok.mp3'),('retry.mp3')"
         )
+    monkeypatch.setattr(store, "local", lambda: False)
+    monkeypatch.setattr(store, "delete_many", lambda keys: ["ok.mp3"])
+    with pytest.raises(RuntimeError, match="confirmed"):
+        flush_retired(strict=True)
+    with engine.connect() as conn:
+        assert conn.scalars(text("select object_key from retired_objects")).all() == [
+            "retry.mp3"
+        ]
+    monkeypatch.setattr(store, "delete_many", lambda keys: keys)
+    assert flush_retired(strict=True) == 1
 
 
 def test_archived_work_is_paused_before_claim_and_finish(queue):

@@ -95,8 +95,8 @@ def test_mixed_and_visibility(party):
     assert details["target_count"] == 0 and details["voice_id"] == "lora"
     assert details["member_count"] == 5 and details["drawn_count"] == 0
     assert "participant_ids" not in details and "is_participant" not in details
-    assert check(member.get(group + "/events")) == []
-    assert member.get(path + "/contributions/me").status_code == 404
+    assert check(member.get(group + "/events"))[0]["status"] == "draft"
+    assert check(member.get(path + "/contributions/me"))["can_manage"]
     assert member.get(path + "/me").status_code == 404
     assert member.post(path + "/draw", json={}).status_code == 404
     assert member.get(group + "/counts?event_id=" + details["id"]).status_code == 404
@@ -115,23 +115,21 @@ def test_mixed_and_visibility(party):
         ).status_code
         == 422
     )
-    assert write(member, path, "Прекрасна година!").status_code == 403
     assert (
         member.post(
             path + "/fill-builtin", json={"expected_version": version(host, path)}
         ).status_code
         == 403
     )
-    assert member.get(path + "/manage").status_code == 403
-    assert write(member, path, "Само създателят!").status_code == 403
-    check(writers(host, path, "selected", [ids["hristo"], ids["yana"]]))
+    assert not check(member.get(path + "/manage"))["is_owner"]
+    check(writers(host, path, "all"))
     check(write(member, path, "Прекрасна година!"), 201)
     assert write(friend, path, " ПРЕКРАСНА  година! ").status_code == 409
     check(write(friend, path, "Лято в планината!"), 201)
     guest = clients["guest"]
     member_view = check(host.get(path + "/contributions/me"))
     assert (
-        not member_view["can_add"]
+        member_view["can_add"]
         and member_view["can_manage"]
         and not member_view["fortunes"]
     )
@@ -142,10 +140,9 @@ def test_mixed_and_visibility(party):
     data = {"display_text": "Щастлива година!", "content_version": 1}
     assert host.patch(url, json=data).status_code == 403
     assert guest.delete(url, headers={"If-Match": "1"}).status_code == 403
-    check(writers(host, path, "self"))
+    check(writers(host, path, "review"))
     assert member.patch(url, json=data).status_code == 403
-    assert member.delete(url, headers={"If-Match": "1"}).status_code == 403
-    check(writers(host, path, "selected", [ids["maria"], ids["yana"], ids["hristo"]]))
+    check(writers(host, path, "all"))
     check(member.patch(url, json=data))
     assert member.patch(url, json=data).status_code == 409
     assert host.delete(url, headers={"If-Match": "1"}).status_code == 409
@@ -169,34 +166,32 @@ def test_mixed_and_visibility(party):
     assert check(action(host, path, "publish", mode="now"))["status"] == "open"
     assert check(member.get("/groups"))[0]["nearest_event"]["status"] == "open"
     assert check(guest.get("/groups"))[0]["nearest_event"]["status"] == "open"
-    assert write(guest, path, "Без права").status_code == 403
+    assert check(guest.get(path + "/manage"))["fortunes"] == []
     assert friend.patch(url, json=data).status_code == 409
     assert action(host, path, "collect", confirm=True).status_code == 409
     guest_view = check(guest.get(path + "/contributions/me"))
-    assert not guest_view["can_add"] and guest_view["fortunes"] == []
+    assert guest_view["can_add"] and guest_view["fortunes"] == []
     assert check(action(host, path, "close"))["status"] == "closed"
 
 
-def writers(host, path, mode, ids=None):
+def writers(host, path, mode):
     return host.put(
         path + "/writers",
         json={
             "writer_mode": mode,
-            "writer_ids": ids or [],
             "expected_version": version(host, path),
         },
     )
 
 
 def test_source_mode_follows_actual_texts_and_audit_is_selective(party):
-    _, ids, group, path = party
+    _, _, group, path = party
     host = start(party, writers={"writer_mode": "all"})
     details = check(host.get(path + "/manage"))
     assert "writing_host_id" not in details
     assert details["source_mode"] == "mixed" and details["count"] == 0
-    selected = [ids["maria"], ids["hristo"]]
-    check(writers(host, path, "selected", selected))
-    check(writers(host, path, "selected", selected[::-1]))
+    check(writers(host, path, "review"))
+    check(writers(host, path, "review"))
     assert check(write(host, path, "Здраве!"), 201)["source_mode"] == "manual"
     manual = check(host.get(path + "/manage"))["fortunes"][0]
     assert check(action(host, path, "fill-builtin"))["source_mode"] == "mixed"
@@ -216,7 +211,7 @@ def test_source_mode_follows_actual_texts_and_audit_is_selective(party):
     assert actions == ["event.writers", "event.writers", "fortune.remove"]
 
 
-def test_self_writing_follows_active_owner_not_legacy_creator(party):
+def test_review_follows_active_owner_not_legacy_creator(party):
     clients, ids, _, path = party
     host = start(party)
     event = check(host.get(path + "/manage"))
@@ -225,7 +220,9 @@ def test_self_writing_follows_active_owner_not_legacy_creator(party):
             text("UPDATE events SET created_by=:former_admin WHERE id=:event"),
             {"event": event["id"], "former_admin": ids["hristo"]},
         )
-    assert write(clients["hristo"], path, "Бивш администратор").status_code == 403
+    assert (
+        check(write(clients["hristo"], path, "Бивш администратор"), 201)["count"] == 0
+    )
     check(write(host, path, "Само Чорбаджията"), 201)
 
 
@@ -241,64 +238,149 @@ def test_last_slot(party):
     assert check(host.get(path + "/manage"))["count"] == 200
 
 
-def test_writing_permissions_do_not_limit_draws(party):
+def test_moderation_and_open_access(party):
     clients, ids, _, path = party
     host = start(party)
     user = clients["hristo"]
     other = clients["guest"]
     initial = check(user.get(path + "/contributions/me"))
-    assert initial["status"] == "collecting" and not initial["can_add"]
     assert (
-        user.put(
-            path + "/writers", json={"writer_mode": "all", "expected_version": 2}
+        initial["writer_mode"] == "review"
+        and initial["can_add"]
+        and initial["can_manage"]
+    )
+    assert writers(user, path, "all").status_code == 403
+    assert writers(host, path, "selected").status_code == 422
+    assert check(write(user, path, "Здраве!"), 201)["count"] == 0
+    assert write(other, path, "  ЗДРАВЕ! ").status_code == 409
+    assert check(other.get(path + "/manage"))["proposals"] == []
+    assert action(other, path, "prepare").status_code == 409
+    pending = check(host.get(path + "/manage"))["proposals"]
+    assert len(pending) == 1 and pending[0]["display_text"] == "Здраве!"
+    assert check(user.get(path + "/contributions/me"))["proposals"] == pending
+    post = path + "/proposals/" + pending[0]["id"]
+    assert user.post(post + "/approve").status_code == 403
+    assert other.post(post + "/reject").status_code == 403
+    assert other.delete(post).status_code == 404
+    assert race(
+        lambda: host.post(post + "/approve"), lambda: host.post(post + "/approve")
+    ) == [200, 404]
+    mine = check(user.get(path + "/manage"))
+    assert (
+        not mine["proposals"]
+        and mine["count"] == 1
+        and mine["fortunes"][0]["author_id"] == ids["hristo"]
+    )
+    piece = path + "/fortunes/" + mine["fortunes"][0]["id"]
+    assert (
+        user.patch(
+            piece, json={"display_text": "Подменено", "content_version": 1}
         ).status_code
         == 403
     )
-    assert writers(host, path, "selected", []).status_code == 422
-    assert writers(host, path, "selected", [str(uuid4())]).status_code == 409
-    assert writers(host, path, "selected", [ids["hristo"]] * 2).status_code == 409
+    assert action(user, path, "fill-builtin").status_code == 403
+    check(action(other, path, "prepare"))
+    check(action(user, path, "publish"))
+    assert check(other.post(path + "/draw", json={}), 201)["display_text"] == "Здраве!"
+    check(write(user, path, "Ново предложение"), 201)
+    proposal = check(host.get(path + "/manage"))["proposals"][0]
+    assert check(other.get(path + "/manage"))["remaining"] == 0
+    assert (
+        check(host.post(path + "/proposals/" + proposal["id"] + "/approve"))[
+            "remaining"
+        ]
+        == 1
+    )
+    assert (
+        check(user.post(path + "/draw", json={}), 201)["display_text"]
+        == "Ново предложение"
+    )
+    check(write(user, path, "Няма да влезе"), 201)
+    proposal = check(host.get(path + "/manage"))["proposals"][0]
+    assert (
+        check(host.post(path + "/proposals/" + proposal["id"] + "/reject"))["remaining"]
+        == 0
+    )
+    assert not check(user.get(path + "/manage"))["proposals"]
+    check(write(user, path, "Оттеглям"), 201)
+    proposal = check(user.get(path + "/manage"))["proposals"][0]
+    check(user.delete(path + "/proposals/" + proposal["id"]))
     check(writers(host, path, "all"))
-    check(write(user, path, "Здраве"), 201)
-    check(write(other, path, "Смелост"), 201)
-    mine = check(user.get(path + "/contributions/me"))
-    assert mine["can_add"] and not mine["can_manage"]
-    assert [f["display_text"] for f in mine["fortunes"]] == ["Здраве"]
-    f = mine["fortunes"][0]
-    endpoint = path + "/fortunes/" + f["id"]
-    assert other.delete(endpoint, headers={"If-Match": "1"}).status_code == 403
+    assert check(write(user, path, "Свободно!"), 201)["remaining"] == 1
+    assert check(action(other, path, "fill-builtin"))["remaining"] == 2
+    assert not check(other.get(path + "/manage"))["fortunes"]
+    check(action(user, path, "close"))
+    assert {
+        f["display_text"]
+        for f in check(host.get(path + "/archive"))
+        if f["source"] == "manual"
+    } == {"Здраве!", "Ново предложение", "Свободно!"}
+
+
+def test_guest_creates_without_changing_review_and_pending_text_stays_private(party):
+    clients, _, base, _ = party
+    user = clients["hristo"]
+    host = clients["maria"]
+    url = base + "/events"
     assert (
-        other.patch(
-            endpoint, json={"content_version": 1, "display_text": "Друг"}
+        user.post(
+            url, json={"title": "Хитрост", "writers": {"writer_mode": "all"}}
         ).status_code
         == 403
     )
-    check(user.patch(endpoint, json={"content_version": 1, "display_text": "Щастие"}))
-    check(writers(host, path, "selected", [ids["hristo"]]))
-    assert write(other, path, "Не може").status_code == 403
-    assert write(host, path, "Не може").status_code == 403
-    check(action(host, path, "prepare"))
-    check(write(user, path, "Късмет"), 201)
-    check(action(host, path, "publish", mode="now"))
-    for actor in (user, other, host):
-        assert check(actor.get(path + "/me"))["can_draw"]
-        check(actor.post(path + "/draw", json={}), 201)
-    assert check(host.get(path + "/manage"))["drawn_count"] == 3
+    event = check(user.post(url, json={"title": "Празник"}), 201)
+    path = "/events/" + event["id"]
+    assert (
+        user.patch(
+            path, json={"expected_version": 1, "writers": {"writer_mode": "all"}}
+        ).status_code
+        == 403
+    )
     check(
-        user.post(
-            path + "/fill-builtin",
-            json={"expected_version": version(host, path), "count": 1},
+        user.patch(
+            path,
+            json={
+                "expected_version": 1,
+                "ends_on": (datetime.now(UTC) + timedelta(days=2)).date().isoformat(),
+                "audio_mode": "text_only",
+            },
         )
     )
-    check(writers(host, path, "self"))
-    assert write(user, path, "Без права").status_code == 403
+    check(action(user, path, "collect"))
+    check(write(user, path, "Скрито"), 201)
+    proposal = check(host.get(path + "/manage"))["proposals"][0]
+    check(action(user, path, "collect", confirm=True, draft=True))
     assert (
-        user.post(
-            path + "/fill-builtin", json={"expected_version": version(host, path)}
+        user.patch(
+            path,
+            json={"expected_version": version(user, path), "audio_mode": "required"},
         ).status_code
-        == 403
+        == 409
     )
-    assert write(clients["yana"], path, "Без права").status_code == 403
-    check(write(host, path, "Подарък!"), 201)
+    check(action(user, path, "collect"))
+    check(writers(host, path, "all"))
+    assert check(host.get(path + "/manage"))["count"] == 0
+    remove_member(party, "hristo")
+    assert (
+        host.post(path + "/proposals/" + proposal["id"] + "/approve").status_code == 404
+    )
+
+
+def test_proposals_enter_speech_queue_only_after_approval(party):
+    clients, _, _, path = party
+    host = start(party, audio_mode="required")
+    check(
+        clients["hristo"].post(
+            path + "/fortunes",
+            json={"display_text": "12 месеца!", "spoken_text": "Дванадесет месеца!"},
+        ),
+        201,
+    )
+    proposal = check(host.get(path + "/manage"))["proposals"][0]
+    assert proposal["spoken_text"] == "Дванадесет месеца!"
+    assert action(host, path, "prepare").status_code == 409
+    check(host.post(path + "/proposals/" + proposal["id"] + "/approve"))
+    assert check(action(host, path, "prepare"), 202)["pending"] == 1
 
 
 def test_text_fallback(party):
@@ -440,7 +522,7 @@ def test_replenishment_and_group_privacy(party):
     check(action(host, path, "fill-builtin", count=2))
     check(action(host, path, "prepare"))
     check(action(host, path, "publish", mode="now"))
-    assert write(member, path, "Само домакин").status_code == 403
+    assert check(write(member, path, "Изчаква"), 201)["count"] == 2
     initial = check(member.get(group))["nearest_event"]
     assert initial["total"] == initial["remaining"] == 2
     for pending in [1, 0]:
@@ -510,7 +592,7 @@ def test_expired_tray_cannot_be_extended(party):
             )
     assert action(host, path, "fill-builtin").status_code == 409
     assert action(host, path, "close").status_code == 409
-    assert writers(host, path, "self").status_code == 409
+    assert writers(host, path, "review").status_code == 409
     assert guest.post(path + "/draw", json={}).status_code == 409
     remove_member(party, "guest")
     assert guest.get(path + "/archive").status_code == 404
@@ -610,10 +692,10 @@ def test_late_join_removal_and_return_preserve_allocations():
         check(member.post("/groups/join", json={"code": group["code"]}))
         assert check(member.get(base))["nearest_event"]["id"] == event["id"]
         assert check(member.get(base + "/events"))[0]["id"] == event["id"]
-        assert write(member, path, "Здраве").status_code == 403
+        assert check(write(member, path, "Здраве"), 201)["remaining"] == 2
         key = {"request_id": str(uuid4())}
         first = check(member.post(path + "/draw", json=key), 201)
-        check(writers(host, path, "selected", [member_id]))
+        assert check(member.get(path + "/manage"))["writer_mode"] == "review"
         assert check(member.get(path + "/contributions/me"))["can_add"]
         detail = check(host.get(path + "/manage"))
         assert (detail["member_count"], detail["drawn_count"], detail["remaining"]) == (
@@ -645,8 +727,8 @@ def test_late_join_removal_and_return_preserve_allocations():
         code = check(host.post(base + "/codes", json={}), 201)["code"]
         check(member.post("/groups/join", json={"code": code}))
         assert check(member.get("/history"))[0]["accessible"]
-        assert not check(member.get(path + "/contributions/me"))["can_add"]
-        assert write(member, path, "Старата роля не се връща").status_code == 403
+        assert not check(member.get(path + "/contributions/me"))["proposals"]
+        assert check(write(member, path, "Ново предложение"), 201)["remaining"] == 1
         assert check(member.post(path + "/draw", json=key)) == first
         second = check(
             member.post(path + "/draw", json={"request_id": str(uuid4())}), 201
@@ -741,9 +823,12 @@ def test_expired_draft_report_measures_without_deleting(party, monkeypatch, tmp_
             ],
         )
         conn.execute(
-            text("UPDATE events SET ends_at=now() WHERE id=:e"),
+            text(
+                "UPDATE events SET ends_at=now()+interval '100 milliseconds' WHERE id=:e"
+            ),
             {"e": path.split("/")[-1]},
         )
+        conn.execute(text("SELECT pg_sleep(0.12)"))
     measured = housekeeping.measure_drafts()
     assert {k: v - before[k] for k, v in measured.items()} == {
         "drafts": 1,

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
 export const button = (p: Page, name: string) =>
   p.getByRole("button", { name, exact: true });
@@ -43,9 +44,15 @@ export async function account(p: Page, identity: string | string[]) {
       "Фамилия",
     ].entries())
       await p.getByLabel(label).fill(names[i]);
-  await expect(
-    p.locator('input[type=email], input[autocomplete="one-time-code"]'),
-  ).toHaveCount(0);
+  if (names) {
+    await p
+      .getByLabel("Имейл", { exact: true })
+      .fill(randomUUID() + "@example.test");
+    await p
+      .getByLabel("Пол", { exact: true })
+      .selectOption(["Яна", "Мария"].includes(names[0]) ? "female" : "male");
+  }
+  await expect(p.locator('input[autocomplete="one-time-code"]')).toHaveCount(0);
   if (typeof identity === "string")
     await p
       .getByLabel("Потребителско име или имейл", { exact: true })

@@ -66,6 +66,14 @@
   ],
   "crons": [
     {
+      "path": "/api/v1/maintenance/audio-summer",
+      "schedule": "0 21 * * *"
+    },
+    {
+      "path": "/api/v1/maintenance/audio-winter",
+      "schedule": "0 22 * * *"
+    },
+    {
       "path": "/api/v1/maintenance",
       "schedule": "0 3 * * *"
     }

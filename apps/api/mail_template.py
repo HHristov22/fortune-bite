@@ -36,7 +36,9 @@ def artwork_ready() -> bool:
     return all((ASSETS / f"{name}.png").is_file() for name in names)
 
 
-def code_letter(code: str, recipient: Recipient) -> Letter:
+def code_letter(
+    code: str, recipient: Recipient, *, confirm_email: bool = False
+) -> Letter:
     name = recipient.first_name
     subject = "Код за смяна на паролата във FortuneBite"
     heading = "Смяна на паролата"
@@ -46,6 +48,14 @@ def code_letter(code: str, recipient: Recipient) -> Letter:
     notice = (
         "Ако заявката не е от теб, пренебрегни писмото. Паролата ти ще остане същата."
     )
+
+    if confirm_email:
+        subject = "Потвърди имейла си във FortuneBite"
+        heading = "Потвърждаване на имейл"
+        instruction = (
+            f"{name}, въведи този код в „Моят профил“, за да потвърдиш имейла си."
+        )
+        notice = "Ако не си поискал този код, можеш да пренебрегнеш писмото."
 
     text = f"{heading}\n\n{instruction}\n\n{code}\n\nКодът важи 10 минути.\n\n{notice}"
     assets = {

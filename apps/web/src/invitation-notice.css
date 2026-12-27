@@ -1,0 +1,57 @@
+.invitation-notice {
+  position: fixed;
+  inset: auto var(--gutter) max(1rem, env(safe-area-inset-bottom)) auto;
+  z-index: 20;
+  max-width: min(25rem, 100% - var(--gutter) * 2);
+  padding: 0.8rem 0.6rem 0.8rem 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  background: var(--green);
+  color: var(--cream);
+  box-shadow: 0 6px 24px #063e3333;
+  border: 1px solid #deb772;
+  border-radius: 1.15rem;
+}
+.invitation-notice > svg,
+.invitation-notice strong {
+  color: #ffdf9a;
+  flex-shrink: 0;
+}
+.invitation-notice a {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: inherit;
+}
+.invitation-notice button.quiet {
+  color: inherit;
+  padding: 0.55rem;
+  min-width: 44px;
+}
+.invitation-notice button.quiet:hover {
+  background: #ffffff20;
+}
+.account-summary div p {
+  color: #125741;
+  font-weight: 700;
+}
+.table-member {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.55rem;
+}
+.table-member .group-person {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.table-member .role-label {
+  place-self: center start;
+  margin-left: 2.9rem;
+  font-size: 0.8rem;
+}
+.table-member button.quiet {
+  min-height: 44px;
+  padding: 0.4rem;
+}

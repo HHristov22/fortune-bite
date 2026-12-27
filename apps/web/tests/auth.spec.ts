@@ -29,6 +29,11 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
   await expect(p.getByLabel("Собствено име")).toBeVisible();
   await expect(p.getByRole("dialog", { name: "Създай акаунт" })).toBeVisible();
   await expect(p.getByRole("radio")).toHaveCount(20);
+  await expect(p.getByLabel("Имейл", { exact: true })).toHaveAttribute(
+    "required",
+    "",
+  );
+  await expect(p.getByLabel("Пол", { exact: true })).toHaveValue("");
   await expect(p.locator("input[name=avatar_id]:checked")).toHaveCount(0);
   const portraits = p.locator(".avatar-grid img");
   await expect(portraits).toHaveCount(20);
@@ -52,6 +57,42 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
   await snap(p, "menu");
   await link(p, "Моят профил").click();
   await expect(p.locator("main").getByText(username)).toBeVisible();
+  await expect(button(p, "Потвърди имейла")).toBeVisible();
+  await button(p, "Редактирай профила").click();
+  await p.getByLabel("Пол", { exact: true }).selectOption("female");
+  await p.getByLabel("Текуща парола").fill("wrong-pass");
+  await button(p, "Запази").click();
+  await expect(p.getByRole("alert")).toHaveText("Паролата е грешна.");
+  await expect(p).toHaveURL(/\/profile$/);
+  await p.getByLabel("Текуща парола").fill("abcdefgh");
+  await button(p, "Запази").click();
+  await expect(p.getByText("Жена", { exact: true })).toBeVisible();
+  await snap(p, "profile");
+  if (browserName === "chromium" && process.env.E2E_DOCKER !== "1") {
+    const email = await p.locator(".profile-details p").first().innerText();
+    await button(p, "Потвърди имейла").click();
+    await p.getByLabel("Текуща парола").fill("abcdefgh");
+    await button(p, "Изпрати код").click();
+    await expect(p.getByLabel("Код от имейла")).toBeVisible();
+    let code: string | undefined;
+    await expect
+      .poll(async () => {
+        const res = await p.request.get(
+          "http://127.0.0.1:8025/api/v1/messages",
+        );
+        const { messages } = await res.json();
+        const emailMessage = messages.find(
+          (m: { To: { Address: string }[] }) => m.To[0].Address === email,
+        );
+        code = emailMessage?.Snippet.match(/\b[0-9]{6}\b/)?.[0];
+        return Boolean(code);
+      })
+      .toBe(true);
+    await p.getByLabel("Код от имейла").fill(code!);
+    await button(p, "Потвърди").click();
+    await expect(button(p, "Потвърди имейла")).toHaveCount(0);
+    await expect(button(p, "Ключ за възстановяване")).toHaveCount(0);
+  }
   await button(p, "Смени героя").click();
   await expect(
     p.getByRole("radio", { name: "Пингвин със слушалки", exact: true }),
@@ -162,4 +203,8 @@ test("email sign-in stays on the same form after a rejected password", async ({
   await expect(page.getByLabel("Имейл", { exact: true })).toHaveValue(
     "nobody@example.test",
   );
+  await button(page, "Имам ключ за възстановяване").click();
+  await expect(
+    page.getByLabel("Потребителско име", { exact: true }),
+  ).toHaveValue("");
 });

@@ -13,7 +13,12 @@ from mail_template import ASSETS
 from main import app
 
 names = dict(
-    first_name="Христо", middle_name="Кирилов", last_name="Христов", avatar_id=20
+    gender="male",
+    email="test@example.test",
+    first_name="Христо",
+    middle_name="Кирилов",
+    last_name="Христов",
+    avatar_id=20,
 )
 base = "/api/v1"
 # Keep the real IP limiter shared within a run, independent of previous runs.
@@ -45,17 +50,23 @@ def check_letter(message, avatar_id):
 
 def register_account(*, legacy=False):
     c = client()
-    result = c.post(base + "/auth/register", json={**names, "password": password})
+    email = f"{uuid4()}@example.test"
+    result = c.post(
+        base + "/auth/register", json={**names, "email": email, "password": password}
+    )
     assert result.status_code == 201
     c.headers["X-CSRF-Token"] = c.cookies["csrf"]
     profile = c.get(base + "/me").json()
     assert result.json() == {"username": profile["username"]}
-    assert profile["email"] is None
+    assert profile["email"] == email and not profile["email_verified"]
+    assert profile["gender"] == "male"
     if legacy:
         # Simulate a verified account enrolled before username-only signup.
-        profile["email"] = f"{uuid4()}@example.test"
+        profile["email_verified"] = True
         with engine.begin() as conn:
-            conn.execute(text("UPDATE users SET email=:email WHERE id=:id"), profile)
+            conn.execute(
+                text("UPDATE users SET email_verified=true WHERE id=:id"), profile
+            )
     return c, profile
 
 
@@ -70,7 +81,7 @@ def login(c, identifier, pwd=password):
     )
 
 
-def test_direct_authentication_without_email_or_code(monkeypatch):
+def test_direct_authentication_without_code(monkeypatch):
     from unittest.mock import Mock
 
     import auth
@@ -88,7 +99,9 @@ def test_direct_authentication_without_email_or_code(monkeypatch):
         == 403
     )
     for extra in [
-        {"email": "someone@example.test"},
+        {"email": "broken"},
+        {"gender": "invalid"},
+        {"email_verified": True},
         {"code": "123456"},
         {"username": "abc1234"},
         {"password": "short"},
@@ -112,7 +125,7 @@ def test_direct_authentication_without_email_or_code(monkeypatch):
                 ),
                 profile,
             ).one()
-            assert row.email is None and row.recovery_key_digest is None
+            assert row.email == profile["email"] and row.recovery_key_digest is None
             assert row.password_hash.startswith("$argon2id$")
         old = client()
         old.cookies.update(c.cookies)
@@ -120,7 +133,12 @@ def test_direct_authentication_without_email_or_code(monkeypatch):
         assert old.post(logout).status_code == 403
         assert c.post(logout).status_code == 204
         assert old.get(base + "/me").status_code == 401
-        for identifier in ("@" + handle, handle.upper(), " " + handle + " "):
+        for identifier in (
+            "@" + handle,
+            handle.upper(),
+            " " + handle + " ",
+            profile["email"].upper(),
+        ):
             response = login(client(), identifier)
             assert response.status_code == 200 and response.json() == {
                 "username": handle
@@ -206,7 +224,7 @@ def test_email_reset_expired_and_locked():
                 with engine.begin() as conn:
                     conn.execute(
                         text(
-                            "update otp_challenges set created_at=now()-interval '20 minutes',expires_at=now()-interval '1 minute' where email=:email"
+                            "update otp_challenges set created_at=now()-interval '20 minutes',expires_at=now()-interval '1 minute' where reset_user_id=:id"
                         ),
                         profile,
                     )
@@ -540,7 +558,7 @@ def test_delete_account_ownership_and_author_privacy():
             )
             conn.execute(
                 text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
-                VALUES(:e,:g,:u,'Успех','Успех','успех')"""),
+                VALUES(:e,:g,:u,'Успех','Успех',encode(sha256(convert_to('успех','UTF8')),'hex'))"""),
                 u,
             )
 
@@ -562,8 +580,8 @@ def test_delete_account_ownership_and_author_privacy():
         assert remove(c).status_code == 409
         with engine.begin() as conn:
             u["other"] = conn.scalar(
-                text("""insert into users(first_name,middle_name,last_name,email,username,avatar_id)
-                values('А','Б','В','other-'||gen_random_uuid()||'@example.test','otr0912',2) returning id""")
+                text("""insert into users(first_name,middle_name,last_name,email,username,avatar_id,gender)
+                values('А','Б','В','other-'||gen_random_uuid()||'@example.test','otr0912',2,'female') returning id""")
             )
             conn.execute(
                 text("insert into memberships(group_id,user_id) values(:g,:other)"), u
@@ -572,18 +590,18 @@ def test_delete_account_ownership_and_author_privacy():
         with engine.begin() as conn:
             conn.execute(
                 text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
-                VALUES(:e,:g,:u,'Радост','Радост','радост')"""),
+                VALUES(:e,:g,:u,'Радост','Радост',encode(sha256(convert_to('радост','UTF8')),'hex'))"""),
                 u,
             )
             conn.execute(
                 text("""INSERT INTO draws(event_id,user_id,fortune_id)
-               SELECT :e,:other,id FROM fortunes WHERE event_id=:e AND normalized_key='радост'"""),
+               SELECT :e,:other,id FROM fortunes WHERE event_id=:e AND display_text='Радост'"""),
                 u,
             )
             conn.execute(text("UPDATE groups SET archived_at=now() WHERE id=:g"), u)
             conn.execute(
                 text(
-                    "insert into event_writers(group_id,user_id,event_id) values(:g,:u,:e)"
+                    "insert into fortune_proposals(group_id,user_id,event_id,display_text,normalized_key) values(:g,:u,:e,'Мир',encode(sha256(convert_to('мир','UTF8')),'hex'))"
                 ),
                 u,
             )
@@ -605,14 +623,16 @@ def test_delete_account_ownership_and_author_privacy():
                 == "removed"
             )
             assert conn.scalar(
-                text("SELECT author_username IS NULL FROM fortunes WHERE event_id=:e"),
+                text(
+                    "SELECT gender IS NULL AND NOT email_verified FROM users WHERE id=:u"
+                ),
                 u,
             )
             assert not conn.scalar(
                 text("SELECT 1 FROM personal_fortunes WHERE recipient_id=:u"), u
             )
             assert not conn.scalar(
-                text("SELECT 1 FROM event_writers WHERE user_id=:u"), u
+                text("SELECT 1 FROM fortune_proposals WHERE user_id=:u"), u
             )
             assert not conn.scalar(text("SELECT 1 FROM sessions WHERE user_id=:u"), u)
             assert not conn.scalar(
@@ -622,14 +642,14 @@ def test_delete_account_ownership_and_author_privacy():
             assert (
                 conn.scalar(
                     text(
-                        "SELECT display_text FROM personal_fortunes WHERE recipient_id=:other AND author_id IS NULL"
+                        "SELECT coalesce(f.display_text,p.archived_text) FROM personal_fortunes p LEFT JOIN fortunes f ON f.id=p.fortune_id AND f.event_id=p.event_id WHERE p.recipient_id=:other AND p.author_id IS NULL"
                     ),
                     u,
                 )
                 == "Радост"
             )
             assert not conn.scalar(
-                text("SELECT 1 FROM otp_challenges WHERE email=:email"), u
+                text("SELECT 1 FROM otp_challenges WHERE reset_user_id=:u"), u
             )
     finally:
         with engine.begin() as conn:
@@ -664,3 +684,122 @@ def test_recovery_mail_error_remains_private_and_revokes_code(monkeypatch):
     finally:
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM users WHERE id=:id"), {"id": profile["id"]})
+
+
+def test_email_is_unique_and_verified_only_from_profile():
+    c, profile = register_account()
+    other, second = register_account()
+    email = profile["email"]
+    try:
+        # New accounts have a password login alias, but the mailbox
+        # cannot reset the account until its owner confirms it.
+        again = client().post(
+            base + "/auth/register",
+            json={**names, "email": email.upper(), "password": password},
+        )
+        assert again.status_code == 409
+        assert (
+            c.post(base + "/me/recovery-key", json={"password": password}).status_code
+            == 200
+        )
+        reset = client().post(base + "/auth/reset/start", json={"email": email})
+        assert reset.status_code == 202
+        with engine.connect() as conn:
+            assert not conn.scalar(
+                text("SELECT 1 FROM otp_challenges WHERE reset_user_id=:id"), profile
+            )
+        issue = c.post(base + "/me/email/start", json={"password": password})
+        assert issue.status_code == 202
+        messages = httpx.get(
+            "http://127.0.0.1:8025/api/v1/messages", trust_env=False
+        ).json()["messages"]
+        message = next(m for m in messages if m["To"][0]["Address"] == email)
+        assert "Потвърди имейла" in message["Subject"]
+        check_letter(message, 20)
+        code = re.search(r"\b[0-9]{6}\b", message["Snippet"])[0]
+        body = {"code": code, "challenge_id": issue.json()["challenge_id"]}
+        assert (
+            client()
+            .post(base + "/auth/reset/verify", json={**body, "password": "different"})
+            .status_code
+            == 422
+        )
+        assert other.post(base + "/me/email/verify", json=body).status_code == 422
+        verify = c.post(base + "/me/email/verify", json=body)
+        assert verify.status_code == 200 and verify.json()["email_verified"]
+        assert c.post(base + "/me/email/verify", json=body).status_code == 422
+        with engine.connect() as conn:
+            assert conn.scalar(
+                text("SELECT recovery_key_digest IS NULL FROM users WHERE id=:id"),
+                profile,
+            )
+        assert (
+            c.patch(
+                base + "/me/profile",
+                json={"email": second["email"], "gender": "male", "password": password},
+            ).status_code
+            == 409
+        )
+    finally:
+        remove_fixture(profile)
+        remove_fixture(second)
+
+
+def test_update_gender_and_correct_email_requires_password():
+    c, profile = register_account()
+    try:
+        url = base + "/me/profile"
+        change = {
+            "email": f"{uuid4()}@example.test",
+            "gender": "female",
+            "password": password,
+        }
+        assert (
+            c.patch(url, json={**change, "password": "wrong-1234"}).status_code == 403
+        )
+        assert c.patch(url, json={**change, "email_verified": True}).status_code == 422
+        assert (
+            c.post(base + "/me/email/start", json={"password": password}).status_code
+            == 202
+        )
+        result = c.patch(url, json=change)
+        assert (
+            result.status_code == 200
+            and result.json()["gender"] == "female"
+            and not result.json()["email_verified"]
+        )
+        assert login(client(), change["email"]).status_code == 200
+        assert login(client(), profile["email"]).status_code == 401
+        with engine.connect() as conn:
+            assert conn.scalar(
+                text(
+                    "SELECT revoked_at IS NOT NULL FROM otp_challenges WHERE reset_user_id=:id"
+                ),
+                profile,
+            )
+    finally:
+        remove_fixture(profile)
+
+
+def test_legacy_account_needs_missing_fields_before_table_actions(monkeypatch):
+    import core
+
+    c, profile = register_account()
+    try:
+        lookup = core.session_user
+        for field in ("gender", "email"):
+            with monkeypatch.context() as patch:
+                patch.setattr(
+                    core,
+                    "session_user",
+                    lambda request, db, field=field: {
+                        **lookup(request, db),
+                        field: None,
+                    },
+                )
+                assert c.get(base + "/me").status_code == 200
+                response = c.post(base + "/groups/join", json={"code": "ABCDEFGHJK"})
+                assert response.status_code == 403
+                assert "profile_incomplete" in response.text
+    finally:
+        remove_fixture(profile)

@@ -9,6 +9,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import text
 
 import audio_worker as worker
+from audio_lifecycle import flush_retired
 from core import engine
 
 EXPIRY = {
@@ -87,26 +88,12 @@ def prune():
                     f"delete from {table} where ctid in (select ctid from {table} where {condition} limit 5000 for update skip locked)"
                 )
             )
-        # Retire the version and queue its unique key atomically. Re-preparation
-        # can now create only a new asset and a fresh object key.
+        # Deleting an asset queues the object key in the same transaction.
         conn.execute(
-            text(f"""with retired as (
-          delete from audio_assets where id in (select id from audio_assets where {OBSOLETE}
-          limit 100 for update skip locked) returning object_key)
-          insert into retired_objects(object_key) select object_key from retired where object_key is not null
-          on conflict do nothing""")
+            text(f"""DELETE FROM audio_assets WHERE id IN (SELECT id FROM audio_assets
+            WHERE {OBSOLETE} LIMIT 100 FOR UPDATE SKIP LOCKED)""")
         )
-        keys = conn.scalars(
-            text("""select object_key from retired_objects r
-          where not exists(select from audio_assets a where a.object_key=r.object_key)
-          order by queued_at limit 100""")
-        ).all()
-    for key in keys:
-        worker.store.delete(key)
-        with engine.begin() as conn:
-            conn.execute(
-                text("delete from retired_objects where object_key=:key"), dict(key=key)
-            )
+    flush_retired(strict=True)
 
 
 @contextmanager

@@ -228,7 +228,7 @@ export function Draw({ base }: { base: string }) {
           {me.data.failed === 1
             ? "Един късмет остана без запис."
             : `${me.data.failed} късмета останаха без запис.`}{" "}
-          Домакинът може да опита отново.
+          Опитай отново от „Управление“.
         </p>
       )}
       {can_draw ? (
@@ -270,16 +270,22 @@ export function Draw({ base }: { base: string }) {
 export function History() {
   const [params] = useSearchParams();
   const event = params.get("event");
+  const draw = params.get("draw");
   const [remove, setRemove] = useState<string>();
   const history = useInfiniteQuery({
-    queryKey: ["/history", event],
+    queryKey: ["/history", event, draw],
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) => {
       const params = new URLSearchParams({ limit: "20" });
       if (event) params.set("event", event);
+      if (draw) params.set("draw", draw);
       if (pageParam) params.set("before", pageParam);
       return api<Previous[]>("/history?" + params, "GET", undefined, signal);
     },
+    refetchInterval: (q) =>
+      q.state.data?.pages.some((page) => page.some((r) => r.audio_url))
+        ? 15000
+        : false,
     getNextPageParam: (last) =>
       last.length === 20 ? last[last.length - 1].draw_id : undefined,
   });
@@ -292,21 +298,19 @@ export function History() {
     <>
       <Back to="/groups">Моите трапези</Back>
       <h1>Моите късмети</h1>
-      {event && (
+      {(event || draw) && (
         <Link className="text" to="/history">
           Виж всички мои късмети
         </Link>
       )}
-      <p>
-        Късметите остават тук, докато не ги премахнеш. Ако още си на трапезата,
-        можеш да слушаш записите до 90 дни след празника.
-      </p>
       <Feedback busy={history.isPending} error={history.error} />
       {items?.length === 0 && (
         <p>
-          {event
-            ? "Нямаш запазени късмети от този празник."
-            : "Вземи си парче и тук ще намериш своя късмет."}
+          {draw
+            ? "Този късмет не е в твоята история."
+            : event
+              ? "Нямаш запазени късмети от този празник."
+              : "Вземи си парче и тук ще намериш своя късмет."}
         </p>
       )}
       <div className="tiles">
@@ -320,12 +324,16 @@ export function History() {
               )}
             </h2>
             <p>
-              {r.group_name} · {date(r.drawn_at)}
+              {r.group_name} ·{" "}
+              <Link
+                className="text"
+                to={"/history?draw=" + r.draw_id}
+                aria-label={"Отвори късмета от " + date(r.drawn_at)}
+              >
+                {date(r.drawn_at)}
+              </Link>
             </p>
             <Strip result={r} />
-            {r.audio_url && r.available_until && (
-              <p>Можеш да слушаш до {date(r.available_until)}</p>
-            )}
             <button className="quiet" onClick={() => setRemove(r.draw_id)}>
               Премахни от историята
             </button>

@@ -50,12 +50,11 @@ class Publish(Action):
     mode: Literal["now"] = "now"
 
 
-WriterMode = Literal["self", "all", "selected"]
+WriterMode = Literal["review", "all"]
 
 
 class Writers(Input):
     writer_mode: WriterMode
-    writer_ids: list[UUID] = Field(default_factory=list, max_length=200)
 
 
 class SetWriters(Action, Writers):
@@ -127,6 +126,8 @@ class Event(BaseModel):
     failed: int
     can_write: bool
     read_only: bool
+    writer_mode: WriterMode
+    is_owner: bool
 
 
 class Fortune(BaseModel):
@@ -139,15 +140,24 @@ class Fortune(BaseModel):
     content_version: int
 
 
-class Contributions(Event):
+class Proposal(BaseModel):
+    id: UUID
+    display_text: str
+    spoken_text: str | None
+    author_username: str
+
+
+class Details(Event):
+    proposals: list[Proposal]
+
+
+class Contributions(Details):
     fortunes: list[Fortune]
     can_add: bool
     can_manage: bool
 
 
-class Management(Event):
-    writer_mode: WriterMode
-    writer_ids: list[UUID]
+class Management(Details):
     member_count: int
     fortunes: list[Fortune]
     drawn_count: int
@@ -160,23 +170,33 @@ class Filled(Event):
 READ_ONLY = (
     "(e.status='closed' OR (e.ends_at IS NOT NULL AND e.ends_at<=clock_timestamp()))"
 )
-WRITE_ACCESS = f"""NOT {READ_ONLY} AND (e.writer_mode='all' OR
-   (e.writer_mode='self' AND EXISTS (
-       SELECT FROM memberships m WHERE m.group_id=e.group_id AND m.user_id=:u
-         AND m.role='owner' AND m.status='active'))
-   OR (e.writer_mode='selected' AND EXISTS (
-       SELECT FROM event_writers w WHERE w.event_id=e.id AND w.user_id=:u)))"""
 EVENT = f"""SELECT e.id,e.title,e.group_id,e.version,s.added AS target_count,e.timezone,
     CASE WHEN s.added=0 THEN 'mixed' WHEN s.builtin_count=0 THEN 'manual'
          WHEN s.builtin_count=s.added THEN 'builtin' ELSE 'mixed' END AS source_mode,
-    {READ_ONLY} AS read_only,{WRITE_ACCESS} AS can_write,e.writer_mode,
+    {READ_ONLY} AS read_only,NOT {READ_ONLY} AS can_write,e.writer_mode,
+    EXISTS (SELECT FROM memberships m WHERE m.group_id=e.group_id AND m.user_id=:u
+         AND m.role='owner' AND m.status='active') AS is_owner,
     e.starts_at,e.ends_at,e.voice_id,e.audio_mode,
     CASE WHEN e.status IN ('open','scheduled') AND e.ends_at<=clock_timestamp() THEN 'closed'
          WHEN e.status='scheduled' AND e.starts_at<=clock_timestamp() THEN 'open' ELSE e.status END AS status,
     s.added AS count,s.total,s.remaining,s.pending,s.failed FROM events e CROSS JOIN LATERAL ({STOCK_SQL}) s """
-FORTUNES = """SELECT id,display_text,coalesce(spoken_text,display_text) AS spoken_text,author_username,author_id,content_version,
-    CASE WHEN builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source FROM fortunes WHERE event_id=:e """
-VISIBLE = "e.status <> 'draft'"
+FORTUNES = """SELECT f.id,display_text,coalesce(spoken_text,display_text) AS spoken_text,
+    u.username AS author_username,author_id,content_version,
+    CASE WHEN builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source FROM fortunes f
+    LEFT JOIN users u ON u.id=f.author_id AND u.disabled_at IS NULL
+    WHERE event_id=:e """
+
+
+def proposals(db, e, u, owner):
+    return rows(
+        db,
+        """SELECT p.id,p.display_text,p.spoken_text,u.username AS author_username
+        FROM fortune_proposals p JOIN users u ON u.id=p.user_id AND u.disabled_at IS NULL
+        WHERE p.event_id=:e AND (:owner OR p.user_id=:u) ORDER BY p.created_at,p.id""",
+        e=e,
+        u=u,
+        owner=owner,
+    )
 
 
 def summary(db, e, u):
@@ -198,20 +218,15 @@ def conflict(message, code="invalid_state"):
     fail(409, code, message)
 
 
-def locked(db, e, u, allowed, action=None, *, contribution=False, moderate=False):
+def locked(db, e, u, allowed, action=None, *, owner=False):
     event = one(db, "SELECT * FROM events WHERE id=:e FOR UPDATE", e=e)
     if not event:
         missing()
-    role = membership(db, event.group_id, u, host=not contribution)
+    role = membership(db, event.group_id, u, host=owner)
     if event.status == "closed" or (
         event.ends_at and event.ends_at <= db.scalar(text("SELECT clock_timestamp()"))
     ):
         conflict("Баницата вече е прибрана.")
-    if contribution and not (moderate and role == "owner"):
-        if not db.scalar(
-            text(f"SELECT {WRITE_ACCESS} FROM events e WHERE e.id=:e"), {"e": e, "u": u}
-        ):
-            forbidden()
     if action and action.expected_version != event.version:
         stale(event.version)
     if event.status not in allowed:
@@ -233,17 +248,15 @@ def changed(db, event, u, *, status=None):
 @router.get("/groups/{g}/events", response_model=list[Event])
 def list_events(g: UUID, db: DB, user: User):
     u = user["id"]
-    host = membership(db, g, u) == "owner"
+    membership(db, g, u)
     return rows(
         db,
         EVENT
         + """WHERE e.group_id=:g AND (e.status NOT IN ('closed','scheduled','open')
-        OR coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp()) AND (:host OR """
-        + VISIBLE
-        + ") ORDER BY e.created_at DESC",
+        OR coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp())
+        ORDER BY e.created_at DESC""",
         g=g,
         u=u,
-        host=host,
     )
 
 
@@ -251,7 +264,7 @@ def list_events(g: UUID, db: DB, user: User):
 def create_event(g: UUID, data: NewEvent, db: DB, user: User):
     u = user["id"]
     limit(db, f"event:{u}", 50, 3600)
-    membership(db, g, u, host=True, lock=True)
+    membership(db, g, u, lock=True)
     event = one(
         db,
         """INSERT INTO events(group_id,created_by,title,target_count,voice_id,model_revision)
@@ -267,7 +280,7 @@ def create_event(g: UUID, data: NewEvent, db: DB, user: User):
     return save_settings(db, draft, u, data, start=data.collect)
 
 
-def readable(db, e, u, host=False):
+def readable(db, e, u):
     found = one(
         db,
         """SELECT group_id FROM events WHERE id=:e AND (status NOT IN ('closed','scheduled','open') OR coalesce(purge_after,ends_at+interval '2160 hours')>clock_timestamp()) FOR SHARE""",
@@ -275,33 +288,20 @@ def readable(db, e, u, host=False):
     )
     if not found:
         missing()
-    role = membership(db, found.group_id, u, host=host)
-    event = one(
-        db,
-        EVENT + "WHERE e.id=:e AND (:host OR " + VISIBLE + ")",
-        e=e,
-        u=u,
-        host=role == "owner",
-    )
-    if not event:
-        missing()
-    return {**event, "can_manage": role == "owner" and not event.read_only}
-
-
-def selected_writers(db, e):
-    return list(
-        db.scalars(
-            text(
-                "SELECT user_id FROM event_writers WHERE event_id=:e ORDER BY user_id"
-            ),
-            {"e": e},
-        )
-    )
+    role = membership(db, found.group_id, u)
+    event = summary(db, e, u)
+    return {
+        **event,
+        "can_manage": not event.read_only,
+        "proposals": proposals(db, e, u, role == "owner")
+        if not event.read_only
+        else [],
+    }
 
 
 @router.get("/events/{e}/manage", response_model=Management)
 def management(e: UUID, db: DB, user: User):
-    event = readable(db, e, user["id"], host=True)
+    event = readable(db, e, user["id"])
     counts = one(
         db,
         """
@@ -316,59 +316,25 @@ def management(e: UUID, db: DB, user: User):
     return {
         **event,
         **counts,
-        "writer_ids": selected_writers(db, e),
-        "fortunes": rows(db, FORTUNES + "ORDER BY id", e=e),
+        "fortunes": rows(
+            db,
+            FORTUNES + " AND (:owner OR f.author_id=:u) ORDER BY f.id",
+            e=e,
+            owner=event["is_owner"],
+            u=user["id"],
+        ),
     }
 
 
-def validate_people(db, g, ids):
-    if len(set(ids)) != len(ids):
-        conflict(
-            "Избери всеки човек само веднъж.",
-            "invalid_participants",
-        )
-    active = rows(
-        db,
-        """SELECT m.user_id FROM memberships m JOIN users u ON u.id=m.user_id
-        WHERE m.group_id=:g AND m.user_id=ANY(:ids) AND m.status='active' AND u.disabled_at IS NULL
-        ORDER BY m.user_id FOR SHARE OF m,u""",
-        g=g,
-        ids=ids,
-    )
-    if len(active) != len(ids):
-        conflict(
-            "Избери само хора, които са на трапезата.",
-            "inactive_participant",
-        )
-
-
 def set_writers(db, event, u, data):
-    if (data.writer_mode == "selected") != bool(data.writer_ids):
-        fail(
-            422,
-            "invalid_writers",
-            "Провери кой може да добавя късмети. При „Избрани хора“ посочи поне един човек.",
-        )
-    validate_people(db, event.group_id, data.writer_ids)
-    if event.writer_mode == data.writer_mode and (
-        not data.writer_ids
-        or set(data.writer_ids) == set(selected_writers(db, event.id))
-    ):
+    if event.writer_mode == data.writer_mode:
         return
-    if event.writer_mode == "selected":
-        db.execute(text("DELETE FROM event_writers WHERE event_id=:e"), {"e": event.id})
-    if data.writer_ids:
-        db.execute(
-            text(
-                "INSERT INTO event_writers(event_id,group_id,user_id) VALUES (:e,:g,:u)"
-            ),
-            [{"e": event.id, "g": event.group_id, "u": uid} for uid in data.writer_ids],
-        )
-    if event.writer_mode != data.writer_mode:
-        db.execute(
-            text("UPDATE events SET writer_mode=:mode WHERE id=:e"),
-            {"e": event.id, "mode": data.writer_mode},
-        )
+    membership(db, event.group_id, u, host=True)
+    # Previously proposed texts still require an explicit decision.
+    db.execute(
+        text("UPDATE events SET writer_mode=:mode WHERE id=:e"),
+        {"e": event.id, "mode": data.writer_mode},
+    )
     audit(db, event.group_id, u, "event.writers", event.id)
 
 
@@ -381,6 +347,7 @@ def change_writers(e: UUID, data: SetWriters, db: DB, user: User):
         u,
         {"draft", "collecting", "ready", "preparing", "open", "scheduled"},
         data,
+        owner=True,
     )
     set_writers(db, event, u, data)
     return changed(db, event, u)
@@ -413,7 +380,8 @@ def save_settings(db, event, u, data: EventSettings, *, start=False):
     if values["audio_mode"] == "required":
         if event.audio_mode == "text_only" and db.scalar(
             text(
-                "select 1 from fortunes where event_id=:e and author_id is not null limit 1"
+                """select 1 from fortunes where event_id=:e and author_id is not null
+                union all select 1 from fortune_proposals where event_id=:e limit 1"""
             ),
             dict(e=e),
         ):
@@ -453,7 +421,7 @@ def contributions(e: UUID, db: DB, user: User):
     event = readable(db, e, u)
     return {
         **event,
-        "fortunes": rows(db, FORTUNES + " AND author_id=:u ORDER BY id", e=e, u=u),
+        "fortunes": rows(db, FORTUNES + " AND author_id=:u ORDER BY f.id", e=e, u=u),
         "can_add": event["can_write"]
         and event["status"] in ("collecting", "ready", "open", "scheduled")
         and event["count"] < 200,
@@ -494,11 +462,10 @@ def fortune_fields(db, event, data, exclude=None):
     if event.audio_mode == "required" or data.spoken_text:
         validate_spoken(spoken)
     key = canonical(data.display_text)
-    if len(key) > 500:
-        fail(422, "long_key", "Съкрати текста.")
     if one(
         db,
-        "SELECT id FROM fortunes WHERE event_id=:e AND normalized_key=:key AND id IS DISTINCT FROM :f",
+        """SELECT id FROM fortunes WHERE event_id=:e AND normalized_key=:key AND id IS DISTINCT FROM :f
+        UNION ALL SELECT id FROM fortune_proposals WHERE event_id=:e AND normalized_key=:key LIMIT 1""",
         e=event.id,
         key=key,
         f=exclude,
@@ -545,20 +512,101 @@ def finish_addition(db, event, u):
     return changed(db, event, u, status=status)
 
 
+ADDING = {"collecting", "ready", "open", "scheduled"}
+
+
+def requires_approval(event, role):
+    return event.writer_mode == "review" and role != "owner"
+
+
 @router.post("/events/{e}/fortunes", status_code=201, response_model=Event)
 def add_fortune(e: UUID, data: Write, db: DB, user: User):
     u = user["id"]
-    event, _ = locked(
-        db, e, u, {"collecting", "ready", "open", "scheduled"}, contribution=True
-    )
+    event, role = locked(db, e, u, ADDING)
     reserve(db, event, 1)
     values = fortune_fields(db, event, data)
+    if requires_approval(event, role):
+        if (
+            db.scalar(
+                text("SELECT count(*) FROM fortune_proposals WHERE event_id=:e"),
+                {"e": e},
+            )
+            >= 200
+        ):
+            conflict("Изчакай прегледа на изпратените предложения.", "proposals_full")
+        db.execute(
+            text("""INSERT INTO fortune_proposals(event_id,group_id,user_id,display_text,spoken_text,normalized_key)
+            VALUES(:e,:g,:u,:display,nullif(:spoken,:display),:key)"""),
+            {**values, "g": event.group_id, "u": u},
+        )
+        return changed(db, event, u)
+    return admit(db, event, values, author=u, actor=u)
+
+
+def admit(db, event, values, *, author, actor):
     db.execute(
         text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
         VALUES(:e,:g,:u,:display,:spoken,:key)"""),
-        {**values, "g": event.group_id, "u": u},
+        {**values, "g": event.group_id, "u": author},
     )
-    return finish_addition(db, event, u)
+    return finish_addition(db, event, actor)
+
+
+@router.post("/events/{e}/proposals/{p}/approve", response_model=Event)
+def approve(e: UUID, p: UUID, db: DB, user: User):
+    u = user["id"]
+    event, _ = locked(db, e, u, ADDING, owner=True)
+    proposal = one(
+        db, "SELECT * FROM fortune_proposals WHERE event_id=:e AND id=:p", e=e, p=p
+    )
+    if not proposal:
+        missing()
+    membership(db, event.group_id, proposal.user_id)
+    reserve(db, event, 1)
+    # Revalidate against current settings; rollback restores the proposal on failure.
+    if not db.scalar(
+        text("DELETE FROM fortune_proposals WHERE event_id=:e AND id=:p RETURNING id"),
+        {"e": e, "p": p},
+    ):
+        missing()
+    values = fortune_fields(
+        db,
+        event,
+        Write(
+            display_text=proposal.display_text,
+            spoken_text=proposal.spoken_text
+            if event.audio_mode == "required"
+            else None,
+        ),
+    )
+    return admit(db, event, values, author=proposal.user_id, actor=u)
+
+
+@router.post("/events/{e}/proposals/{p}/reject", response_model=Event)
+def reject(e: UUID, p: UUID, db: DB, user: User):
+    u = user["id"]
+    event, _ = locked(db, e, u, ADDING | {"preparing"}, owner=True)
+    if not db.scalar(
+        text("DELETE FROM fortune_proposals WHERE event_id=:e AND id=:p RETURNING id"),
+        {"e": e, "p": p},
+    ):
+        missing()
+    audit(db, event.group_id, u, "fortune.reject", e)
+    return changed(db, event, u)
+
+
+@router.delete("/events/{e}/proposals/{p}", response_model=Event)
+def withdraw(e: UUID, p: UUID, db: DB, user: User):
+    u = user["id"]
+    event, _ = locked(db, e, u, ADDING | {"preparing", "draft"})
+    if not db.scalar(
+        text(
+            "DELETE FROM fortune_proposals WHERE event_id=:e AND id=:p AND user_id=:u RETURNING id"
+        ),
+        {"e": e, "p": p, "u": u},
+    ):
+        missing()
+    return changed(db, event, u)
 
 
 def check_author(db, e, f, u, version, moderator=False):
@@ -579,7 +627,9 @@ def check_author(db, e, f, u, version, moderator=False):
 @router.patch("/events/{e}/fortunes/{f}", response_model=Event)
 def update_fortune(e: UUID, f: UUID, data: Revise, db: DB, user: User):
     u = user["id"]
-    event, _ = locked(db, e, u, {"collecting"}, contribution=True)
+    event, role = locked(db, e, u, {"collecting"})
+    if requires_approval(event, role):
+        forbidden()
     check_author(db, e, f, u, data.content_version)
     values = fortune_fields(db, event, data, f)
     db.execute(
@@ -599,7 +649,7 @@ def remove_fortune(
     if_match: Annotated[str, Header(pattern=r'^(?:[0-9]{1,19}|"[0-9]{1,19}")$')],
 ):
     u = user["id"]
-    event, role = locked(db, e, u, {"collecting"}, contribution=True, moderate=True)
+    event, role = locked(db, e, u, {"collecting"})
     check_author(db, e, f, u, int(if_match.strip('"')), role == "owner")
     db.execute(
         text("DELETE FROM fortunes WHERE event_id=:e AND id=:f"), {"e": e, "f": f}
@@ -612,15 +662,16 @@ def remove_fortune(
 @router.post("/events/{e}/fill-builtin", response_model=Filled)
 def fill(e: UUID, data: Fill, db: DB, user: User):
     u = user["id"]
-    event, _ = locked(
-        db, e, u, {"collecting", "ready", "open", "scheduled"}, data, contribution=True
-    )
+    event, role = locked(db, e, u, ADDING, data)
+    if requires_approval(event, role):
+        forbidden()
     free = data.count or 1
     reserve(db, event, free)
     added = db.execute(
         text("""INSERT INTO fortunes(event_id,group_id,builtin_id,display_text,spoken_text,normalized_key)
         SELECT :e,:g,b.id,b.display_text,b.spoken_text,b.normalized_key FROM builtin_fortunes b
         WHERE b.active AND NOT EXISTS(SELECT FROM fortunes f WHERE f.event_id=:e AND f.normalized_key=b.normalized_key)
+        AND NOT EXISTS(SELECT FROM fortune_proposals p WHERE p.event_id=:e AND p.normalized_key=b.normalized_key)
         ORDER BY random() LIMIT :free RETURNING id"""),
         {"e": e, "g": event.group_id, "free": free},
     ).all()
@@ -729,4 +780,9 @@ def close(e: UUID, data: Action, db: DB, user: User):
         WHERE id=:e"""),
         {"e": e, "when": when},
     )
-    return changed(db, event, u)
+    result = changed(db, event, u)
+    db.commit()
+    from audio_lifecycle import flush_retired
+
+    flush_retired()
+    return result
