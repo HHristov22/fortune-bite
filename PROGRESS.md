@@ -296,3 +296,9 @@ Vercel Web Analytics е ограничен до основния Production ад
 - GET /invitations връща в invited_by собственото име и фамилията от профила на подателя. Полето за покана показва „@......“. Генерираният договор е обновен със scripts/client.sh. Не се изисква миграция.
 - Минаха 17 проверки със scripts/qa.sh tests/test_groups.py, 35 теста с npm test и 4 проверки за покани в Chromium и WebKit със scripts/qa.sh browser. Прегледано е известието при 360 px. Успешни са Ruff, npm run check, build, check_bundle.py, check_kit.py и verify_routes.py.
 - Локалният API е рестартиран и проверен на порт 8000. Версията е достъпна за преглед на http://localhost:5189/groups. Няма блокери за локален преглед или промени в Production. Преди публикуване остава отделното одобрение.
+
+## 27 декември 2026 г. · Избор между Лора и Явор
+
+- При създаване и управление на трапеза списъкът показва само активните Лора и Явор. Лора остава изборът по подразбиране. Общият каталог, записите и API са запазени.
+- Минаха npm run check, npm test (35 теста), build и 6 проверки със scripts/qa.sh browser в Chromium и WebKit, включително избор на Явор и презареждане. Минаха check_kit.py, check_bundle.py и verify_routes.py.
+- Готово за локален преглед на http://localhost:5189/groups/new. Няма блокери или промени в Production. Преди публикуване остава отделното одобрение.

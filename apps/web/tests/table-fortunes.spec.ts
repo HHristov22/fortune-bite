@@ -75,6 +75,7 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
   await page.reload();
   await expect(deadline).toHaveValue(nextDate);
   await expect(reader).toHaveValue("yavor");
+  await expect(reader.getByRole("option")).toHaveText(["Лора", "Явор"]);
   await link(page, "Към трапезата").click();
   await expect(button(page, "Добави късмети")).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);

@@ -78,7 +78,10 @@ export function VoicePicker({ initial }: { initial: string }) {
   const id = useId();
   const voices = useData<Voice[]>("/voices");
   const [value, set] = useState(initial);
-  const current = voices.data?.find((v) => v.id === value);
+  const choices = voices.data?.filter(
+    (v) => v.id === "lora" || v.id === "yavor",
+  );
+  const current = choices?.find((v) => v.id === value);
   const sample = current?.sample_url;
   return (
     <div className="voice-picker">
@@ -95,16 +98,16 @@ export function VoicePicker({ initial }: { initial: string }) {
             Избери глас
           </option>
         )}
-        {voices.data?.map((v) => (
+        {choices?.map((v) => (
           <option key={v.id} value={v.id}>
             {v.label}
           </option>
         ))}
       </select>
-      {voices.data?.length === 0 ? (
+      {choices?.length === 0 ? (
         <p role="status">В момента няма гласове за избор.</p>
       ) : (
-        voices.data &&
+        choices &&
         !current && (
           <p role="status">Този глас вече не е достъпен. Избери друг.</p>
         )

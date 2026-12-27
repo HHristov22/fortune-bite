@@ -37,11 +37,7 @@ test("three independent members", async ({ browser }) => {
   const voice = m.getByLabel("Кой ще прочете късметите?");
   await expect(voice).toHaveValue("lora");
 
-  for (const name of ["Иво", "Лора", "Ники", "Сияна", "Вера", "Явор"]) {
-    await expect(voice.getByRole("option", { name, exact: true })).toHaveCount(
-      1,
-    );
-  }
+  await expect(voice.getByRole("option")).toHaveText(["Лора", "Явор"]);
   await expect(m.getByText(/GlasLab/)).toHaveCount(0);
   for (const width of sizes) {
     await m.setViewportSize({ width, height: 860 });
