@@ -239,19 +239,17 @@ export function SettingsForm({
     writer_mode: "review",
   });
   const save = useAction(async (form: FormData) => {
-    const identity = {
-      name: String(form.get("name")).trim(),
-      kind: form.get("kind"),
-    };
+    const name = String(form.get("name")).trim();
     if (g) {
-      await api("/groups/" + g.id, "PATCH", identity);
+      await api("/groups/" + g.id, "PATCH", { name });
       return;
     }
     const created = await api<components["schemas"]["NewGroup"]>(
       "/groups",
       "POST",
       {
-        ...identity,
+        name,
+        kind: form.get("kind"),
         ...rules,
         ends_on: form.get("ends_on"),
         audio_mode: form.get("audio_mode"),
@@ -290,13 +288,17 @@ export function SettingsForm({
                 defaultValue={g?.name}
               />
             </label>
-            <label>
-              Кого ще поканиш?
-              <select name="kind" defaultValue={g?.kind}>
-                <Options items={kinds} />
-              </select>
-            </label>
-            {!g && <Deadline />}
+            {!g && (
+              <>
+                <label>
+                  Кого ще поканиш?
+                  <select name="kind" defaultValue="family">
+                    <Options items={kinds} />
+                  </select>
+                </label>
+                <Deadline />
+              </>
+            )}
           </div>
           {!g && (
             <div className="stack">
@@ -307,10 +309,10 @@ export function SettingsForm({
         </fieldset>
         <Feedback
           error={save.error}
-          success={g && save.isSuccess ? "Промените са запазени." : ""}
+          success={g && save.isSuccess ? "Името е запазено." : ""}
         />
         <button disabled={save.isPending}>
-          {g ? "Запази настройките" : "Сложи трапеза"}
+          {g ? "Запази името" : "Сложи трапеза"}
         </button>
       </form>
     </>
@@ -419,7 +421,6 @@ function Members({ base, host }: { base: string; host: boolean }) {
       {members.data?.map((m) => (
         <div className="entry table-member" key={m.id}>
           <Person person={m} />
-          <Role role={m.role} label={m.role_label} />
           {host && m.role !== "owner" && (
             <button
               className="quiet"

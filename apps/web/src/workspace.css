@@ -769,7 +769,7 @@ button.delete-table:hover {
   padding: 0.35rem 0.4rem;
   font-size: 0.92rem;
 }
-.sheet-actions button.quiet:last-child {
+.sheet-actions button.remove-fortune {
   color: #9a2035;
 }
 .workspace dialog:has(> .catalog-picker) {

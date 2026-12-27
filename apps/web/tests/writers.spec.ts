@@ -83,6 +83,7 @@ test("moderated guest suggestions require approval, and open mode adds directly"
     writer.getByText("Смях и слънце!", { exact: true }),
   ).toBeVisible();
   await expect(button(writer, "Редактирай")).toHaveCount(0);
+  await expect(button(writer, "Премахни")).toHaveCount(0);
   await button(writer, "Предложи късмет").click();
   await writer.getByLabel("Текст на късмета").fill("Изненада!");
   await button(writer, "Изпрати за одобрение").click();
@@ -102,6 +103,7 @@ test("moderated guest suggestions require approval, and open mode adds directly"
   await writer.getByLabel("Текст на късмета").fill("Късмет за всички!");
   await button(writer, "Добави късмет").click();
   await expect(writer.getByText("Добавени късмети · 2")).toBeVisible();
+  await expect(button(writer, "Премахни")).toHaveCount(0);
   await expect(link(writer, "Управление")).toHaveCount(0);
   await expect(button(writer, "Свободно добавяне")).toHaveCount(0);
   await expect(button(writer, "Подготви баницата")).toHaveCount(0);
@@ -126,7 +128,10 @@ test("moderated guest suggestions require approval, and open mode adds directly"
   await writer.reload();
   await expect(link(writer, "Управление")).toBeVisible();
   await expect(link(writer, "Настройки")).toBeVisible();
-  await expect(writer.getByText("Чорбаджийка", { exact: true })).toBeVisible();
+  await expect(
+    writer.locator(".group-meta").getByText("Чорбаджийка", { exact: true }),
+  ).toBeVisible();
+  await expect(button(writer, "Премахни")).toHaveCount(2);
   await writer.close();
   await host.close();
 });

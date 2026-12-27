@@ -1329,6 +1329,16 @@ export interface components {
         };
         /** DrawCount */
         DrawCount: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "owner" | "member";
+            /**
+             * Role Label
+             * @enum {string}
+             */
+            role_label: "Чорбаджия" | "Чорбаджийка" | "Гост" | "Гостенка";
             /** Username */
             username: string;
             /** First Name */
@@ -1379,9 +1389,7 @@ export interface components {
         /** EditSettings */
         EditSettings: {
             /** Name */
-            name?: string | null;
-            /** Kind */
-            kind?: ("family" | "friends" | "community") | null;
+            name: string;
         };
         /** Event */
         Event: {
@@ -1780,6 +1788,16 @@ export interface components {
         };
         /** Member */
         Member: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "owner" | "member";
+            /**
+             * Role Label
+             * @enum {string}
+             */
+            role_label: "Чорбаджия" | "Чорбаджийка" | "Гост" | "Гостенка";
             /** Username */
             username: string;
             /** First Name */
@@ -1793,16 +1811,6 @@ export interface components {
              * Format: uuid
              */
             id: string;
-            /**
-             * Role
-             * @enum {string}
-             */
-            role: "owner" | "member";
-            /**
-             * Role Label
-             * @enum {string}
-             */
-            role_label: "Чорбаджия" | "Чорбаджийка" | "Гост" | "Гостенка";
         };
         /** NearestEvent */
         NearestEvent: {

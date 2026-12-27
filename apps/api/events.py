@@ -592,7 +592,7 @@ def withdraw(e: UUID, p: UUID, db: DB, user: User):
     return changed(db, event, u)
 
 
-def check_author(db, e, f, u, version, moderator=False):
+def check_undrawn(db, e, f, version, *, author=None):
     fortune = one(
         db,
         "SELECT author_id,content_version FROM fortunes WHERE event_id=:e AND id=:f",
@@ -601,7 +601,7 @@ def check_author(db, e, f, u, version, moderator=False):
     )
     if not fortune:
         missing()
-    if not moderator and fortune.author_id != u:
+    if author is not None and fortune.author_id != author:
         forbidden()
     if db.scalar(
         text("SELECT EXISTS(SELECT FROM draws WHERE event_id=:e AND fortune_id=:f)"),
@@ -618,7 +618,7 @@ def update_fortune(e: UUID, f: UUID, data: Revise, db: DB, user: User):
     event, role = locked(db, e, u, ADDING)
     if requires_approval(event, role):
         forbidden()
-    check_author(db, e, f, u, data.content_version)
+    check_undrawn(db, e, f, data.content_version, author=u)
     values = fortune_fields(db, event, data, f)
     db.execute(
         text("""UPDATE fortunes SET display_text=:display,spoken_text=:spoken,normalized_key=:key,
@@ -642,8 +642,8 @@ def remove_fortune(
     if_match: Annotated[str, Header(pattern=r'^(?:[0-9]{1,19}|"[0-9]{1,19}")$')],
 ):
     u = user["id"]
-    event, role = locked(db, e, u, ADDING)
-    check_author(db, e, f, u, int(if_match.strip('"')), role == "owner")
+    event, _ = locked(db, e, u, ADDING, owner=True)
+    check_undrawn(db, e, f, int(if_match.strip('"')))
     db.execute(
         text("DELETE FROM fortunes WHERE event_id=:e AND id=:f"), {"e": e, "f": f}
     )

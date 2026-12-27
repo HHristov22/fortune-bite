@@ -486,6 +486,8 @@ function Writings({
         >
           {e.fortunes.map((f) => {
             const recording = byFortune.get(f.id);
+            const canEdit =
+              f.author_id === userId && (e.is_owner || e.writer_mode === "all");
             return (
               <article key={f.id} className="entry fortune-sheet">
                 <p>{f.display_text}</p>
@@ -493,18 +495,16 @@ function Writings({
                 {e.audio_mode === "required" && recording && (
                   <Recording item={recording} base={base} />
                 )}
-                {!f.drawn &&
-                  e.can_write &&
-                  (e.is_owner || f.author_id === userId) && (
-                    <div className="row sheet-actions">
-                      {f.author_id === userId &&
-                        (e.is_owner || e.writer_mode === "all") && (
-                          <button className="quiet" onClick={() => set(f)}>
-                            Редактирай
-                          </button>
-                        )}
+                {!f.drawn && e.can_write && (e.is_owner || canEdit) && (
+                  <div className="row sheet-actions">
+                    {canEdit && (
+                      <button className="quiet" onClick={() => set(f)}>
+                        Редактирай
+                      </button>
+                    )}
+                    {e.is_owner && (
                       <button
-                        className="quiet"
+                        className="quiet remove-fortune"
                         disabled={remove.isPending}
                         onClick={() => {
                           if (confirm("Да премахна ли късмета?"))
@@ -513,8 +513,9 @@ function Writings({
                       >
                         Премахни
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
+                )}
               </article>
             );
           })}

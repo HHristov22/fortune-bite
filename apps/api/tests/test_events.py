@@ -175,7 +175,11 @@ def test_mixed_and_visibility(party):
     check(write(member, path, "Дълга ваканция!"), 201)
     assert action(host, path, "publish", mode="now").status_code == 409
     extra = check(member.get(path + "/contributions/me"))["fortunes"][0]["id"]
-    check(member.delete(path + "/fortunes/" + extra, headers={"If-Match": "1"}))
+    target = path + "/fortunes/" + extra
+    for mode in ("review", "all"):
+        check(writers(host, path, mode))
+        assert member.delete(target, headers={"If-Match": "1"}).status_code == 403
+    check(host.delete(target, headers={"If-Match": "1"}))
     assert check(action(host, path, "fill-builtin", count=2))["added"] == 2
     fortunes = check(host.get(path + "/manage"))["fortunes"]
     assert (
@@ -636,7 +640,16 @@ def test_replenishment_and_group_privacy(party):
     assert check(clients["guest"].get(group + "/counts")) == counts
     assert len(counts) == 5
     assert all(
-        set(item) == {"username", "first_name", "last_name", "avatar_id", "draw_count"}
+        set(item)
+        == {
+            "username",
+            "first_name",
+            "last_name",
+            "avatar_id",
+            "role",
+            "role_label",
+            "draw_count",
+        }
         for item in counts
     )
     assert sorted(item["draw_count"] for item in counts) == [0, 0, 0, 0, 2]

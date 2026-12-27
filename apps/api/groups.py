@@ -46,8 +46,7 @@ class NewTable(Settings):
 
 
 class EditSettings(Input):
-    name: Name | None = None
-    kind: Kind | None = None
+    name: Name
 
 
 class NearestEvent(BaseModel):
@@ -62,6 +61,8 @@ class NearestEvent(BaseModel):
 
 
 class GroupIdentity(BaseModel):
+    role: Role
+    role_label: RoleLabel
     username: str
     first_name: str
     last_name: str
@@ -119,8 +120,6 @@ class CodeInfo(BaseModel):
 
 class Member(GroupIdentity):
     id: UUID
-    role: Role
-    role_label: RoleLabel
 
 
 class Removal(Input):
@@ -339,7 +338,8 @@ def draw_counts(g: UUID, db: DB, user: User, event_id: UUID | None = None):
         missing()
     return rows(
         db,
-        """SELECT u.username,u.first_name,u.last_name,u.avatar_id,coalesce(t.draw_count,0) AS draw_count
+        f"""SELECT u.username,u.first_name,u.last_name,u.avatar_id,m.role,{ROLE_LABEL_SQL},
+        coalesce(t.draw_count,0) AS draw_count
         FROM memberships m JOIN users u ON u.id=m.user_id
         LEFT JOIN (
             SELECT d.user_id,count(*) AS draw_count FROM draws d
@@ -390,34 +390,28 @@ def create_group(data: NewTable, db: DB, user: User):
 
 @router.patch("/groups/{g}", response_model=Group)
 def update_group(g: UUID, data: EditSettings, db: DB, user: User):
-    if data.name:
-        # Same lock order as deletion. Check access before taking an event lock.
-        if not one(
-            db,
-            """SELECT user_id FROM memberships WHERE group_id=:g AND user_id=:u AND status='active'""",
-            g=g,
-            u=user["id"],
-        ):
-            missing()
-        one(
-            db,
-            "SELECT id FROM events WHERE group_id=:g AND NOT legacy_extra FOR UPDATE",
-            g=g,
-        )
-    membership(db, g, user["id"], host=True, lock=True)
-    db.execute(
-        text(
-            """UPDATE groups SET name=coalesce(:name,name),kind=coalesce(:kind,kind) WHERE id=:g"""
-        ),
-        dict(g=g, **data.model_dump()),
+    # Same lock order as deletion. Check access before taking an event lock.
+    if not one(
+        db,
+        """SELECT user_id FROM memberships WHERE group_id=:g AND user_id=:u AND status='active'""",
+        g=g,
+        u=user["id"],
+    ):
+        missing()
+    one(
+        db,
+        "SELECT id FROM events WHERE group_id=:g AND NOT legacy_extra FOR UPDATE",
+        g=g,
     )
-    if data.name:
-        db.execute(
-            text("""UPDATE events SET title=:name,version=version+1
-            WHERE group_id=:g AND NOT legacy_extra AND title<>:name
-              AND status<>'closed' AND (ends_at IS NULL OR ends_at>clock_timestamp())"""),
-            dict(g=g, name=data.name),
-        )
+    membership(db, g, user["id"], host=True, lock=True)
+    params = dict(g=g, name=data.name)
+    db.execute(text("UPDATE groups SET name=:name WHERE id=:g"), params)
+    db.execute(
+        text("""UPDATE events SET title=:name,version=version+1
+        WHERE group_id=:g AND NOT legacy_extra AND title<>:name
+          AND status<>'closed' AND (ends_at IS NULL OR ends_at>clock_timestamp())"""),
+        params,
+    )
     return get_group(g, db, user)
 
 

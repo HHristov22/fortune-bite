@@ -38,6 +38,18 @@ test("the remaining guest takes over when the owner leaves", async ({
   await button(guest, "Стани от трапезата").click();
   await expect(guest.getByRole("dialog")).toContainText("няма друг човек");
   await link(guest, "Към настройките").click();
+  await expect(guest.getByLabel("Кого ще поканиш?")).toHaveCount(0);
+  const title = guest.getByLabel("Име на трапезата");
+  await title.fill("Нова година");
+  const rename = guest.waitForRequest(
+    (req) =>
+      req.method() === "PATCH" && /\/groups\/[a-f0-9-]+$/.test(req.url()),
+  );
+  await button(guest, "Запази името").click();
+  expect((await rename).postDataJSON()).toEqual({ name: "Нова година" });
+  await expect(guest.getByText("Името е запазено.")).toBeVisible();
+  await guest.reload();
+  await expect(title).toHaveValue("Нова година");
   await expect(button(guest, "Изтрий трапезата")).toBeVisible();
   await expect(button(guest, "Архивирай трапезата")).toHaveCount(0);
   await Promise.all([host.close(), guest.close()]);

@@ -37,21 +37,14 @@
   font-weight: 700;
 }
 .table-member {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 0.55rem;
 }
-.table-member .group-person {
-  grid-column: 1 / -1;
-  overflow-wrap: anywhere;
-}
-.table-member .role-label {
-  place-self: center start;
-  margin-left: 2.9rem;
-  font-size: 0.8rem;
-}
 .table-member button.quiet {
+  margin-left: auto;
   min-height: 44px;
   padding: 0.4rem;
 }

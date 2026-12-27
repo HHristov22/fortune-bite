@@ -1,3 +1,4 @@
+import type { components } from "./api/generated/types";
 import { Check } from "lucide-react";
 import "./avatar.css";
 
@@ -88,18 +89,18 @@ export function AvatarPicker({
 export function Person({
   person: p,
 }: {
-  person: {
-    first_name: string;
-    last_name: string;
-    avatar_id: number;
-    username: string;
-  };
+  person: Omit<components["schemas"]["Member"], "id">;
 }) {
   return (
     <span className="group-person">
       <Avatar id={p.avatar_id} />
-      <span>
-        {p.first_name} {p.last_name}
+      <span className="person-info">
+        <span className="person-heading">
+          <span>
+            {p.first_name} {p.last_name}
+          </span>
+          <span className={"role-label " + p.role}>{p.role_label}</span>
+        </span>
         <small>@{p.username}</small>
       </span>
     </span>

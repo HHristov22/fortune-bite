@@ -90,3 +90,35 @@
   font-weight: 550;
   margin-top: 0.16rem;
 }
+
+.group-person .person-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.person-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+.person-heading .role-label {
+  align-self: baseline;
+  padding: 0.14rem 0.5rem;
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+@media (max-width: 30rem) {
+  .group-person {
+    gap: 0.35rem;
+  }
+  .group-person .avatar {
+    width: 1.9rem;
+  }
+  .person-heading {
+    font-size: 0.875rem;
+    gap: 0.3rem;
+  }
+  .person-heading .role-label {
+    padding-inline: 0.3rem;
+    font-size: 0.69rem;
+  }
+}

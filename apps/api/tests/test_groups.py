@@ -118,7 +118,13 @@ def test_retired_group_fields_and_access_audit(family):
         )
         assert host.patch(path, json={field: value}).status_code == 422
     assert host.patch(path, json={"default_voice_id": "yavor"}).status_code == 422
-    assert host.patch(path, json={"name": "Тест 2"}).is_success
+    assert (
+        host.patch(path, json={"name": "Смяна", "kind": "friends"}).status_code == 422
+    )
+    assert host.patch(path, json={}).status_code == 422
+    assert host.get(path).json()["name"] == "Тест"
+    renamed = host.patch(path, json={"name": "Тест 2"}).json()
+    assert renamed["name"] == "Тест 2" and renamed["kind"] == group["kind"]
     assert clients["yana"].post("/groups/join", json={"code": group["code"]}).is_success
     with core.engine.connect() as conn:
         assert sorted(
@@ -233,7 +239,7 @@ def test_member_identity_visible_only_in_active_group(family):
     assert outsider.get(path + "/members").status_code == 404
     keys = {"username", "first_name", "last_name", "avatar_id"}
     for viewer, route, extra in [
-        (member, "/counts", {"draw_count"}),
+        (member, "/counts", {"role", "role_label", "draw_count"}),
         (owner, "/members", {"id", "role", "role_label"}),
     ]:
         rows = viewer.get(path + route).json()
@@ -587,10 +593,13 @@ def test_role_label_depends_on_table_and_current_profile(family):
         assert group["role_label"] == owner_label
         assert guest.post("/groups/join", json={"code": group["code"]}).is_success
         assert guest.get(path).json()["role_label"] == member_label
-        assert {m["role_label"] for m in guest.get(path + "/members").json()} == {
-            owner_label,
-            member_label,
-        }
+        for route in ("/members", "/counts"):
+            assert {
+                m["role"]: m["role_label"] for m in guest.get(path + route).json()
+            } == {
+                "owner": owner_label,
+                "member": member_label,
+            }
     with core.engine.begin() as conn:
         conn.execute(
             text("update users set gender='male' where id=:u"),

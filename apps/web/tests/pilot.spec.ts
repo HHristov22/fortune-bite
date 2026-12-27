@@ -126,7 +126,8 @@ test("three independent members", async ({ browser }) => {
   await expect(y.getByRole("heading", { name: "Христови" })).toBeVisible();
   await link(m, "Настройки").click();
   await expect(m.getByLabel("Име на трапезата")).toHaveValue("Христови");
-  await expect(m.getByLabel("Кого ще поканиш?")).toBeVisible();
+  await expect(m.getByLabel("Кого ще поканиш?")).toHaveCount(0);
+  await expect(button(m, "Запази името")).toBeVisible();
   await expect(m.getByLabel("Кой ще прочете късметите?")).toHaveCount(0);
   await expect(m.getByLabel("Как да добавяме късмети?")).toHaveCount(0);
   await expect(m.getByLabel("Кога ще вдигнем трапезата?")).toHaveCount(0);
@@ -183,7 +184,9 @@ test("three independent members", async ({ browser }) => {
   await expect(h.getByText("Баницата е на трапезата!")).toBeVisible();
   await snap(h, "active-groups");
   await h.getByRole("link", { name: /Христови/ }).click();
-  await expect(h.getByText("Гост", { exact: true })).toBeVisible();
+  await expect(
+    h.locator(".group-meta").getByText("Гост", { exact: true }),
+  ).toBeVisible();
   await expect(link(h, "Отвори")).toHaveCount(0);
   await expect(button(h, "Нов късмет")).toBeVisible();
   await snap(h, "active-group");
@@ -326,6 +329,20 @@ test("three independent members", async ({ browser }) => {
     h.getByRole("table", { name: "Парчета от „Христови“" }),
   ).toBeVisible();
   await expect(h.getByText("Всички поводи")).toHaveCount(0);
+  for (const [name, role] of [
+    ["Христо Христов", "Гост"],
+    ["Мария Христова", "Чорбаджийка"],
+    ["Яна Николова", "Гостенка"],
+  ]) {
+    const person = h.getByRole("rowheader").filter({ hasText: name });
+    await expect(person.locator(".person-heading .role-label")).toHaveText(
+      role,
+    );
+    await expect(person.locator(".person-heading")).toHaveCSS(
+      "flex-direction",
+      "row",
+    );
+  }
   await snap(h, "group-counts");
   await m.goto(manage);
   await button(m, "Добави късмети").click();
@@ -365,7 +382,9 @@ test("three independent members", async ({ browser }) => {
   await expect(h.getByLabel("Код за трапезата")).toHaveValue(otherCode);
   await expect(h).toHaveURL(/groups\/join$/);
   await button(h, "Седни на трапезата").click();
-  await expect(h.getByText("Гост", { exact: true })).toBeVisible();
+  await expect(
+    h.locator(".group-meta").getByText("Гост", { exact: true }),
+  ).toBeVisible();
   await expect(link(h, "Настройки")).toHaveCount(0);
   await expect(link(h, "Управление")).toHaveCount(0);
   await h.goto("/groups");
