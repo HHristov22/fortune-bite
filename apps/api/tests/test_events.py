@@ -20,11 +20,11 @@ from catalog import import_catalog
 def loaded():
     assert core.local
     with core.engine.begin() as conn:
-        assert import_catalog(conn) == import_catalog(conn) == 10
+        assert import_catalog(conn) == import_catalog(conn) == 20
         assert conn.execute(
             text("""SELECT count(*),count(DISTINCT normalized_key)
             FROM builtin_fortunes WHERE active""")
-        ).one() == (10, 10)
+        ).one() == (20, 20)
 
 
 def draft_group(host, name):
@@ -1148,7 +1148,7 @@ def test_catalog_requires_explicit_atomic_selection(party):
     guest = clients["hristo"]
     rows = check(owner.get(path + "/catalog"))
     assert check(guest.get(path + "/catalog")) == rows
-    assert len(rows) == 10 and not any(item["added"] for item in rows)
+    assert len(rows) == 20 and not any(item["added"] for item in rows)
     first, second = rows[6], rows[3]
 
     def choose(*ids):
@@ -1231,7 +1231,7 @@ def test_catalog_sync_drops_unused_entries_without_breaking_prior_tables(party):
     try:
         check(action(owner, path, "fill-builtin", builtin_ids=[str(old)]))
         with core.engine.begin() as conn:
-            assert import_catalog(conn) == 10
+            assert import_catalog(conn) == 20
             assert (
                 conn.scalar(
                     text("select active from builtin_fortunes where id=:id"),
@@ -1245,7 +1245,7 @@ def test_catalog_sync_drops_unused_entries_without_breaking_prior_tables(party):
                 )
                 is None
             )
-        assert len(check(owner.get(path + "/catalog"))) == 10
+        assert len(check(owner.get(path + "/catalog"))) == 20
         assert check(owner.post(path + "/draw", json={}), 201)[
             "display_text"
         ].startswith("Минал текст")
@@ -1365,7 +1365,7 @@ def test_pending_catalog_proposal_survives_catalog_refresh(party):
             )
         assert owner.post(decision + "/approve").status_code == 409
         with core.engine.begin() as conn:
-            assert import_catalog(conn) == 10
+            assert import_catalog(conn) == 20
             assert (
                 conn.scalar(
                     text("select active from builtin_fortunes where id=:key"),

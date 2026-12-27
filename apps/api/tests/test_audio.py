@@ -883,6 +883,21 @@ def test_automatic_reading_in_background_preserves_display_and_old_assets(
     assert sent == [prepared, original]
 
 
+def test_prewarm_selected_readers(monkeypatch):
+    calls = []
+
+    def cached(row):
+        calls.append((row["builtin_id"], row["voice_id"]))
+        return "sample", 5000, False
+
+    monkeypatch.setattr(worker, "catalog_recording", cached)
+    assert worker.prewarm(20, ["lora", "yavor"]) == dict(generated=0, reused=40)
+    assert len(set(calls)) == 40
+    assert {voice for _, voice in calls} == {"lora", "yavor"}
+    with pytest.raises(ValueError):
+        worker.prewarm(21)
+
+
 @pytest.mark.skipif(
     os.getenv("REAL_CATALOG_AUDIO") != "1", reason="Opt in to six real GlasLab calls"
 )
@@ -894,7 +909,7 @@ def test_real_catalog_audio(monkeypatch, tmp_path):
     with core.engine.connect() as conn:
         assert (
             conn.scalar(text("select count(*) from builtin_fortunes where active"))
-            == 10
+            == 20
         )
         assert set(conn.scalars(text("select id from voices where active"))) == {
             "ivo",
@@ -1030,7 +1045,7 @@ def test_catalog_version_and_busy_lease(queue, monkeypatch):
 
 
 @pytest.mark.skipif(
-    not os.getenv("QA_CATALOG_DIR"), reason="Requires ten pre-recorded catalog texts"
+    not os.getenv("QA_CATALOG_DIR"), reason="Requires the recordings for Lora and Yavor"
 )
 def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
     """Use a private copy of the complete catalog. No network or demo writes."""
@@ -1045,11 +1060,20 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
     monkeypatch.setattr(
         worker, "synthesize", lambda _: pytest.fail("Unexpected synthesis")
     )
-    assert worker.prewarm(10) == dict(generated=0, reused=60)
+    readers = ["lora", "yavor"]
+    assert worker.prewarm(20, readers) == dict(generated=0, reused=40)
+    with core.engine.connect() as conn:
+        readings = dict(
+            conn.execute(
+                text(
+                    "SELECT id::text, coalesce(spoken_text,display_text) FROM builtin_fortunes WHERE active"
+                )
+            ).all()
+        )
     received = set()
     with household(events.router, draws.router, audio.router) as (clients, _):
         host = clients["maria"]
-        for voice in ["lora", "ivo", "niki", "siyana", "yavor", "vera"]:
+        for voice in readers:
             group = host.post(
                 "/groups",
                 json={
@@ -1067,7 +1091,7 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
                 / worker.catalog_key(
                     dict(
                         builtin_id=item["id"],
-                        spoken_text=item["display_text"],
+                        spoken_text=readings[item["id"]],
                         voice_id=voice,
                         model_revision=audio.MODEL_REVISION,
                         speed=1,
@@ -1076,15 +1100,15 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
                 )
                 for item in choices
             }
-            assert len(expected) == 10
+            assert len(expected) == 20
             selected = host.post(
                 base + "/fill-builtin", json={"builtin_ids": ids, "expected_version": 1}
             )
             assert selected.status_code == 200 and selected.json()["status"] == "open"
-            for _ in range(10):
+            for _ in range(len(ids)):
                 assert worker.once()
-            assert host.get(base + "/me").json()["remaining"] == 10
-            for _ in range(10):
+            assert host.get(base + "/me").json()["remaining"] == 20
+            for _ in range(len(ids)):
                 result = host.post(base + "/draw", json={"request_id": str(uuid4())})
                 assert result.status_code == 201
                 response = host.get(result.json()["audio_url"].removeprefix("/api/v1"))
@@ -1096,4 +1120,4 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
                 )
                 received.add(response.content)
             assert not expected
-    assert len(received) == 60
+    assert len(received) == 40

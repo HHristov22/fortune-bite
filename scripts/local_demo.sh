@@ -24,6 +24,6 @@ docker compose exec -T db sh -eu -c '
   test "$(psql -XAt -d "$target" -c "select count(*) from groups")" = 0
   test "$(psql -XAt -d "$target" -c "select count(*) from sessions")" = 0
   test "$(psql -XAt -d "$target" -c "select version_num from alembic_version")" = 0023
-  test "$(psql -XAt -d "$target" -c "select count(*) from builtin_fortunes where active")" = 10
+  test "$(psql -XAt -d "$target" -c "select count(*) from builtin_fortunes where active")" = 20
   echo "Local seed verified."
 ' sh "$mode" <private/local-accounts.dump

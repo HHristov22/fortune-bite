@@ -189,9 +189,9 @@ def catalog_recording(row):
             )
 
 
-def prewarm(limit):
-    if not 1 <= limit <= 10:
-        raise ValueError("Expected 1–10 catalog entries")
+def prewarm(limit, voices=None):
+    if not 1 <= limit <= 20:
+        raise ValueError("Expected 1–20 catalog entries")
     with engine.connect() as conn:
         rows = (
             conn.execute(
@@ -199,9 +199,16 @@ def prewarm(limit):
             SELECT b.id AS builtin_id,b.spoken_text,v.id AS voice_id,
                 1.00 AS speed,1.00 AS melody,:revision AS model_revision
             FROM (SELECT id,coalesce(spoken_text,display_text) AS spoken_text FROM builtin_fortunes WHERE active ORDER BY id LIMIT :limit) b
-            CROSS JOIN voices v WHERE v.active ORDER BY b.id,v.id
+            CROSS JOIN voices v WHERE v.active
+            AND (:all_voices OR v.id = ANY(CAST(:voices AS text[])))
+            ORDER BY b.id,v.id
         """),
-                dict(limit=limit, revision=MODEL_REVISION),
+                dict(
+                    limit=limit,
+                    revision=MODEL_REVISION,
+                    all_voices=voices is None,
+                    voices=voices or [],
+                ),
             )
             .mappings()
             .all()
@@ -594,15 +601,20 @@ def main():
     parser.add_argument(
         "--limit",
         type=int,
-        help="Prewarm the first N catalog fortunes with all active voices",
+        help="Prewarm the first N catalog fortunes with selected voices (default: all active)",
+    )
+    parser.add_argument(
+        "--voice",
+        action="append",
+        help="Prewarm only this voice ID. Repeat to select more voices.",
     )
     args = parser.parse_args()
     command = args.command
     if command == "prewarm":
-        if args.limit is None or not 1 <= args.limit <= 10:
-            parser.error("prewarm requires --limit 1–10")
+        if args.limit is None or not 1 <= args.limit <= 20:
+            parser.error("prewarm requires --limit 1–20")
         try:
-            return prewarm(args.limit)
+            return prewarm(args.limit, args.voice)
         except Exception as exc:
             log(
                 "prewarm_failed",
@@ -610,8 +622,8 @@ def main():
                 retry_after=getattr(exc, "delay", 0),
             )
             raise SystemExit(1) from None
-    if args.limit is not None:
-        parser.error("--limit only applies to prewarm")
+    if args.limit is not None or args.voice:
+        parser.error("--limit and --voice only apply to prewarm")
     if command != "run":
         return {
             "sync": sync_voices,

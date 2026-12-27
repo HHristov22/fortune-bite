@@ -101,7 +101,7 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
   await expect(dialog.locator("textarea")).toHaveCount(1);
   await button(page, "Добави от каталога").click();
   const search = page.getByRole("searchbox", { name: "Търси късмет" });
-  await expect(page.getByRole("checkbox")).toHaveCount(10);
+  await expect(page.getByRole("checkbox")).toHaveCount(20);
   await search.fill("несъществуващтекст");
   await expect(
     page.getByText("Няма съвпадения. Опитай с друга дума."),
