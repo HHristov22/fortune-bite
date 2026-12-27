@@ -1652,7 +1652,10 @@ export interface components {
             group_id: string;
             /** Group Name */
             group_name: string;
-            /** Invited By */
+            /**
+             * Invited By
+             * @description First and last name of the sender
+             */
             invited_by: string;
             /**
              * Expires At

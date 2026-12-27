@@ -159,7 +159,8 @@ def test_private_invitations_and_roles(family):
     invitation = invite(name).json()
     assert invite(name).status_code == 409
     inbox = target.get("/invitations").json()
-    assert len(inbox) == 1 and inbox[0]["invited_by"] == users["hristo"]["username"]
+    assert len(inbox) == 1
+    assert inbox[0]["invited_by"] == "Тест Потребител"
     action = "/invitations/" + invitation["id"]
     assert owner.post(action + "/accept").status_code == 404
     assert target.post(action + "/decline").status_code == 204

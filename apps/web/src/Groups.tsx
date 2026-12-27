@@ -96,7 +96,7 @@ export function Inbox() {
         <article key={i.id} className="card stack">
           <h2>{i.group_name}</h2>
           <p>
-            @{i.invited_by} те кани на трапезата. Поканата важи до{" "}
+            {i.invited_by} те кани на трапезата. Поканата важи до{" "}
             {date(i.expires_at)}
           </p>
           <div className="intake-actions">
@@ -360,7 +360,7 @@ function InviteByName({ path }: { path: string }) {
             send.reset();
           }}
           pattern="@?[a-zA-Z]{3}[0-9]{4}"
-          placeholder="@hrh...."
+          placeholder="@......"
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}

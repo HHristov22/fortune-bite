@@ -47,10 +47,12 @@ test("live invitation, reusable 24-hour code and table roles", async ({
   await expect(invite).toBeFocused();
   await invite.click();
   await expect(host.getByText("Срок и брой поканени")).toHaveCount(0);
-  await host.getByPlaceholder("@hrh....", { exact: true }).fill(name);
+  await host.getByPlaceholder("@......", { exact: true }).fill(name);
   await button(host, "Изпрати покана").click();
   const notice = guest.getByRole("link", { name: /Нова покана/ });
-  await expect(notice).toContainText("Край елхата");
+  await expect(notice.locator("span")).toHaveText(
+    "Христо Христов те кани на „Край елхата“.",
+  );
   await expect(guest.locator("html")).toHaveAttribute(
     "data-buzz",
     "[100,50,100]",
@@ -60,6 +62,9 @@ test("live invitation, reusable 24-hour code and table roles", async ({
     animations: "disabled",
   });
   await notice.click();
+  await expect(guest.getByRole("article").locator("p")).toHaveText(
+    /^Христо Христов те кани на трапезата\./,
+  );
   await button(guest, "Седни на трапезата").click();
   await expect(
     guest.locator(".group-meta").getByText("Гостенка", { exact: true }),

@@ -140,7 +140,7 @@ class Incoming(BaseModel):
     id: UUID
     group_id: UUID
     group_name: str
-    invited_by: str
+    invited_by: str = Field(description="First and last name of the sender")
     expires_at: datetime
 
 
@@ -224,7 +224,8 @@ def issue(db, g, u):
     return Issued(id=issued.id, code=code)
 
 
-INBOX = """SELECT p.id,p.group_id,g.name AS group_name,s.username AS invited_by,p.expires_at
+INBOX = """SELECT p.id,p.group_id,g.name AS group_name,
+    s.first_name || ' ' || s.last_name AS invited_by,p.expires_at
     FROM personal_invites p JOIN groups g ON g.id=p.group_id
     JOIN memberships m ON m.group_id=p.group_id AND m.user_id=p.invited_by
     JOIN users s ON s.id=p.invited_by

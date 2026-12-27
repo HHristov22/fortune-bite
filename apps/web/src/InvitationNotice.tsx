@@ -96,13 +96,13 @@ export function InvitationNotice({
           <>
             <strong>Нова покана</strong>
             <span>
-              @{notice[0].invited_by} те кани на „{notice[0].group_name}“.
+              {notice[0].invited_by} те кани на „{notice[0].group_name}“.
             </span>
           </>
         ) : (
           <>
             <strong>{notice.length} нови покани</strong>
-            <span>Виж кой те кани на трапезата.</span>
+            <span>Последната е от {notice[0].invited_by}.</span>
           </>
         )}
       </Link>

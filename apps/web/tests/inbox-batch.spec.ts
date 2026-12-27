@@ -46,7 +46,7 @@ test("a returning tab summarizes new invitations and synchronizes with an active
     await expect(host.getByRole("dialog")).toHaveCount(0);
 
     await button(host, "Покани гости").click();
-    await host.getByPlaceholder("@hrh....", { exact: true }).fill(username);
+    await host.getByPlaceholder("@......", { exact: true }).fill(username);
     await button(host, "Изпрати покана").click();
     await expect(host.getByText("Поканата е изпратена.")).toBeVisible();
   }
@@ -54,7 +54,7 @@ test("a returning tab summarizes new invitations and synchronizes with an active
   await expect(count(returning)).toHaveText("0");
   await setHidden(returning, false);
   const summary = returning.getByRole("link", { name: /2 нови покани/ });
-  await expect(summary).toBeVisible();
+  await expect(summary).toContainText("Последната е от Христо Христов.");
   await summary.click();
   await expect(returning.getByRole("article")).toHaveCount(2);
   await expect(summary).toHaveCount(0);
