@@ -980,23 +980,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/history/{draw_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Remove History */
-        delete: operations["remove_history_api_v1_history__draw_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/events/{e}/me": {
         parameters: {
             query?: never;
@@ -1534,6 +1517,8 @@ export interface components {
             is_owner: boolean;
             /** Added */
             added: number;
+            /** Proposed */
+            proposed: number;
         };
         /** Fortune */
         Fortune: {
@@ -2024,6 +2009,11 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "builtin" | "manual";
             /** Display Text */
             display_text: string;
             /** Author Name */
@@ -4163,35 +4153,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["History"][];
                 };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    remove_history_api_v1_history__draw_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                draw_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description Validation Error */
             422: {

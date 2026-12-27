@@ -143,7 +143,7 @@ def test_mixed_and_visibility(party):
                 "builtin_ids": [str(uuid4())],
             },
         ).status_code
-        == 403
+        == 409
     )
     assert not check(member.get(path + "/manage"))["is_owner"]
     check(writers(host, path, "all"))
@@ -315,7 +315,10 @@ def test_moderation_and_open_access(party):
         ).status_code
         == 403
     )
-    assert action(user, path, "fill-builtin").status_code == 403
+    selection = check(action(user, path, "fill-builtin"))
+    assert selection["added"] == 0 and selection["proposed"] == 1
+    proposal = check(user.get(path + "/manage"))["proposals"][0]
+    check(user.delete(path + "/proposals/" + proposal["id"]))
 
     assert check(host.get(path + "/manage"))["status"] == "open"
     assert check(other.post(path + "/draw", json={}), 201)["display_text"] == "Здраве!"
@@ -1128,8 +1131,8 @@ def test_catalog_requires_explicit_atomic_selection(party):
     clients, _, _, path = party
     owner = start(party)
     guest = clients["hristo"]
-    assert guest.get(path + "/catalog").status_code == 403
     rows = check(owner.get(path + "/catalog"))
+    assert check(guest.get(path + "/catalog")) == rows
     assert len(rows) == 10 and not any(item["added"] for item in rows)
     first, second = rows[6], rows[3]
 
@@ -1234,4 +1237,132 @@ def test_catalog_sync_drops_unused_entries_without_breaking_prior_tables(party):
                     "delete from builtin_fortunes where id=:id and not exists(select from fortunes where builtin_id=:id)"
                 ),
                 {"id": unused},
+            )
+
+
+def test_guest_catalog_proposals_are_private_and_atomic(party):
+    clients, _, _, path = party
+    owner = start(party)
+    guest, other = clients["hristo"], clients["guest"]
+    choices = check(guest.get(path + "/catalog"))
+    first, second, third = [item["id"] for item in choices[:3]]
+    data = {"expected_version": version(owner, path), "builtin_ids": [first, second]}
+    url = path + "/fill-builtin"
+    assert (
+        guest.post(url, json={**data, "display_text": "Друг текст"}).status_code == 422
+    )
+    assert (
+        guest.post(url, json={**data, "builtin_ids": [first, str(uuid4())]}).status_code
+        == 409
+    )
+    assert not check(owner.get(path + "/manage"))["proposals"]
+    assert race(
+        lambda: guest.post(url, json=data), lambda: guest.post(url, json=data)
+    ) == [200, 409]
+    current = check(owner.get(path + "/manage"))
+    assert current["count"] == current["remaining"] == current["pending"] == 0
+    assert (
+        current["status"] == "collecting"
+        and current["version"] == data["expected_version"] + 1
+    )
+    assert check(guest.get(path + "/manage"))["proposals"] == current["proposals"]
+    assert not check(other.get(path + "/manage"))["proposals"]
+    assert check(other.get(path + "/catalog")) == choices
+    for actor in (owner, guest):
+        assert {
+            item["id"] for item in check(actor.get(path + "/catalog")) if item["added"]
+        } == {first, second}
+    assert (
+        action(other, path, "fill-builtin", builtin_ids=[second, third]).status_code
+        == 409
+    )
+    assert write(owner, path, choices[0]["display_text"]).status_code == 409
+    assert check(owner.get(path + "/manage"))["proposals"] == current["proposals"]
+    assert all(
+        row["source"] == "builtin" and row["author_name"] == "Тест Потребител"
+        for row in current["proposals"]
+    )
+    proposed = {
+        row["display_text"]: path + "/proposals/" + row["id"]
+        for row in current["proposals"]
+    }
+    approve = proposed[choices[0]["display_text"]] + "/approve"
+    assert guest.post(approve).status_code == 403
+    check(writers(owner, path, "all"))
+    assert check(other.get(path + "/catalog")) == choices
+    assert race(lambda: owner.post(approve), lambda: owner.post(approve)) == [200, 404]
+    check(owner.post(proposed[choices[1]["display_text"]] + "/reject"))
+    drawn = check(other.post(path + "/draw", json={}), 201)
+    assert drawn["source"] == "builtin" and drawn["author_name"] is None
+    assert drawn["display_text"] == choices[0]["display_text"]
+    direct = check(action(other, path, "fill-builtin", builtin_ids=[second]))
+    assert direct["proposed"] == 0 and direct["added"] == 1 and direct["remaining"] == 1
+
+
+def test_catalog_approval_uses_original_voice_source(party):
+    clients, _, _, path = party
+    host = start(party, audio_mode="required", voice_id="yavor")
+    guest = clients["guest"]
+    row = check(guest.get(path + "/catalog"))[0]
+    proposal = check(action(guest, path, "fill-builtin", builtin_ids=[row["id"]]))
+    assert proposal["proposed"] == 1 and proposal["added"] == proposal["pending"] == 0
+    with core.engine.connect() as conn:
+        assert not conn.scalar(
+            text("select count(*) from audio_assets where event_id=:e"),
+            {"e": path.split("/")[-1]},
+        )
+    item = check(host.get(path + "/manage"))["proposals"][0]
+    approved = check(host.post(path + "/proposals/" + item["id"] + "/approve"))
+    assert approved["count"] == approved["pending"] == 1
+    with core.engine.connect() as conn:
+        result = conn.execute(
+            text("""select f.builtin_id,f.author_id,e.voice_id,a.status from fortunes f
+            join events e on e.id=f.event_id join audio_assets a on a.fortune_id=f.id
+            where e.id=:e"""),
+            {"e": path.split("/")[-1]},
+        ).one()
+        assert str(result.builtin_id) == row["id"] and result.author_id is None
+        assert result.voice_id == "yavor" and result.status == "pending"
+
+
+def test_pending_catalog_proposal_survives_catalog_refresh(party):
+    clients, _, _, path = party
+    owner = start(party)
+    with core.engine.begin() as conn:
+        key = conn.scalar(
+            text("""INSERT INTO builtin_fortunes(display_text,spoken_text,normalized_key)
+          VALUES('По-стар късмет','По-стар късмет',repeat('c',64)) RETURNING id""")
+        )
+    try:
+        check(action(clients["guest"], path, "fill-builtin", builtin_ids=[str(key)]))
+        item = check(owner.get(path + "/manage"))["proposals"][0]
+        decision = path + "/proposals/" + item["id"]
+        with core.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "update builtin_fortunes set display_text='Подменен текст' where id=:key"
+                ),
+                {"key": key},
+            )
+        assert owner.post(decision + "/approve").status_code == 409
+        with core.engine.begin() as conn:
+            assert import_catalog(conn) == 10
+            assert (
+                conn.scalar(
+                    text("select active from builtin_fortunes where id=:key"),
+                    {"key": key},
+                )
+                is False
+            )
+        assert owner.post(decision + "/approve").status_code == 409
+        assert check(owner.get(path + "/manage"))["proposals"] == [item]
+        check(owner.post(decision + "/reject"))
+    finally:
+        with core.engine.begin() as conn:
+            conn.execute(
+                text("delete from fortune_proposals where builtin_id=:key"),
+                {"key": key},
+            )
+            conn.execute(
+                text("delete from builtin_fortunes where id=:key"), {"key": key}
             )

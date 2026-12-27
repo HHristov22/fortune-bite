@@ -13,6 +13,7 @@ from migrations.versions import (
     account_recovery,
     audio_maintenance,
     avatars,
+    catalog_proposals,
     inbox_notifications,
     membership,
     moderation,
@@ -181,6 +182,18 @@ def test_existing_draws_and_memories_survive_replacing_lists():
                 FROM groups g JOIN memberships m ON m.group_id=g.id WHERE g.name='Single';
             """)
             one_table.upgrade()
+            conn.exec_driver_sql("""
+                INSERT INTO fortune_proposals(event_id,group_id,user_id,display_text,normalized_key)
+                SELECT id,group_id,created_by,'Ръчно предложение',repeat('b',64) FROM events WHERE title='Empty'
+            """)
+            catalog_proposals.upgrade()
+            assert conn.exec_driver_sql(
+                "SELECT display_text,builtin_id FROM fortune_proposals"
+            ).one() == ("Ръчно предложение", None)
+            with pytest.raises(IntegrityError), conn.begin_nested():
+                conn.exec_driver_sql(
+                    "UPDATE fortune_proposals SET builtin_id=gen_random_uuid()"
+                )
             assert (
                 dict(
                     conn.exec_driver_sql("""

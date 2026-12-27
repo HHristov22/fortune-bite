@@ -157,19 +157,6 @@ def history(
     )
 
 
-@router.delete("/history/{draw_id}", status_code=204)
-def remove_history(draw_id: UUID, db: DB, user: User):
-    p = dict(u=user["id"], d=draw_id)
-    db.execute(text("UPDATE draws SET hidden_at=now() WHERE id=:d AND user_id=:u"), p)
-    if not db.scalar(
-        text(
-            "DELETE FROM personal_fortunes WHERE draw_id=:d AND recipient_id=:u RETURNING draw_id"
-        ),
-        p,
-    ):
-        fail(404, "not_found", "Няма такъв късмет.")
-
-
 def personal(db, e, user, *, allocate=False):
     p = {"e": e, "u": user["id"]}
     event = (

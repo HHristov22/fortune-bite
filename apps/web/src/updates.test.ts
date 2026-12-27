@@ -146,14 +146,17 @@ test("removing a guest refreshes the member list, revoked invites, codes and por
   ]);
 });
 
-test("removing a memory refreshes the history without changing portion counts or another memory", async () => {
+test("a guest catalog suggestion refreshes the same table and its picker", async () => {
   const changed = cache();
-  client.setQueryData(["/history", null, "one"], { pages: [] });
-  client.setQueryData(["/history", null, "other"], { pages: [] });
-  await api("/history/one", "DELETE");
-  expect(changed()).toEqual(
-    ["/history::", "/history:1:", "/history:2:", "/history::one"].sort(),
-  );
+  client.setQueryData(["/events/1/catalog"], []);
+  client.setQueryData(["/events/2/catalog"], []);
+  await api("/events/1/fill-builtin", "POST", {
+    builtin_ids: ["a"],
+    expected_version: 1,
+  });
+  expect(changed()).toContain("/events/1/catalog");
+  expect(changed()).toContain("/events/1/manage");
+  expect(changed()).not.toContain("/events/2/catalog");
 });
 
 test("a failed request unrelated to a version conflict does not trigger a retry storm", async () => {

@@ -51,7 +51,7 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
   expect(writes[0].postDataJSON()).not.toHaveProperty("fortunes");
   await expect(button(page, "Подготви баницата")).toHaveCount(0);
   await expect(button(page, "Поднеси сега")).toHaveCount(0);
-  await expect(button(page, "Вземи си парче")).toHaveCount(0);
+  await expect(button(page, "Нов късмет")).toHaveCount(0);
   await expect(page.getByText(/За озвучаване изпращаме/)).toHaveCount(0);
   const deadline = page.getByLabel("Кога ще вдигнем трапезата?");
   const reader = page.getByLabel("Кой ще прочете късметите?");
@@ -154,7 +154,7 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
     ).toBeVisible();
   }
   await expect(
-    page.getByText("Събираме късмети", { exact: true }),
+    page.getByRole("img", { name: "Баница с 0 от 0 късмета" }),
   ).toBeVisible();
-  await expect(button(page, "Вземи си парче")).toHaveCount(0);
+  await expect(button(page, "Нов късмет")).toHaveCount(0);
 });

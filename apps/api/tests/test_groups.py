@@ -420,7 +420,8 @@ def test_delete_preserves_only_received_text_and_retires_audio(family):
             text("DELETE FROM retired_objects WHERE object_key=:key RETURNING true"),
             params,
         )
-    assert guest.delete("/history/" + memory["draw_id"]).status_code == 204
+    assert guest.delete("/history/" + memory["draw_id"]).status_code == 404
+    assert guest.get("/history").json() == [memory]
 
 
 def test_draw_during_deletion_is_either_preserved_or_denied(family):

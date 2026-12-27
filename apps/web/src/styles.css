@@ -415,19 +415,6 @@ progress::-moz-progress-bar {
   font: 580 clamp(1.2rem, 2.1vw, 1.56rem)/1.44 var(--font-serif);
   text-wrap: balance;
 }
-.reveal .strip {
-  animation: unfold 0.68s 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-@keyframes unfold {
-  from {
-    opacity: 0;
-    transform: translateY(-5rem) scaleX(0.1);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
 /* Keep the lockup and both actions inside the actual content box at high zoom. */
 .welcome {
   grid-template-columns: minmax(0, 1fr);

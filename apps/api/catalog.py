@@ -59,7 +59,8 @@ def import_catalog(conn):
     )
     conn.execute(
         text("""DELETE FROM builtin_fortunes b WHERE NOT b.active
-      AND NOT EXISTS (SELECT FROM fortunes f WHERE f.builtin_id=b.id)""")
+      AND NOT EXISTS (SELECT FROM fortunes f WHERE f.builtin_id=b.id)
+      AND NOT EXISTS (SELECT FROM fortune_proposals p WHERE p.builtin_id=b.id)""")
     )
     return len(data)
 

@@ -10,12 +10,14 @@ export function FortuneCatalog({
   base,
   version,
   capacity,
+  review,
   dismiss,
   done,
 }: {
   base: string;
   version: number;
   capacity: number;
+  review: boolean;
   dismiss: () => void;
   done: () => void;
 }) {
@@ -106,7 +108,11 @@ export function FortuneCatalog({
                 />
                 <span>
                   {display_text}
-                  {added && <small>Вече е в баницата</small>}
+                  {added && (
+                    <small>
+                      {review ? "Вече е избран" : "Вече е в баницата"}
+                    </small>
+                  )}
                 </span>
               </label>
             ))}
@@ -131,7 +137,7 @@ export function FortuneCatalog({
           }
           onClick={() => save.mutate(undefined)}
         >
-          Добави избраните
+          {review ? "Изпрати за одобрение" : "Добави избраните"}
         </button>
       </div>
     </Modal>

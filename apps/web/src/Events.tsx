@@ -228,8 +228,6 @@ function Plate({ event: e }: { event: Management }) {
       <div className="tray">
         <Banitsa {...trayCount(e)} />
       </div>
-      <strong>{e.read_only ? "Празникът приключи" : "Събираме късмети"}</strong>
-      {!e.read_only && !e.count && <p>Още няма парчета.</p>}
     </section>
   );
 }
@@ -253,9 +251,7 @@ function TableContent({
     <>
       <div className="row spread">
         <div className="row">
-          {e.status === "open" && (
-            <span className="status-tag open">{labels.open}</span>
-          )}
+          <span className={"status-tag " + e.status}>{labels[e.status]}</span>
           <Schedule event={e} />
         </div>
         {e.is_owner && (
@@ -324,7 +320,7 @@ function AddFortunes({ event: e }: { event: Celebration }) {
         <Plus />
         {review ? "Предложи късмет" : "Добави късмети"}
       </button>
-      {(mode === "editor" || (mode === "catalog" && review)) && (
+      {mode === "editor" && (
         <Modal
           title={review ? "Предложи късмет" : "Добави късмети"}
           onClose={() => show(undefined)}
@@ -334,15 +330,16 @@ function AddFortunes({ event: e }: { event: Celebration }) {
             base={base}
             withAudio={e.audio_mode === "required"}
             review={review}
-            onBrowse={review ? undefined : () => show("catalog")}
+            onBrowse={() => show("catalog")}
             onDone={() => show(undefined)}
           />
         </Modal>
       )}
-      {mode === "catalog" && !review && (
+      {mode === "catalog" && (
         <FortuneCatalog
           base={base}
           version={e.version}
+          review={review}
           capacity={200 - e.count}
           dismiss={() => show("editor")}
           done={() => show(undefined)}
@@ -424,7 +421,7 @@ function Editor({
           onClick={onBrowse}
         >
           <BookOpen />
-          Добави от каталога
+          {review ? "Предложи от каталога" : "Добави от каталога"}
         </button>
       )}
     </form>

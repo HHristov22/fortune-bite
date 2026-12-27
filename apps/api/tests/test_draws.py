@@ -284,10 +284,10 @@ def test_private_history_after_removal_and_purge():
             )
         item = base + "/history/" + result["draw_id"]
         assert c.delete(item, headers=headers[0]).status_code == 404
-        assert c.delete(item, headers=headers[1]).status_code == 204
-        assert c.post(url + "/draw", headers=headers[1], json=key).status_code == 409
+        assert c.delete(item, headers=headers[1]).status_code == 404
+        assert c.post(url + "/draw", headers=headers[1], json=key).json() == result
         assert c.get(url + "/me", headers=headers[1]).json()["remaining"] == 99
-        assert c.get(url + "/me", headers=headers[1]).json()["results"] == []
+        assert c.get(url + "/me", headers=headers[1]).json()["results"] == [result]
         another = c.post(
             url + "/draw", headers=headers[1], json={"request_id": str(uuid4())}
         ).json()
@@ -300,8 +300,11 @@ def test_private_history_after_removal_and_purge():
         with engine.begin() as conn:
             conn.execute(text("delete from events where id=:e"), dict(e=e))
         saved = c.get(base + "/history", headers=headers[1]).json()
-        assert len(saved) == 1 and saved[0]["display_text"] == another["display_text"]
-        assert not saved[0]["audio_url"]
+        assert [item["display_text"] for item in saved] == [
+            another["display_text"],
+            result["display_text"],
+        ]
+        assert all(not item["audio_url"] for item in saved)
 
 
 def test_database_assignment_requires_live_membership():

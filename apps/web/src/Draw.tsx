@@ -1,6 +1,6 @@
 import type { components } from "./api/generated/types";
 import { Listen } from "./Voice";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError, client, useAction, useData } from "./api";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -99,22 +99,8 @@ function Strip({
   result: Result;
   opening?: boolean;
 }) {
-  const paper = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const container = paper.current?.parentElement;
-    if (!opening || !container) return;
-    const box = container.getBoundingClientRect();
-    if (box.bottom > window.innerHeight && box.top > 0) {
-      container.scrollIntoView({
-        block: box.height > window.innerHeight ? "start" : "nearest",
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-          ? "instant"
-          : "smooth",
-      });
-    }
-  }, [opening]);
   return (
-    <div className="fortune-scroll" ref={paper}>
+    <div className="fortune-scroll">
       <div className="paper-roll roll-head" aria-hidden="true" />
       <div className="strip stack">
         <svg className="gilding" viewBox="0 0 128 20" aria-hidden="true">
@@ -200,79 +186,37 @@ export function Draw({ base }: { base: string }) {
       });
     },
   );
-  if (me.error || !me.data)
-    return <Feedback error={me.error} busy={me.isPending} />;
-  const { result, results, can_draw, status } = me.data;
-  const { remaining, total } = trayCount(me.data);
-  const revealed = !!result && result.draw_id === draw.data?.draw_id;
+  if (!me.data) return <Feedback error={me.error} busy={me.isPending} />;
   return (
-    <section
-      className={"draw-stage stack" + (revealed ? " reveal" : "")}
-      aria-label="Баница с късмети"
-    >
-      <div className="tray" key={"tray-" + result?.draw_id}>
-        <Banitsa total={total} remaining={remaining} />
-      </div>
-      <div className="tray-count" aria-live="polite">
-        {remaining === 1 ? "Остава" : "Остават"}{" "}
-        <strong>
-          {remaining} от {total}
-        </strong>
-      </div>
-      {me.data.pending > 0 && (
-        <p role="status">
-          Подготвяме още {me.data.pending}{" "}
-          {me.data.pending === 1 ? "парче" : "парчета"}.
-        </p>
-      )}
-      {me.data.failed > 0 && (
-        <p>
-          {me.data.failed === 1
-            ? "Един късмет остана без запис."
-            : `${me.data.failed} късмета останаха без запис.`}{" "}
-        </p>
-      )}
-      {can_draw ? (
-        <button
-          disabled={draw.isPending || me.isFetching}
-          onClick={() => draw.mutate(undefined)}
-        >
-          {draw.isPending
-            ? "Режем парче…"
-            : result
-              ? "Още едно парче"
-              : "Вземи си парче"}
-        </button>
-      ) : (
-        <p>
-          {status === "open"
-            ? me.data.pending || me.data.failed
-              ? "Изчакай следващото парче."
-              : "Останаха само трохи!"
-            : status === "scheduled"
-              ? "Баницата още е във фурната."
-              : "Прибрахме тавата."}
-        </p>
-      )}
-      <Feedback error={draw.error} />
-      {result && (
-        <div className="draw-result" key={result.draw_id} role="status">
-          <Strip result={result} opening={revealed} />
+    <>
+      <section className="draw-stage stack" aria-label="Баница с късмети">
+        <div className="tray">
+          <Banitsa {...trayCount(me.data)} />
         </div>
+        {me.data.can_draw && (
+          <button
+            disabled={draw.isPending || !!me.error}
+            onClick={() => draw.mutate(undefined)}
+          >
+            {draw.isPending ? "Режем парче…" : "Нов късмет"}
+          </button>
+        )}
+        <Feedback error={draw.error ?? me.error} />
+      </section>
+      {draw.data && (
+        <Modal title="Твоят късмет" onClose={() => draw.reset()}>
+          <div className="draw-result reveal">
+            <Strip result={draw.data} opening />
+          </div>
+        </Modal>
       )}
-      {result && (
-        <Link className="text" to={"/history?event=" + result.event_id}>
-          Моите късмети от тази трапеза · {results.length} →
-        </Link>
-      )}
-    </section>
+    </>
   );
 }
 export function History() {
   const [params] = useSearchParams();
   const event = params.get("event");
   const draw = params.get("draw");
-  const [remove, setRemove] = useState<string>();
   const history = useInfiniteQuery({
     queryKey: ["/history", event, draw],
     initialPageParam: "",
@@ -291,10 +235,6 @@ export function History() {
       last.length === 20 ? last[last.length - 1].draw_id : undefined,
   });
   const items = history.data?.pages.flat();
-  const forget = useAction(
-    (id: string) => api("/history/" + id, "DELETE"),
-    () => setRemove(undefined),
-  );
   return (
     <>
       <Back to="/groups">Моите трапези</Back>
@@ -311,7 +251,7 @@ export function History() {
             ? "Този късмет не е в твоята история."
             : event
               ? "Нямаш запазени късмети от този празник."
-              : "Вземи си парче и тук ще намериш своя късмет."}
+              : "Тук ще се появят късметите ти от всяка трапеза."}
         </p>
       )}
       <div className="tiles">
@@ -337,9 +277,6 @@ export function History() {
               </Link>
             </p>
             <Strip result={r} />
-            <button className="quiet" onClick={() => setRemove(r.draw_id)}>
-              Премахни от историята
-            </button>
           </article>
         ))}
       </div>
@@ -351,29 +288,6 @@ export function History() {
         >
           Още късмети
         </button>
-      )}
-      {remove && (
-        <Modal
-          title="Да премахна ли късмета?"
-          onClose={() => setRemove(undefined)}
-        >
-          <p>
-            Късметът ще изчезне от историята ти завинаги. Парчето няма да се
-            върне в тавата.
-          </p>
-          <Feedback error={forget.error} />
-          <div className="row">
-            <button className="secondary" onClick={() => setRemove(undefined)}>
-              Отказ
-            </button>
-            <button
-              disabled={forget.isPending}
-              onClick={() => forget.mutate(remove)}
-            >
-              Премахни
-            </button>
-          </div>
-        </Modal>
       )}
     </>
   );

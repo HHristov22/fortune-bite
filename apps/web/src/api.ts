@@ -135,25 +135,16 @@ function invalidateWrite(path: string, conflict: boolean, method: string) {
       keys.add("/groups");
       keys.add("/history");
     }
-  } else if (resource === "history") {
-    keys.add("/history");
   } else return;
 
   void client.invalidateQueries({
-    predicate: ({ queryKey: [key, historyEvent, historyDraw], state }) => {
+    predicate: ({ queryKey: [key, historyEvent], state }) => {
       if (typeof key !== "string") return false;
       if (
         key === "/history" &&
         eventId &&
         historyEvent &&
         historyEvent !== eventId
-      )
-        return false;
-      if (
-        resource === "history" &&
-        key === "/history" &&
-        historyDraw &&
-        historyDraw !== id
       )
         return false;
       if (keys.has(key)) return true;

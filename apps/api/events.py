@@ -119,6 +119,7 @@ class Fortune(BaseModel):
 
 class Proposal(BaseModel):
     id: UUID
+    source: Literal["builtin", "manual"]
     display_text: str
     author_name: str
 
@@ -142,6 +143,7 @@ class Management(Details):
 
 class Filled(Event):
     added: int
+    proposed: int
 
 
 READ_ONLY = (
@@ -168,7 +170,8 @@ FORTUNES = """SELECT f.id,display_text,
 def proposals(db, e, u, owner):
     return rows(
         db,
-        """SELECT p.id,p.display_text,u.first_name || ' ' || u.last_name AS author_name
+        """SELECT p.id,p.display_text,u.first_name || ' ' || u.last_name AS author_name,
+        CASE WHEN p.builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source
         FROM fortune_proposals p JOIN users u ON u.id=p.user_id AND u.disabled_at IS NULL
         WHERE p.event_id=:e AND (:owner OR p.user_id=:u) ORDER BY p.created_at,p.id""",
         e=e,
@@ -500,6 +503,14 @@ def requires_approval(event, role):
     return event.writer_mode == "review" and role != "owner"
 
 
+def reserve_proposals(db, e, size):
+    pending = db.scalar(
+        text("SELECT count(*) FROM fortune_proposals WHERE event_id=:e"), {"e": e}
+    )
+    if pending + size > 200:
+        conflict("Изчакай прегледа на изпратените предложения.", "proposals_full")
+
+
 @router.post("/events/{e}/fortunes", status_code=201, response_model=Event)
 def add_fortune(e: UUID, data: Write, db: DB, user: User):
     u = user["id"]
@@ -507,14 +518,7 @@ def add_fortune(e: UUID, data: Write, db: DB, user: User):
     reserve(db, event, 1)
     values = fortune_fields(db, event, data)
     if requires_approval(event, role):
-        if (
-            db.scalar(
-                text("SELECT count(*) FROM fortune_proposals WHERE event_id=:e"),
-                {"e": e},
-            )
-            >= 200
-        ):
-            conflict("Изчакай прегледа на изпратените предложения.", "proposals_full")
+        reserve_proposals(db, e, 1)
         db.execute(
             text("""INSERT INTO fortune_proposals(event_id,group_id,user_id,display_text,normalized_key)
             VALUES(:e,:g,:u,:display,:key)"""),
@@ -550,6 +554,9 @@ def approve(e: UUID, p: UUID, db: DB, user: User):
         {"e": e, "p": p},
     ):
         missing()
+    if proposal.builtin_id is not None:
+        insert_catalog(db, event, [proposal.builtin_id], approved=proposal)
+        return finish_addition(db, event, u)
     values = fortune_fields(
         db,
         event,
@@ -657,17 +664,62 @@ def remove_fortune(
 @router.get("/events/{e}/catalog")
 def catalog(e: UUID, db: DB, user: User) -> list[CatalogItem]:
     event = readable(db, e, user["id"])
-    if event["writer_mode"] == "review" and not event["is_owner"]:
-        forbidden()
     if event["read_only"]:
         conflict("Баницата вече е прибрана.")
     return rows(
         db,
         """SELECT b.id,b.display_text,
-        EXISTS(SELECT FROM fortunes f WHERE f.event_id=:e AND f.normalized_key=b.normalized_key
-        UNION ALL SELECT FROM fortune_proposals p WHERE p.event_id=:e AND p.normalized_key=b.normalized_key) AS added
+        EXISTS(SELECT FROM fortunes f WHERE f.event_id=:e
+               AND (f.builtin_id=b.id OR f.normalized_key=b.normalized_key)
+        UNION ALL SELECT FROM fortune_proposals p WHERE p.event_id=:e
+               AND (:owner OR p.user_id=:u)
+               AND (p.builtin_id=b.id OR p.normalized_key=b.normalized_key)) AS added
         FROM builtin_fortunes b WHERE b.active ORDER BY b.display_text,b.id""",
         e=e,
+        u=user["id"],
+        owner=event["is_owner"],
+    )
+
+
+def insert_catalog(db, event, ids, *, proposer=None, approved=None):
+    # The event row is already locked. Lock selected entries through commit so
+    # a concurrent catalog refresh cannot change the approved text or reader input.
+    selected = rows(
+        db,
+        """SELECT b.id,b.display_text,b.spoken_text,b.normalized_key FROM builtin_fortunes b
+        WHERE b.active AND b.id=ANY(CAST(:ids AS uuid[]))
+        AND NOT EXISTS(SELECT FROM fortunes f WHERE f.event_id=:e
+                       AND (f.builtin_id=b.id OR f.normalized_key=b.normalized_key))
+        AND NOT EXISTS(SELECT FROM fortune_proposals p WHERE p.event_id=:e
+                       AND (p.builtin_id=b.id OR p.normalized_key=b.normalized_key))
+        ORDER BY b.id FOR SHARE OF b""",
+        e=event.id,
+        ids=ids,
+    )
+    if len(selected) != len(ids) or (
+        approved is not None
+        and (
+            selected[0].display_text != approved.display_text
+            or selected[0].spoken_text != approved.spoken_text
+        )
+    ):
+        conflict(
+            "Избран късмет вече е добавен или не е наличен. Обнови избора.",
+            "catalog_changed",
+        )
+    statement = (
+        """INSERT INTO fortune_proposals(event_id,group_id,user_id,builtin_id,display_text,spoken_text,normalized_key)
+           VALUES(:e,:g,:u,:id,:display_text,:spoken_text,:normalized_key)"""
+        if proposer is not None
+        else """INSERT INTO fortunes(event_id,group_id,builtin_id,display_text,spoken_text,normalized_key)
+           VALUES(:e,:g,:id,:display_text,:spoken_text,:normalized_key)"""
+    )
+    db.execute(
+        text(statement),
+        [
+            {**entry, "e": event.id, "g": event.group_id, "u": proposer}
+            for entry in selected
+        ],
     )
 
 
@@ -675,27 +727,16 @@ def catalog(e: UUID, db: DB, user: User) -> list[CatalogItem]:
 def fill(e: UUID, data: Fill, db: DB, user: User):
     u = user["id"]
     event, role = locked(db, e, u, ADDING, data)
-    if requires_approval(event, role):
-        forbidden()
     size = len(data.builtin_ids)
     if len(set(data.builtin_ids)) != size:
         fail(422, "duplicate", "Избери всеки късмет само веднъж.")
     reserve(db, event, size)
-    added = db.execute(
-        text("""INSERT INTO fortunes(event_id,group_id,builtin_id,display_text,spoken_text,normalized_key)
-        SELECT :e,:g,b.id,b.display_text,b.spoken_text,b.normalized_key FROM builtin_fortunes b
-        WHERE b.active AND b.id=ANY(CAST(:ids AS uuid[]))
-        AND NOT EXISTS(SELECT FROM fortunes f WHERE f.event_id=:e AND f.normalized_key=b.normalized_key)
-        AND NOT EXISTS(SELECT FROM fortune_proposals p WHERE p.event_id=:e AND p.normalized_key=b.normalized_key)
-        FOR SHARE OF b RETURNING id"""),
-        {"e": e, "g": event.group_id, "ids": data.builtin_ids},
-    ).all()
-    if len(added) != size:
-        conflict(
-            "Избран късмет вече е добавен или не е наличен. Обнови избора.",
-            "catalog_changed",
-        )
-    return {**finish_addition(db, event, u), "added": size}
+    if requires_approval(event, role):
+        reserve_proposals(db, e, size)
+        insert_catalog(db, event, data.builtin_ids, proposer=u)
+        return {**changed(db, event, u), "added": 0, "proposed": size}
+    insert_catalog(db, event, data.builtin_ids)
+    return {**finish_addition(db, event, u), "added": size, "proposed": 0}
 
 
 def validate_event(db, event):
