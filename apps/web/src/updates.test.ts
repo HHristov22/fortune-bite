@@ -48,7 +48,7 @@ function cache(status = 204) {
 }
 
 test.each([
-  ["/groups/a/codes", ["/groups/a/codes"]],
+  ["/groups/a/codes", []],
   ["/groups/a/invitations", ["/groups/a/invitations"]],
   ["/invitations/i/decline", ["/invitations"]],
   [
@@ -135,11 +135,10 @@ test("typing pauses are throttled and neither idle time nor hidden interactions 
   expect(send).toHaveBeenCalledTimes(2);
 });
 
-test("removing a guest refreshes the member list, revoked invites, codes and portion counts for that table only", async () => {
+test("removing a guest refreshes the member list, revoked invites and portion counts for that table only", async () => {
   const changed = cache();
   await api("/groups/a/members/user", "PATCH", { action: "remove" });
   expect(changed()).toEqual([
-    "/groups/a/codes",
     "/groups/a/counts?event_id=1",
     "/groups/a/invitations",
     "/groups/a/members",

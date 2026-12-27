@@ -112,12 +112,12 @@ function invalidateWrite(path: string, conflict: boolean, method: string) {
     }
   } else if (resource === "groups") {
     const base = "/groups/" + id;
-    if (action === "codes" || action === "invitations") {
-      keys.add(base + "/" + action);
+    if (action === "codes") return; // Issued codes only live in the invite dialog.
+    if (action === "invitations") {
+      keys.add(base + "/invitations");
     } else if (action === "members") {
       changedMembers = base;
       keys.add(base + "/members");
-      keys.add(base + "/codes");
       keys.add(base + "/invitations");
     } else if (action === "events") {
       keys.add(base + "/events");

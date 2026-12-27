@@ -5,8 +5,7 @@ import { Options } from "./Defaults";
 import { Deadline, Reading } from "./TableFields";
 import { useWriters } from "./Writers";
 import { EventList, TableBanitsa } from "./Events";
-import { useState, useEffect } from "react";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import {
   LogOut,
@@ -395,7 +394,7 @@ function InviteByName({ path }: { path: string }) {
   );
 }
 
-function Members({ base, host }: { base: string; host: boolean }) {
+function Members({ base }: { base: string }) {
   const path = base + "/members";
   const members = useData<Member[]>(path);
   const remove = useAction((id: string) =>
@@ -411,7 +410,7 @@ function Members({ base, host }: { base: string; host: boolean }) {
       {members.data?.map((m) => (
         <div className="entry table-member" key={m.id}>
           <Person person={m} />
-          {host && m.role !== "owner" && (
+          {m.role !== "owner" && (
             <button
               className="quiet"
               disabled={remove.isPending}
@@ -534,10 +533,10 @@ export function GroupPage({
         <div className="columns">
           <div className="stack">
             <SettingsForm group={g} />
-            {host && <DeleteTable group={g} />}
+            <DeleteTable group={g} />
           </div>
           <div className="stack">
-            <Members base={base} host={host} />
+            <Members base={base} />
           </div>
         </div>
       </>

@@ -236,20 +236,6 @@ body:has(.workspace dialog[open]) {
   border-radius: 0.88rem;
   min-height: 46px;
 }
-.workspace .participant {
-  min-height: 44px;
-  border-radius: 0.75rem;
-  padding: 0.55rem 0.7rem;
-  border: 1px solid var(--rule);
-  cursor: pointer;
-}
-.workspace .participant:has(:checked) {
-  background: #edf5ee;
-  border-color: #b8d7bf;
-}
-.workspace .participant input {
-  accent-color: var(--green);
-}
 .page-title {
   display: flex;
   flex-direction: column;
