@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from core import DB, User, fail, limit
 from inbox_stream import inbox_events
-from inputs import CatalogPick, Input, ManualFortune, manual_values
+from inputs import Input
 from occasion import AudioMode, WriterMode, calendar_day, default_last_day, end_of_day
 from ownership import pass_ownership
 from stock import STOCK_SQL
@@ -37,18 +37,7 @@ class Settings(Input):
     default_voice_id: Voice = "lora"
 
 
-class CatalogPreview(CatalogPick):
-    display_text: str
-
-
-class SuggestionRequest(Input):
-    exclude: list[UUID] = Field(default_factory=list, max_length=200)
-
-
 class NewTable(Settings):
-    fortunes: list[ManualFortune | CatalogPick] = Field(
-        default_factory=list, max_length=200
-    )
     ends_on: date = Field(default_factory=default_last_day)
     audio_mode: AudioMode = "required"
     writer_mode: WriterMode = "review"
@@ -368,78 +357,6 @@ def check_voice(db, voice):
         fail(422, "invalid_voice", "Избери от списъка кой да чете късметите.")
 
 
-@router.post("/catalog/suggestion", response_model=CatalogPreview)
-def suggest_fortune(data: SuggestionRequest, db: DB, user: User):
-    limit(db, f"catalog:{user['id']}", 240, 60)
-    choice = one(
-        db,
-        """SELECT id AS builtin_id,display_text FROM builtin_fortunes
-        WHERE active AND NOT (id=ANY(CAST(:skip AS uuid[])))
-        ORDER BY random() LIMIT 1""",
-        skip=data.exclude,
-    )
-    if not choice:
-        fail(
-            409,
-            "catalog_shortage",
-            "Няма други късмети в каталога. Напиши свой късмет.",
-        )
-    return choice
-
-
-def insert_initial_fortunes(db, data: NewTable, group_id, event_id, author):
-    # Re-read trusted catalog contents in the creation transaction. A preview
-    # never confers attribution or permission to supply the catalog text.
-    ids = [f.builtin_id for f in data.fortunes if isinstance(f, CatalogPick)]
-    catalog = (
-        {
-            row.id: row
-            for row in rows(
-                db,
-                """SELECT id,display_text,spoken_text,normalized_key
-        FROM builtin_fortunes WHERE active AND id=ANY(:ids) FOR SHARE""",
-                ids=ids,
-            )
-        }
-        if ids
-        else {}
-    )
-    seen = set()
-    entries = []
-    for number, item in enumerate(data.fortunes, 1):
-        if isinstance(item, CatalogPick):
-            record = catalog.get(item.builtin_id)
-            if not record:
-                fail(
-                    422,
-                    "invalid_builtin",
-                    f"Късмет №{number} вече не е в каталога. Избери друг.",
-                )
-            values = dict(
-                display=record.display_text,
-                spoken=record.spoken_text,
-                key=record.normalized_key,
-            )
-            source = dict(author=None, builtin=record.id)
-        else:
-            values = manual_values(item, data.audio_mode)
-            source = dict(author=author, builtin=None)
-        if values["key"] in seen:
-            fail(
-                409,
-                "duplicate",
-                f"Късмет №{number} се повтаря. Промени го или го премахни.",
-            )
-        seen.add(values["key"])
-        entries.append(dict(g=group_id, e=event_id, **values, **source))
-    db.execute(
-        text("""INSERT INTO fortunes
-        (group_id,event_id,author_id,builtin_id,display_text,spoken_text,normalized_key)
-        VALUES(:g,:e,:author,:builtin,:display,:spoken,:key)"""),
-        entries,
-    )
-
-
 @router.post("/groups", status_code=201, response_model=NewGroup)
 def create_group(data: NewTable, db: DB, user: User):
     u = user["id"]
@@ -450,7 +367,7 @@ def create_group(data: NewTable, db: DB, user: User):
     deadline = end_of_day(data.ends_on)
     if deadline <= db.scalar(text("SELECT clock_timestamp()")):
         fail(422, "invalid_end", "Избери днешна или бъдеща дата.")
-    settings = data.model_dump(exclude={"fortunes"})
+    settings = data.model_dump()
     g = one(
         db,
         """INSERT INTO groups(name,kind,default_voice_id)
@@ -462,13 +379,11 @@ def create_group(data: NewTable, db: DB, user: User):
         text("INSERT INTO memberships(group_id,user_id,role) VALUES(:g,:u,'owner')"),
         {"g": g, "u": u},
     )
-    event_id = db.scalar(
+    db.execute(
         text("""INSERT INTO events(group_id,created_by,title,target_count,voice_id,model_revision,status,ends_at,audio_mode,writer_mode)
-        VALUES(:g,:u,:name,:size,:default_voice_id,'unprepared','collecting',:deadline,:audio_mode,:writer_mode) RETURNING id"""),
-        dict(g=g, u=u, size=max(1, len(data.fortunes)), deadline=deadline, **settings),
+        VALUES(:g,:u,:name,1,:default_voice_id,'unprepared','collecting',:deadline,:audio_mode,:writer_mode)"""),
+        dict(g=g, u=u, deadline=deadline, **settings),
     )
-    if data.fortunes:
-        insert_initial_fortunes(db, data, g, event_id, u)
     code = issue(db, g, u)
     return {**get_group(g, db, user), "code": code.code}
 

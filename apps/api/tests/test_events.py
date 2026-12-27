@@ -1060,87 +1060,35 @@ def test_published_event_cannot_be_discarded_and_close_is_audited(party):
         )
 
 
-def test_table_starts_with_mixed_fortunes_and_accepts_more(party):
+def test_new_table_starts_empty_and_accepts_manual_and_catalog_fortunes(party):
     clients, users, _, _ = party
     owner = clients["maria"]
-    first = check(owner.post("/catalog/suggestion", json={}))
-    other = check(
-        owner.post("/catalog/suggestion", json={"exclude": [first["builtin_id"]]})
-    )
-    assert first["builtin_id"] != other["builtin_id"]
-    group = check(
-        owner.post(
-            "/groups",
-            json={
-                "name": "Имен ден",
-                "fortunes": [
-                    {
-                        "display_text": "  12 пътешествия!  ",
-                    },
-                    {"builtin_id": first["builtin_id"]},
-                    {"display_text": "Радост!"},
-                ],
-            },
-        ),
-        201,
-    )
+    group = check(owner.post("/groups", json={"name": "Имен ден"}), 201)
     path = "/events/" + group["event_id"]
     details = check(owner.get(path + "/manage"))
-    assert (
-        details["count"],
-        details["target_count"],
-        details["version"],
-        details["source_mode"],
-    ) == (3, 3, 1, "mixed")
-    by_text = {f["display_text"]: f for f in details["fortunes"]}
-    assert "spoken_text" not in by_text["12 пътешествия!"]
-    assert by_text["Радост!"]["author_id"] == users["maria"]
-    assert by_text[first["display_text"]]["source"] == "builtin"
-    assert by_text[first["display_text"]]["author_id"] is None
-    with core.engine.connect() as conn:
-        assert (
-            conn.scalar(
-                text("select target_count from events where id=:e"),
-                dict(e=group["event_id"]),
-            )
-            == 3
-        )
-    assert write(owner, path, "радост!").status_code == 409
-    assert check(write(owner, path, "Продължаваме!"), 201)["count"] == 4
-    assert check(action(owner, path, "fill-builtin"))["count"] == 5
+    assert details["count"] == details["target_count"] == 0
+    assert details["version"] == 1
+    assert details["fortunes"] == details["proposals"] == []
+    assert action(owner, path, "prepare").status_code == 409
+    assert check(write(owner, path, "12 пътешествия!"), 201)["count"] == 1
+    assert write(owner, path, "12 ПЪТЕШЕСТВИЯ!").status_code == 409
+    assert check(action(owner, path, "fill-builtin"))["count"] == 2
+    details = check(owner.get(path + "/manage"))
+    assert details["source_mode"] == "mixed"
+    assert details["target_count"] == 2
+    pieces = {f["source"]: f for f in details["fortunes"]}
+    assert pieces["manual"]["author_id"] == users["maria"]
+    assert pieces["manual"]["display_text"] == "12 пътешествия!"
+    assert "spoken_text" not in pieces["manual"]
+    assert pieces["builtin"]["author_id"] is None
 
 
-def test_bad_initial_fortunes_never_leave_a_partial_table(party):
+def test_table_creation_rejects_embedded_fortunes(party):
     clients, _, _, _ = party
-    host = clients["maria"]
-    pick = check(host.post("/catalog/suggestion", json={}))
-    entry = {"builtin_id": pick["builtin_id"]}
-    before = check(host.get("/groups"))
-    for fortunes, status in [
-        ([{"display_text": "Късмет!"}, {"display_text": " КЪСМЕТ! "}], 409),
-        ([entry, entry], 409),
-        ([entry, {"display_text": pick["display_text"]}], 409),
-        ([entry, {"builtin_id": str(uuid4())}], 422),
-        ([entry, {"display_text": "🎄"}], 422),
-        ([entry, {"display_text": "Здраве!", "spoken_text": "Друго!"}], 422),
-        ([{"display_text": "  "}], 422),
-        ([pick], 422),
-        ([{"display_text": "Късмет!", "author_id": str(uuid4())}], 422),
-    ]:
-        response = host.post(
-            "/groups", json={"name": "Неуспешна", "fortunes": fortunes}
-        )
-        assert response.status_code == status, response.text
-    assert check(host.get("/groups")) == before
-    saved = check(
-        host.post(
-            "/groups",
-            json={
-                "name": "Без звук",
-                "audio_mode": "text_only",
-                "fortunes": [{"display_text": "[текст]"}],
-            },
-        ),
-        201,
-    )
-    assert check(host.get("/events/" + saved["event_id"] + "/manage"))["count"] == 1
+    owner = clients["maria"]
+    before = check(owner.get("/groups"))
+    for entries in ([], [{"display_text": "Здраве!"}], [{"builtin_id": str(uuid4())}]):
+        response = owner.post("/groups", json={"name": "Имен ден", "fortunes": entries})
+        assert response.status_code == 422
+    assert check(owner.get("/groups")) == before
+    assert owner.post("/catalog/suggestion", json={}).status_code == 404

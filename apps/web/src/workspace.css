@@ -663,7 +663,14 @@ body:has(.workspace dialog[open]) {
 
 .table-setup .columns {
   align-items: start;
-  gap: clamp(1.25rem, 3vw, 2.5rem);
+  column-gap: clamp(1.25rem, 3vw, 2.5rem);
+  row-gap: 1.1rem;
+}
+.table-setup .columns > .stack {
+  min-width: 0;
+}
+.table-setup fieldset.stack {
+  gap: 0.35rem;
 }
 .table-setup .voice-picker {
   border: none;
@@ -688,71 +695,6 @@ body:has(.workspace dialog[open]) {
 
 .table-setup fieldset {
   min-inline-size: 0;
-}
-.initial-fortunes {
-  border-top: 1px solid var(--rule);
-}
-.initial-fortunes legend {
-  float: left;
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding-top: 1.1rem;
-  font:
-    760 1.25rem/1.3 "Bitter Variable",
-    serif;
-}
-.initial-fortunes legend span {
-  padding: 0.18rem 0.55rem;
-  border-radius: 0.6rem;
-  background: #faebcd;
-  color: #763e08;
-  font:
-    800 1rem/1.35 "Manrope Variable",
-    sans-serif;
-}
-.initial-fortunes textarea {
-  min-height: 5.3rem;
-}
-.piece-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.65rem;
-}
-.piece-actions button {
-  flex: 1 1 auto;
-  padding-inline: 0.75rem;
-  font-size: 0.95rem;
-}
-.piece-list {
-  display: grid;
-  gap: 0.55rem;
-  max-height: 20rem;
-  overflow: auto;
-}
-.piece-list li {
-  display: flex;
-  align-items: center;
-  padding: 0.55rem 0.25rem 0.55rem 0.9rem;
-  background: #fcf4e3;
-  border-radius: 0.8rem;
-}
-.piece-list li div {
-  flex: 1;
-  overflow-wrap: anywhere;
-}
-.table-setup .piece-list p {
-  color: var(--color-ink);
-  font-weight: 700;
-}
-.piece-list small {
-  color: #73502b;
-}
-.piece-list button {
-  min-width: 44px;
-}
-.remove-piece {
-  color: #b51f34;
 }
 button.delete-table {
   background: #b51f34;

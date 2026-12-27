@@ -23,7 +23,7 @@ test("three independent members", async ({ browser }) => {
   await m.getByLabel("Име на трапезата").fill("Христови");
   await expect(m.getByLabel("Брой късмети")).toHaveCount(0);
   await m.getByLabel("Как да поднесем късметите?").selectOption("required");
-  await expect(m.locator("textarea")).toHaveCount(1);
+  await expect(m.locator("textarea")).toHaveCount(0);
   const voice = m.getByLabel("Кой ще прочете късметите?");
   await expect(voice).toHaveValue("lora");
 
@@ -83,6 +83,7 @@ test("three independent members", async ({ browser }) => {
   ).toHaveCount(1);
   m.off("request", trackCreation);
   expect(writes).toHaveLength(1);
+  expect(writes[0].data).not.toHaveProperty("fortunes");
   expect(writes[0]).toMatchObject({
     path: "/api/v1/groups",
     data: {

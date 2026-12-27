@@ -2,7 +2,6 @@
 
 import re
 from typing import Annotated
-from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -27,10 +26,6 @@ Text = Annotated[str, Field(min_length=1, max_length=400)]
 
 class ManualFortune(Input):
     display_text: Text
-
-
-class CatalogPick(Input):
-    builtin_id: UUID
 
 
 def validate_spoken(value):

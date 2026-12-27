@@ -416,23 +416,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/catalog/suggestion": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Suggest Fortune */
-        post: operations["suggest_fortune_api_v1_catalog_suggestion_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/groups/{g}/codes": {
         parameters: {
             query?: never;
@@ -1201,24 +1184,6 @@ export interface components {
             /** Avatar Id */
             avatar_id: number;
         };
-        /** CatalogPick */
-        CatalogPick: {
-            /**
-             * Builtin Id
-             * Format: uuid
-             */
-            builtin_id: string;
-        };
-        /** CatalogPreview */
-        CatalogPreview: {
-            /**
-             * Builtin Id
-             * Format: uuid
-             */
-            builtin_id: string;
-            /** Display Text */
-            display_text: string;
-        };
         /** Challenge */
         Challenge: {
             /**
@@ -1797,11 +1762,6 @@ export interface components {
             /** Drawn Count */
             drawn_count: number;
         };
-        /** ManualFortune */
-        ManualFortune: {
-            /** Display Text */
-            display_text: string;
-        };
         /** Member */
         Member: {
             /** Username */
@@ -1916,8 +1876,6 @@ export interface components {
              * @default lora
              */
             default_voice_id: string;
-            /** Fortunes */
-            fortunes?: (components["schemas"]["ManualFortune"] | components["schemas"]["CatalogPick"])[];
             /**
              * Ends On
              * Format: date
@@ -2170,11 +2128,6 @@ export interface components {
             writer_mode: "review" | "all";
             /** Expected Version */
             expected_version: number;
-        };
-        /** SuggestionRequest */
-        SuggestionRequest: {
-            /** Exclude */
-            exclude?: string[];
         };
         /** ValidationError */
         ValidationError: {
@@ -3015,39 +2968,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DrawCount"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    suggest_fortune_api_v1_catalog_suggestion_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SuggestionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CatalogPreview"];
                 };
             };
             /** @description Validation Error */

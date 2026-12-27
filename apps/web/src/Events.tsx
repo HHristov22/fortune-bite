@@ -549,6 +549,7 @@ function Controls({ event: e }: { event: Management }) {
       )}
       {e.status !== "closed" && (
         <>
+          <AddFortunes event={e} />
           {e.is_owner && (
             <button className="secondary" onClick={() => showPermissions(true)}>
               <Settings2 />
@@ -560,7 +561,6 @@ function Controls({ event: e }: { event: Management }) {
           {permissions && e.is_owner && (
             <ChangeWriters event={e} close={() => showPermissions(false)} />
           )}
-          <AddFortunes event={e} />
         </>
       )}
       <Feedback error={action.error} busy={action.isPending} />

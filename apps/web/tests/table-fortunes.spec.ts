@@ -1,7 +1,7 @@
 import { test, expect, type Request } from "@playwright/test";
 import { account, button, link, snap } from "./helpers";
 
-test("creation keeps selected fortunes and the unfinished entry in a single request", async ({
+test("a new table starts empty and supports catalog, manual and edited fortunes", async ({
   page,
 }) => {
   await account(page, ["Мария", "Кирилова", "Николова"]);
@@ -14,7 +14,9 @@ test("creation keeps selected fortunes and the unfinished entry in a single requ
   await expect(page.getByLabel("Кой ще прочете късметите?")).toHaveValue(
     "lora",
   );
-  await expect(page.locator("textarea")).toHaveCount(1);
+  await expect(page.locator("textarea")).toHaveCount(0);
+  await expect(button(page, "Добави късмет")).toHaveCount(0);
+  await expect(button(page, "Добави от каталога")).toHaveCount(0);
 
   const writes: Request[] = [];
   const track = (request: Request) => {
@@ -26,80 +28,47 @@ test("creation keeps selected fortunes and the unfinished entry in a single requ
   };
   page.on("request", track);
   const editor = page.getByLabel("Текст на късмета");
-  const discarded = "Това е само чернова.";
-  const manual = "Скоро ще срещнеш стар приятел на морето!";
-  const pending = "Голямо пътуване те чака през май!";
   await expect(page.getByRole("spinbutton")).toHaveCount(0);
-  await expect(page.locator('input[type="number"]')).toHaveCount(0);
-  for (const text of [discarded, manual]) {
-    await editor.fill(text);
-    await button(page, "Добави късмет").click();
-    await expect(editor).toHaveValue("");
-    await expect(page.getByRole("main")).toContainText(text);
-  }
-  await button(page, "Редактирай късмет 1").click();
-  await expect(editor).toHaveValue(discarded);
-  await editor.fill(manual.toUpperCase());
-  await button(page, "Добави късмет").click();
-  await expect(page.getByText("Вече добави този късмет.")).toBeVisible();
-  await editor.fill(discarded);
-  await button(page, "Добави късмет").click();
-  await button(page, "Добави от каталога").click();
-  await expect(button(page, "Премахни късмет 3")).toBeVisible();
-  await button(page, "Премахни късмет 2").click();
-  await expect(page.getByText(discarded, { exact: true })).toHaveCount(0);
-  await expect(button(page, "Премахни късмет 3")).toHaveCount(0);
-  await expect(button(page, "Премахни късмет 2")).toBeVisible();
-  await editor.fill(pending);
-  const preview = await page.getByRole("main").innerText();
+  await expect(editor).toHaveCount(0);
   for (const width of [360, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    await snap(page, "create-with-fortunes-" + width);
+    await snap(page, "create-table-" + width);
   }
   expect(writes).toHaveLength(0);
   await button(page, "Сложи трапеза").click();
-  await expect(page.getByText("Добавени късмети · 3")).toBeVisible();
+  await expect(page.getByText("Добавени късмети · 0")).toBeVisible();
   page.off("request", track);
   expect(writes).toHaveLength(1);
   expect(new URL(writes[0].url()).pathname).toBe("/api/v1/groups");
   expect(writes[0].postDataJSON().audio_mode).toBe("required");
-  expect(writes[0].postDataJSON().fortunes).toEqual([
-    { display_text: manual },
-    { builtin_id: expect.stringMatching(/^[a-f0-9-]{36}$/) },
-    { display_text: pending },
-  ]);
-  await page.reload();
-  for (const text of [manual, pending])
-    await expect(page.getByText(text, { exact: true })).toBeVisible();
-  await expect(page.getByText(discarded, { exact: true })).toHaveCount(0);
-  const builtin = page
-    .locator(".entry")
-    .filter({ hasText: "От FortuneBite" })
-    .locator("p")
-    .first();
-  await expect(builtin).toBeVisible();
-  expect(preview).toContain(await builtin.innerText());
-
+  expect(writes[0].postDataJSON()).not.toHaveProperty("fortunes");
+  await expect(button(page, "Подготви баницата")).toBeDisabled();
+  await expect(button(page, "Добави късмети")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await button(page, "Добави късмети").click();
   await expect(editor).toBeVisible();
+  await expect(page.getByRole("dialog").locator("textarea")).toHaveCount(1);
   await expect(page.getByRole("spinbutton")).toHaveCount(0);
+  await expect(button(page, "Добави от каталога")).toHaveCount(1);
   await button(page, "Добави от каталога").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByText("Добавени късмети · 4")).toBeVisible();
+  await expect(page.getByText("Добавени късмети · 1")).toBeVisible();
   await expect(page.getByText("От FortuneBite", { exact: true })).toHaveCount(
-    2,
+    1,
   );
+  await expect(button(page, "Подготви баницата")).toBeEnabled();
   const later = "Нова усмивка всяка сутрин!";
   await button(page, "Добави късмети").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.locator("textarea")).toHaveCount(1);
   await editor.fill(later);
+  await expect(button(page, "Добави от каталога")).toBeDisabled();
   const added = page.waitForRequest(
     (req) => req.method() === "POST" && req.url().endsWith("/fortunes"),
   );
   await button(page, "Добави късмет").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByText("Добавени късмети · 5")).toBeVisible();
+  await expect(page.getByText("Добавени късмети · 2")).toBeVisible();
   expect((await added).postDataJSON()).toEqual({
     display_text: later,
     expected_audio_mode: "required",
@@ -120,5 +89,8 @@ test("creation keeps selected fortunes and the unfinished entry in a single requ
     content_version: expect.any(Number),
   });
   await expect(page.getByText(revised, { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(revised, { exact: true })).toBeVisible();
+  await expect(page.getByText("Добавени късмети · 2")).toBeVisible();
   await expect(page.getByText(later, { exact: true })).toHaveCount(0);
 });

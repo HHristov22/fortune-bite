@@ -1,4 +1,3 @@
-import { useInitialFortunes } from "./InitialFortunes";
 import { TableActions } from "./TableActions";
 import { Person } from "./Avatar";
 import type { components } from "./api/generated/types";
@@ -235,43 +234,33 @@ export function SettingsForm({
   onCreated?: (issued: TableCode) => void;
 }) {
   const nav = useNavigate();
-  const initial = useInitialFortunes();
   const { rules, field } = useWriters({
     is_owner: true,
     writer_mode: "review",
   });
-  const save = useAction(
-    async ({
-      form,
-      fortunes,
-    }: {
-      form: FormData;
-      fortunes: NonNullable<ReturnType<typeof initial.payload>>;
-    }) => {
-      const identity = {
-        name: String(form.get("name")).trim(),
-        kind: form.get("kind"),
-      };
-      if (g) {
-        await api("/groups/" + g.id, "PATCH", identity);
-        return;
-      }
-      const created = await api<components["schemas"]["NewGroup"]>(
-        "/groups",
-        "POST",
-        {
-          ...identity,
-          ...rules,
-          fortunes,
-          ends_on: form.get("ends_on"),
-          audio_mode: form.get("audio_mode"),
-          default_voice_id: form.get("voice_id") ?? "lora",
-        },
-      );
-      onCreated?.({ id: created.id, code: created.code });
-      nav("/groups/" + created.id, { replace: true });
-    },
-  );
+  const save = useAction(async (form: FormData) => {
+    const identity = {
+      name: String(form.get("name")).trim(),
+      kind: form.get("kind"),
+    };
+    if (g) {
+      await api("/groups/" + g.id, "PATCH", identity);
+      return;
+    }
+    const created = await api<components["schemas"]["NewGroup"]>(
+      "/groups",
+      "POST",
+      {
+        ...identity,
+        ...rules,
+        ends_on: form.get("ends_on"),
+        audio_mode: form.get("audio_mode"),
+        default_voice_id: form.get("voice_id") ?? "lora",
+      },
+    );
+    onCreated?.({ id: created.id, code: created.code });
+    nav("/groups/" + created.id, { replace: true });
+  });
   return (
     <>
       {!g && (
@@ -284,10 +273,7 @@ export function SettingsForm({
         className={"card stack group-form " + (g ? "narrow" : "table-setup")}
         onSubmit={(e) => {
           e.preventDefault();
-          if (save.isPending) return;
-          const fortunes = g ? [] : initial.payload();
-          if (fortunes)
-            save.mutate({ form: new FormData(e.currentTarget), fortunes });
+          if (!save.isPending) save.mutate(new FormData(e.currentTarget));
         }}
       >
         {g && <h2>За трапезата</h2>}
@@ -310,11 +296,10 @@ export function SettingsForm({
                 <Options items={kinds} />
               </select>
             </label>
-            {!g && initial.field}
+            {!g && <Deadline />}
           </div>
           {!g && (
             <div className="stack">
-              <Deadline />
               {field}
               <Reading />
             </div>
@@ -324,7 +309,7 @@ export function SettingsForm({
           error={save.error}
           success={g && save.isSuccess ? "Промените са запазени." : ""}
         />
-        <button disabled={save.isPending || initial.busy}>
+        <button disabled={save.isPending}>
           {g ? "Запази настройките" : "Сложи трапеза"}
         </button>
       </form>
