@@ -6,6 +6,7 @@ from functools import lru_cache
 from html import escape
 from pathlib import Path
 from string import Template
+from typing import Literal
 
 ASSETS = Path(__file__).with_name("mail_assets")
 TEMPLATE = Template((ASSETS / "code.html").read_text(encoding="utf-8"))
@@ -37,25 +38,30 @@ def artwork_ready() -> bool:
 
 
 def code_letter(
-    code: str, recipient: Recipient | None, *, confirm_email: bool = False
+    code: str,
+    recipient: Recipient | None,
+    *,
+    purpose: Literal["reset", "confirm", "release"] = "reset",
 ) -> Letter:
     name = recipient.first_name if recipient else ""
     subject = "Код за смяна на паролата във FortuneBite"
     heading = "Смяна на паролата"
     instruction = (
         f"{name}, въведи кода във FortuneBite, за да избереш нова парола за профила си."
+        if recipient
+        else "Въведи кода във FortuneBite и избери нова парола."
     )
     notice = (
         "Ако заявката не е от теб, пренебрегни писмото. Паролата ти ще остане същата."
     )
 
-    if recipient is None:
+    if purpose == "release":
         # A mailbox may belong to a different person. Never send profile data.
         subject = "Освобождаване на имейл във FortuneBite"
         heading = "Освободи имейла си"
         instruction = "Въведи кода само в прозореца, от който го поиска. Адресът ще се отдели от профила, в който е въведен без потвърждение."
         notice = "Това действие не дава достъп до профила. Ако не си поискал освобождаване, пренебрегни писмото."
-    elif confirm_email:
+    elif purpose == "confirm":
         subject = "Потвърди имейла си във FortuneBite"
         heading = "Потвърждаване на имейл"
         instruction = (

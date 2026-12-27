@@ -34,7 +34,7 @@ def test_leave_selects_only_active_guests_and_keeps_moderation():
         assert guest.get(path).json()["role_label"] == "Чорбаджийка"
         proposals = guest.get(event_path + "/manage").json()["proposals"]
         assert len(proposals) == 1
-        assert proposals[0]["author_username"] == users["yana"]["username"]
+        assert proposals[0]["author_name"] == "Тест Потребител"
         assert guest.post(
             event_path + "/proposals/" + proposals[0]["id"] + "/approve"
         ).is_success

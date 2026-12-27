@@ -66,17 +66,20 @@ async def observe(request, call_next):
     if cloud and (
         getattr(request.state, "repair_audio", False)
         or (
-            request.method == "POST"
+            request.method in ("POST", "PATCH")
             and response.status_code < 300
             and request.url.path.startswith("/api/v1/events/")
-            and request.url.path.endswith(
-                (
-                    "/prepare",
-                    "/fortunes",
-                    "/fill-builtin",
-                    "/retry",
-                    "/process",
-                    "/approve",
+            and (
+                "/fortunes/" in request.url.path
+                or request.url.path.endswith(
+                    (
+                        "/prepare",
+                        "/fortunes",
+                        "/fill-builtin",
+                        "/retry",
+                        "/process",
+                        "/approve",
+                    )
                 )
             )
         )

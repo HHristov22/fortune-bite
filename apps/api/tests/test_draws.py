@@ -188,13 +188,13 @@ def test_concurrent_draws():
                 f"100 requests, DB rows/users/fortunes={counts}, 201={n}, 200={100 - n}, p95={sorted(ms for _, ms in results)[94]:.1f}ms"
             )
             original = results[0][0].json()
-            assert original["author_username"] and original["audio_url"] is None
+            assert original["author_name"] and original["audio_url"] is None
             assert c.get(url + "/me", headers=headers[0]).json()["result"] == original
             assert c.get(url + "/archive", headers=headers[-1]).status_code == 404
             archive = c.get(url + "/archive", headers=headers[1]).json()
             assert len(archive) == 100
             assert all(
-                set(item) == {"display_text", "author_username", "source", "audio_url"}
+                set(item) == {"display_text", "author_name", "source", "audio_url"}
                 for item in archive
             )
             assert c.post(url + "/draw", headers=headers[0], json={}).json() == original

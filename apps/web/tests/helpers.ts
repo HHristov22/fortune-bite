@@ -83,3 +83,38 @@ export async function account(p: Page, identity: string | string[]) {
   ).toBeVisible();
   return currentUser(p);
 }
+
+export const catalogFortunes = [
+  "Под елхата може да няма билет, но пътуване те чака!",
+  "Първият сняг ще ти донесе повод да се смееш като дете.",
+  "Зимата ти носи топли чорапи и още по-топли прегръдки.",
+] as const;
+
+// Called from the open fortune editor. Select by full text, never by row order.
+export async function chooseFortunes(page: Page, ...texts: string[]) {
+  await button(page, "Добави от каталога").click();
+  const catalog = page.getByRole("dialog", { name: "Избери от каталога" });
+  const search = catalog.getByRole("searchbox", { name: "Търси късмет" });
+  await expect(search).toBeVisible();
+  const add = button(page, "Добави избраните");
+  await expect(add).toBeDisabled();
+  for (const [index, text] of texts.entries()) {
+    await search.fill(text.slice(0, 12).toLocaleUpperCase("bg"));
+    const choice = catalog.getByRole("checkbox", { name: text, exact: true });
+    await choice.check();
+    await expect(catalog.getByText("Избрани · " + (index + 1))).toBeVisible();
+  }
+  const submission = page.waitForRequest(
+    (req) => req.method() === "POST" && req.url().endsWith("/fill-builtin"),
+  );
+  await add.click();
+  const payload = (await submission).postDataJSON();
+  expect(payload.builtin_ids).toHaveLength(texts.length);
+  expect(new Set(payload.builtin_ids).size).toBe(texts.length);
+  expect(payload).not.toHaveProperty("count");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  for (const text of texts)
+    await expect(
+      page.locator(".entry").filter({ hasText: text }),
+    ).toContainText("От FortuneBite");
+}

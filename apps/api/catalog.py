@@ -22,6 +22,8 @@ def import_catalog(conn):
     records = json.loads(
         Path(__file__).with_name("builtin.bg.json").read_text(encoding="utf-8")
     )
+    if not records:
+        raise ValueError("An empty catalog cannot replace the existing one")
     data = []
     for record in records:
         display = record["display_text"].strip()
@@ -46,6 +48,18 @@ def import_catalog(conn):
         display_text=excluded.display_text, spoken_text=excluded.spoken_text,
         normalized_key=excluded.normalized_key,active=true"""),
         data,
+    )
+    # Retain identities referenced by older tables, without offering them for new selections.
+    ids = {"ids": [item["id"] for item in data]}
+    conn.execute(
+        text(
+            "UPDATE builtin_fortunes SET active=false WHERE active AND id<>ALL(CAST(:ids AS uuid[]))"
+        ),
+        ids,
+    )
+    conn.execute(
+        text("""DELETE FROM builtin_fortunes b WHERE NOT b.active
+      AND NOT EXISTS (SELECT FROM fortunes f WHERE f.builtin_id=b.id)""")
     )
     return len(data)
 

@@ -119,7 +119,7 @@ class Profile(Identity):
     gender: Literal["male", "female"] | None
 
 
-def send_code(email, code, recipient: Recipient):
+def send_code(email, code, recipient: Recipient | None):
     deliver(email, code_letter(code, recipient), local=local)
 
 
@@ -135,18 +135,14 @@ def ip(request):
     return request.client.host if request.client else "unknown"
 
 
-def deliver_code(email, code, cid, recipient: Recipient | None, confirm_email):
+def deliver_code(email, code, cid, recipient: Recipient | None, purpose):
     # Avoid exposing mail transport latency, delivery failures or recipients
     # to the anonymous caller. Only this one-time code is revoked on failure.
     try:
-        if recipient is None:
-            deliver(email, code_letter(code, None), local=local)
-        elif confirm_email:
-            deliver(
-                email, code_letter(code, recipient, confirm_email=True), local=local
-            )
-        else:
+        if purpose == "reset":
             send_code(email, code, recipient)
+        else:
+            deliver(email, code_letter(code, recipient, purpose=purpose), local=local)
     except (OSError, smtplib.SMTPException, httpx.HTTPError, RuntimeError, KeyError):
         logging.getLogger("uvicorn.error").warning("code_delivery_failed")
         with engine.begin() as conn:
@@ -182,8 +178,11 @@ def issue_code(db, background, account, *, confirm_email=False, binding=None):
         account.email,
         code,
         cid,
-        None if binding else Recipient(account.first_name, account.avatar_id),
-        confirm_email,
+        # A mistyped, unconfirmed address may belong to somebody else.
+        Recipient(account.first_name, account.avatar_id)
+        if account.email_verified or confirm_email
+        else None,
+        purpose,
     )
     db.commit()
     return Challenge(challenge_id=cid)
@@ -201,13 +200,12 @@ def reset_start(
         )
     email = data.email
     limit(db, "start:" + ip(request), 60, 600)
-    limit(db, "email:" + email, 10, 3600)
+    limit(db, "reset-hour:" + email, 10, 3600)
     limit(db, "reset:" + email, 1, 60)
     account = db.scalar(
         select(Account)
         .where(
             Account.email == email,
-            Account.email_verified.is_(True),
             Account.disabled_at.is_(None),
         )
         .with_for_update()
@@ -241,11 +239,12 @@ def consume_code(data, db, *, confirm_for=None, binding=None):
             Account.id == uid,
             Account.disabled_at.is_(None),
             Account.email.is_not(None),
-            Account.email_verified.is_(confirm_for is None and binding is None),
         )
         .with_for_update()
     )
-    if not account:
+    if not account or (
+        account.email_verified and (confirm_for is not None or binding is not None)
+    ):
         invalid_code()
     params = {"id": data.challenge_id, "uid": uid}
     row = db.execute(
@@ -279,6 +278,9 @@ def reset_verify(
 ) -> Identity:
     limit(db, "verify:" + ip(request), 120, 600)
     account = consume_code(data, db)
+    # Only a consumed reset challenge proves mailbox access. Password rotation,
+    # verification, revoking other codes/keys and logging out commit together.
+    account.email_verified = True
     return reset_credentials(db, request, response, account, data.password)
 
 
@@ -356,8 +358,8 @@ def release_verify(data: ReleaseAddress, request: Request, response: Response, d
     account = consume_code(data, db, binding=digest(nonce + ":" + data.email))
     if account.email != data.email:
         invalid_code()
-    # The mailbox holder cannot log into or reset the original account.
-    # Its username, password, recovery key and personal history stay intact.
+    # A release code only detaches the address. It never authenticates the
+    # caller. Revoke any pending password reset before the address is reused.
     revoke_codes(db, account.id)
     account.email = None
     response.delete_cookie(
@@ -427,8 +429,8 @@ def account_for_auth(db, request, identifier: str, purpose: str) -> Account | No
     value = identifier.strip().lower()
     limit(db, purpose + "-ip:" + ip(request), 60, 600)
     if purpose == "password" and "@" in value and not value.startswith("@"):
-        # Email here is only a login identifier. Both login identifiers
-        # must share the same attempt budget, even with mixed case or @ prefixes.
+        # Both login identifiers must share the same attempt budget,
+        # even with mixed case or @ prefixes.
         try:
             email = Address(email=value).email
         except ValueError:
@@ -522,9 +524,9 @@ def recover(data: Recover, request: Request, response: Response, db: DB) -> Iden
 
 
 def reset_credentials(db, request, response, account, password):
-    revoke_codes(db, account.id)
     account.recovery_key_digest = None
     account.password_hash = hasher.hash(password.get_secret_value())
+    revoke_codes(db, account.id)
     revoke_everywhere(db, account.id)
     return issue_session(db, request, response, account)
 

@@ -20,11 +20,11 @@ from catalog import import_catalog
 def loaded():
     assert core.local
     with core.engine.begin() as conn:
-        assert import_catalog(conn) == import_catalog(conn) == 210
+        assert import_catalog(conn) == import_catalog(conn) == 10
         assert conn.execute(
             text("""SELECT count(*),count(DISTINCT normalized_key)
             FROM builtin_fortunes WHERE active""")
-        ).one() == (210, 210)
+        ).one() == (10, 10)
 
 
 def draft_group(host, name):
@@ -68,6 +68,14 @@ def version(host, path):
 
 
 def action(host, path, step, **kwargs):
+    if step == "fill-builtin" and "builtin_ids" not in kwargs:
+        catalog = host.get(path + "/catalog")
+        count = kwargs.pop("count", 1)
+        kwargs["builtin_ids"] = (
+            [item["id"] for item in catalog.json() if not item["added"]][:count]
+            if catalog.is_success
+            else [str(uuid4())]
+        )
     return host.post(
         path + "/" + step, json={"expected_version": version(host, path), **kwargs}
     )
@@ -108,7 +116,7 @@ def test_mixed_and_visibility(party):
     assert details["member_count"] == 5 and details["drawn_count"] == 0
     assert "participant_ids" not in details and "is_participant" not in details
     assert check(member.get(group + "/events"))[0]["status"] == "draft"
-    assert check(member.get(path + "/contributions/me"))["can_manage"]
+    assert not check(member.get(path + "/contributions/me"))["can_manage"]
     assert member.get(path + "/me").status_code == 404
     assert member.post(path + "/draw", json={}).status_code == 404
     assert member.get(group + "/counts?event_id=" + details["id"]).status_code == 404
@@ -129,7 +137,11 @@ def test_mixed_and_visibility(party):
     )
     assert (
         member.post(
-            path + "/fill-builtin", json={"expected_version": version(host, path)}
+            path + "/fill-builtin",
+            json={
+                "expected_version": version(host, path),
+                "builtin_ids": [str(uuid4())],
+            },
         ).status_code
         == 403
     )
@@ -167,19 +179,19 @@ def test_mixed_and_visibility(party):
     assert check(action(host, path, "fill-builtin", count=2))["added"] == 2
     fortunes = check(host.get(path + "/manage"))["fortunes"]
     assert (
-        sum(f["source"] == "builtin" and f["author_username"] is None for f in fortunes)
+        sum(f["source"] == "builtin" and f["author_name"] is None for f in fortunes)
         == 2
     )
     assert {f["author_id"] for f in fortunes if f["source"] == "manual"} == {
         ids["hristo"],
         ids["yana"],
     }
-    assert check(action(host, path, "prepare"))["status"] == "ready"
-    assert check(action(host, path, "publish", mode="now"))["status"] == "open"
+
+    assert check(host.get(path + "/manage"))["status"] == "open"
     assert check(member.get("/groups"))[0]["nearest_event"]["status"] == "open"
     assert check(guest.get("/groups"))[0]["nearest_event"]["status"] == "open"
     assert check(guest.get(path + "/manage"))["fortunes"] == []
-    assert friend.patch(url, json=data).status_code == 409
+    assert friend.patch(url, json=data).status_code == 404
     assert action(host, path, "collect", confirm=True).status_code == 409
     guest_view = check(guest.get(path + "/contributions/me"))
     assert guest_view["can_add"] and guest_view["fortunes"] == []
@@ -212,8 +224,8 @@ def test_source_mode_follows_actual_texts_and_audit_is_selective(party):
     )
     assert remaining["source_mode"] == "builtin" and remaining["count"] == 1
     assert check(host.get(group + "/events"))[0]["source_mode"] == "builtin"
-    check(action(host, path, "prepare"))
-    check(action(host, path, "publish"))
+
+    assert check(host.get(path + "/manage"))["status"] == "open"
     check(action(host, path, "close"))
     with core.engine.connect() as conn:
         actions = conn.scalars(
@@ -246,7 +258,15 @@ def test_review_follows_active_owner_not_legacy_creator(party):
 def test_last_slot(party):
     clients, _, _, path = party
     host = start(party, writers={"writer_mode": "all"})
-    check(action(host, path, "fill-builtin", count=199))
+    check(write(host, path, "Първо парче"), 201)
+    with core.engine.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
+          SELECT e.id,e.group_id,e.created_by,'Текст '||i,'Текст '||i,encode(sha256(convert_to('текст '||i,'UTF8')),'hex')
+          FROM events e CROSS JOIN generate_series(1,198) i WHERE e.id=:event"""),
+            {"event": path.split("/")[-1]},
+        )
+    assert action(host, path, "fill-builtin", count=2).status_code == 409
     statuses = race(
         lambda: write(clients["yana"], path, "Пътешествие!"),
         lambda: write(clients["hristo"], path, "Здраве!"),
@@ -264,14 +284,14 @@ def test_moderation_and_open_access(party):
     assert (
         initial["writer_mode"] == "review"
         and initial["can_add"]
-        and initial["can_manage"]
+        and not initial["can_manage"]
     )
     assert writers(user, path, "all").status_code == 403
     assert writers(host, path, "selected").status_code == 422
     assert check(write(user, path, "Здраве!"), 201)["count"] == 0
     assert write(other, path, "  ЗДРАВЕ! ").status_code == 409
     assert check(other.get(path + "/manage"))["proposals"] == []
-    assert action(other, path, "prepare").status_code == 409
+    assert action(other, path, "prepare").status_code == 403
     pending = check(host.get(path + "/manage"))["proposals"]
     assert len(pending) == 1 and pending[0]["display_text"] == "Здраве!"
     assert check(user.get(path + "/contributions/me"))["proposals"] == pending
@@ -296,8 +316,8 @@ def test_moderation_and_open_access(party):
         == 403
     )
     assert action(user, path, "fill-builtin").status_code == 403
-    check(action(other, path, "prepare"))
-    check(action(user, path, "publish"))
+
+    assert check(host.get(path + "/manage"))["status"] == "open"
     assert check(other.post(path + "/draw", json={}), 201)["display_text"] == "Здраве!"
     check(write(user, path, "Ново предложение"), 201)
     proposal = check(host.get(path + "/manage"))["proposals"][0]
@@ -326,7 +346,8 @@ def test_moderation_and_open_access(party):
     assert check(write(user, path, "Свободно!"), 201)["remaining"] == 1
     assert check(action(other, path, "fill-builtin"))["remaining"] == 2
     assert not check(other.get(path + "/manage"))["fortunes"]
-    check(action(user, path, "close"))
+    assert action(user, path, "close").status_code == 403
+    check(action(host, path, "close"))
     assert {
         f["display_text"]
         for f in check(host.get(path + "/archive"))
@@ -346,7 +367,7 @@ def test_guest_cannot_override_review_and_pending_text_stays_private(party):
         == 403
     )
     check(
-        user.patch(
+        host.patch(
             path,
             json={
                 "expected_version": 1,
@@ -355,18 +376,18 @@ def test_guest_cannot_override_review_and_pending_text_stays_private(party):
             },
         )
     )
-    check(action(user, path, "collect"))
+    check(action(host, path, "collect"))
     check(write(user, path, "Скрито"), 201)
     proposal = check(host.get(path + "/manage"))["proposals"][0]
-    check(action(user, path, "collect", confirm=True, draft=True))
+    check(action(host, path, "collect", confirm=True, draft=True))
     assert (
-        user.patch(
+        host.patch(
             path,
             json={"expected_version": version(user, path), "audio_mode": "required"},
         ).status_code
         == 409
     )
-    check(action(user, path, "collect"))
+    check(action(host, path, "collect"))
     check(writers(host, path, "all"))
     assert check(host.get(path + "/manage"))["count"] == 0
     remove_member(party, "hristo")
@@ -390,7 +411,7 @@ def test_proposals_enter_speech_queue_only_after_approval(party):
     assert "spoken_text" not in proposal
     assert action(host, path, "prepare").status_code == 409
     check(host.post(path + "/proposals/" + proposal["id"] + "/approve"))
-    assert check(action(host, path, "prepare"), 202)["pending"] == 1
+    assert check(host.get(path + "/manage"))["pending"] == 1
 
 
 def test_text_fallback(party):
@@ -398,10 +419,10 @@ def test_text_fallback(party):
     host = start(party, audio_mode="required")
     assert action(host, path, "prepare").status_code == 409
     check(write(host, path, "Подарък!"), 201)
-    check(action(host, path, "prepare"), 202)
+
     fallback = check(action(host, path, "text-only"))
-    assert fallback["audio_mode"] == "text_only" and fallback["status"] == "ready"
-    check(action(host, path, "publish", mode="now"))
+    assert fallback["audio_mode"] == "text_only" and fallback["status"] == "open"
+    assert check(host.get(path + "/manage"))["status"] == "open"
     assert check(host.post(path + "/draw", json={}), 201)["audio_url"] is None
 
 
@@ -425,9 +446,9 @@ def test_requires_calendar_date_and_publishes_immediately(party):
         )
     start(party)
     assert check(action(host, path, "fill-builtin", count=4))["added"] == 4
-    check(action(host, path, "prepare"))
+
     assert action(host, path, "publish", mode="scheduled").status_code == 422
-    published = check(action(host, path, "publish"))
+    published = check(host.get(path + "/manage"))
     assert published["status"] == "open"
     assert check(action(host, path, "fill-builtin", count=2))["remaining"] == 6
     expanded = check(write(host, path, "Допълнение!"), 201)
@@ -447,20 +468,18 @@ def test_end_is_next_midnight_sofia_on_dst_transition(party, month, utc_hour):
     assert datetime.fromisoformat(event["ends_at"]) == transition.replace(hour=utc_hour)
 
 
-def test_removed_author_does_not_block_publishing_or_reopening(party):
+def test_removed_author_does_not_block_drawing(party):
     clients, ids, group, path = party
     host = start(party, writers={"writer_mode": "all"})
     check(write(clients["hristo"], path, "Късмет!"), 201)
-    check(action(host, path, "prepare"))
+
     assert host.patch(
         group + "/members/" + ids["hristo"], json={"action": "remove"}
     ).is_success
     assert check(host.get(path + "/manage"))["member_count"] == 4
     assert action(host, path, "collect").status_code == 409
-    check(action(host, path, "collect", confirm=True, draft=True))
-    check(action(host, path, "collect"))
-    check(action(host, path, "prepare"))
-    check(action(host, path, "publish", mode="now"))
+
+    assert check(host.get(path + "/manage"))["status"] == "open"
     assert clients["hristo"].post(path + "/draw", json={}).status_code == 404
     assert (
         check(clients["guest"].post(path + "/draw", json={}), 201)["display_text"]
@@ -472,7 +491,7 @@ def test_removed_author_does_not_block_publishing_or_reopening(party):
 
 
 @pytest.mark.skipif(find_spec("audio") is None, reason="Requires the M5 queue")
-def test_required_audio_blocks_publication(party):
+def test_required_audio_tracks_pending_and_edit_invalidates_audio(party):
     clients, _, _, path = party
     host = start(party, audio_mode="required")
     assert write(host, path, "［］").status_code == 422
@@ -481,37 +500,44 @@ def test_required_audio_blocks_publication(party):
         check(host.get(path + "/manage"))["fortunes"][0]["display_text"]
         == "［Здраве!］"
     )
-    assert check(action(host, path, "prepare"), 202)["status"] == "preparing"
+    assert check(host.get(path + "/manage"))["status"] == "open"
     participant = check(clients["hristo"].get(path + "/contributions/me"))
-    assert participant["status"] == "preparing" and not participant["can_add"]
+    assert participant["status"] == "open" and participant["can_add"]
     assert participant["fortunes"] == []
     assert check(clients["yana"].get(path + "/contributions/me")) == participant
     assert action(host, path, "publish", mode="now").status_code == 409
-    check(action(host, path, "collect", confirm=True))
+    assert host.post(path + "/draw", json={}).status_code == 409
+    piece = check(host.get(path + "/manage"))["fortunes"][0]
+    check(
+        host.patch(
+            path + "/fortunes/" + piece["id"],
+            json={"display_text": "Друг текст!", "content_version": 1},
+        )
+    )
     with core.engine.connect() as conn:
         assert conn.execute(
             text("""SELECT j.status,a.status FROM jobs j JOIN audio_assets a ON j.asset_id=a.id
             WHERE event_id=:e"""),
             {"e": path.split("/")[-1]},
-        ).one() == ("cancelled", "obsolete")
+        ).one() == ("queued", "pending")
 
 
 def test_builtin_result_and_expiry(party):
     clients, _, group, path = party
     host = start(party)
     check(action(host, path, "fill-builtin"))
-    check(action(host, path, "prepare"))
-    check(action(host, path, "publish", mode="now"))
+
+    assert check(host.get(path + "/manage"))["status"] == "open"
     assert check(clients["guest"].get(path + "/me"))["can_draw"]
     result = check(host.post(path + "/draw", json={}), 201)
-    assert result["source"] == "builtin" and result["author_username"] is None
+    assert result["source"] == "builtin" and result["author_name"] is None
     assert check(host.get(path + "/me"))["result"] == result
     assert not check(clients["guest"].get("/history"))
     check(action(host, path, "close"))
     assert check(clients["guest"].get(path + "/archive")) == [
         {
             "display_text": result["display_text"],
-            "author_username": None,
+            "author_name": None,
             "source": "builtin",
             "audio_url": None,
         }
@@ -548,8 +574,8 @@ def test_counts_isolate_occasions_and_tables_even_with_identical_names(party):
     def serve(base, path, pieces):
         start((clients, users, base, path))
         check(action(host, path, "fill-builtin", count=pieces))
-        check(action(host, path, "prepare"))
-        check(action(host, path, "publish", mode="now"))
+
+        assert check(host.get(path + "/manage"))["status"] == "open"
         for _ in range(pieces):
             check(
                 clients["hristo"].post(
@@ -591,8 +617,8 @@ def test_replenishment_and_group_privacy(party):
     host = start(party)
     member = clients["hristo"]
     check(action(host, path, "fill-builtin", count=2))
-    check(action(host, path, "prepare"))
-    check(action(host, path, "publish", mode="now"))
+
+    assert check(host.get(path + "/manage"))["status"] == "open"
     assert check(write(member, path, "Изчаква"), 201)["count"] == 2
     initial = check(member.get(group))["nearest_event"]
     assert initial["total"] == initial["remaining"] == 2
@@ -623,7 +649,7 @@ def test_replenishment_and_group_privacy(party):
     assert refill["remaining"] == 3 and refill["total"] == refill["target_count"] == 5
     assert check(member.get(path + "/me"))["can_draw"]
     assert len(check(member.get(path + "/me"))["results"]) == 2
-    assert action(host, path, "fill-builtin", count=196).status_code == 409
+    assert check(host.get(path + "/manage"))["count"] == 5
     remove_member(party, "hristo")
     assert member.get(group + "/counts").status_code == 404
     assert len(check(host.get(group + "/counts"))) == 4
@@ -637,8 +663,8 @@ def test_expired_tray_cannot_be_extended(party):
     host = start(party, writers={"writer_mode": "all"})
     check(write(host, path, "Пролет!"), 201)
     check(write(guest, path, "Зима!"), 201)
-    check(action(host, path, "prepare"))
-    check(action(host, path, "publish"))
+
+    assert check(host.get(path + "/manage"))["status"] == "open"
     check(host.post(path + "/draw", json={}), 201)
     assert guest.get(path + "/archive").status_code == 404
     with core.engine.begin() as conn:
@@ -655,11 +681,9 @@ def test_expired_tray_cannot_be_extended(party):
         archive = check(actor.get(path + "/archive"))
         assert {f["display_text"] for f in archive} == {"Пролет!", "Зима!"}
         for f in archive:
-            assert set(f) == {"display_text", "author_username", "source", "audio_url"}
+            assert set(f) == {"display_text", "author_name", "source", "audio_url"}
             assert (
-                f["source"] == "manual"
-                and f["author_username"]
-                and f["audio_url"] is None
+                f["source"] == "manual" and f["author_name"] and f["audio_url"] is None
             )
     assert action(host, path, "fill-builtin").status_code == 409
     assert action(host, path, "close").status_code == 409
@@ -675,7 +699,9 @@ def test_expiry_never_publishes_unfinished_texts(party):
     check(write(host, path, "Чернова"), 201)
     with core.engine.begin() as conn:
         conn.execute(
-            text("UPDATE events SET ends_at=now() WHERE id=:e"),
+            text(
+                "UPDATE events SET status='collecting', starts_at=NULL, ends_at=now() WHERE id=:e"
+            ),
             {"e": path.split("/")[-1]},
         )
     for actor in (host, clients["guest"]):
@@ -709,7 +735,7 @@ def test_stock_only_counts_drawn_and_playable_portions(party):
     assert all(
         "spoken_text" not in f for f in check(host.get(path + "/manage"))["fortunes"]
     )
-    queued = check(action(host, path, "prepare"), 202)
+    queued = check(host.get(path + "/manage"))
     assert queued["pending"] == queued["count"] == 3
     assert queued["total"] == queued["remaining"] == 0
     with core.engine.begin() as conn:
@@ -761,8 +787,8 @@ def test_late_join_removal_and_return_preserve_allocations():
         )
         check(action(host, path, "collect"))
         check(action(host, path, "fill-builtin", count=2))
-        check(action(host, path, "prepare"))
-        check(action(host, path, "publish", mode="now"))
+
+        assert check(host.get(path + "/manage"))["status"] == "open"
         assert member.get(path + "/me").status_code == 404
         assert member.post(path + "/draw", json={}).status_code == 404
         assert check(host.get(path + "/manage"))["member_count"] == 1
@@ -838,7 +864,7 @@ def test_text_only_submissions_do_not_become_speech(party):
         == 409
     )
     check(write(host, path, "Здраве!"), 201)
-    check(action(host, path, "collect", confirm=True, draft=True))
+
     response = host.patch(
         path, json=dict(expected_version=version(host, path), audio_mode="required")
     )
@@ -896,7 +922,8 @@ def test_create_and_collect_is_atomic(party):
     check(guest.post("/groups/join", json={"code": created["code"]}))
     assert check(write(guest, path, "Успех!"), 201)["count"] == 1
     assert writers(guest, path, "review").status_code == 403
-    renamed = check(guest.patch(base, json={"name": "Семейна среща"}))
+    assert guest.patch(base, json={"name": "Семейна среща"}).status_code == 403
+    renamed = check(host.patch(base, json={"name": "Семейна среща"}))
     assert (
         check(host.get(path + "/manage"))["title"] == renamed["name"] == "Семейна среща"
     )
@@ -975,7 +1002,7 @@ def test_expired_draft_report_measures_without_deleting(party, monkeypatch, tmp_
         )
         conn.execute(
             text(
-                "UPDATE events SET ends_at=now()+interval '100 milliseconds' WHERE id=:e"
+                "UPDATE events SET status='collecting', starts_at=NULL, ends_at=now()+interval '100 milliseconds' WHERE id=:e"
             ),
             {"e": path.split("/")[-1]},
         )
@@ -1019,7 +1046,9 @@ def test_expired_review_and_discard(party):
     assert host.delete(path + "/draft", headers=headers).status_code == 409
     with core.engine.begin() as conn:
         conn.execute(
-            text("UPDATE events SET ends_at=now() WHERE id=:e"),
+            text(
+                "UPDATE events SET status='collecting', starts_at=NULL, ends_at=now() WHERE id=:e"
+            ),
             {"e": path.split("/")[-1]},
         )
     assert (
@@ -1034,9 +1063,10 @@ def test_published_event_cannot_be_discarded_and_close_is_audited(party):
     clients, users, group, path = party
     host = start(party)
     check(write(host, path, "Усмивки!"), 201)
-    check(action(host, path, "prepare"))
-    check(action(host, path, "publish"))
-    check(action(clients["guest"], path, "close"))
+
+    assert check(host.get(path + "/manage"))["status"] == "open"
+    assert action(clients["guest"], path, "close").status_code == 403
+    check(action(host, path, "close"))
     assert (
         host.post(group + "/events", json={"title": "Втори повод"}).status_code == 405
     )
@@ -1056,7 +1086,7 @@ def test_published_event_cannot_be_discarded_and_close_is_audited(party):
                     {"e": path.split("/")[-1]},
                 )
             )
-            == users["guest"]
+            == users["maria"]
         )
 
 
@@ -1092,3 +1122,116 @@ def test_table_creation_rejects_embedded_fortunes(party):
         assert response.status_code == 422
     assert check(owner.get("/groups")) == before
     assert owner.post("/catalog/suggestion", json={}).status_code == 404
+
+
+def test_catalog_requires_explicit_atomic_selection(party):
+    clients, _, _, path = party
+    owner = start(party)
+    guest = clients["hristo"]
+    assert guest.get(path + "/catalog").status_code == 403
+    rows = check(owner.get(path + "/catalog"))
+    assert len(rows) == 10 and not any(item["added"] for item in rows)
+    first, second = rows[6], rows[3]
+
+    def choose(*ids):
+        return action(owner, path, "fill-builtin", builtin_ids=ids)
+
+    initial = version(owner, path)
+    assert (
+        owner.post(
+            path + "/fill-builtin", json={"count": 1, "expected_version": initial}
+        ).status_code
+        == 422
+    )
+    assert choose().status_code == 422
+    assert choose(first["id"], first["id"]).status_code == 422
+    assert choose(first["id"], str(uuid4())).status_code == 409
+    assert version(owner, path) == initial
+    result = check(choose(second["id"]))
+    assert result["status"] == "open" and result["remaining"] == 1
+    assert choose(first["id"], second["id"]).status_code == 409
+    assert (
+        owner.post(
+            path + "/fill-builtin",
+            json={"builtin_ids": [first["id"]], "expected_version": initial},
+        ).status_code
+        == 409
+    )
+    updated = check(owner.get(path + "/catalog"))
+    assert [row["id"] for row in updated if row["added"]] == [second["id"]]
+    result = check(guest.post(path + "/draw", json={}), 201)
+    assert result["display_text"] == second["display_text"]
+    item = check(owner.get(path + "/manage"))["fortunes"][0]
+    assert item["drawn"]
+    assert (
+        owner.delete(
+            path + "/fortunes/" + item["id"], headers={"If-Match": "1"}
+        ).status_code
+        == 409
+    )
+    assert check(choose(first["id"]))["remaining"] == 1
+
+
+def test_last_piece_removal_and_draw_protection(party):
+    owner = start(party)
+    path = party[-1]
+
+    def add_piece():
+        assert check(write(owner, path, "Здраве!"), 201)["status"] == "open"
+        piece = check(owner.get(path + "/manage"))["fortunes"][0]
+        assert piece["author_name"] == "Тест Потребител"
+        return path + "/fortunes/" + piece["id"]
+
+    empty = check(owner.delete(add_piece(), headers={"If-Match": "1"}))
+    assert empty["count"] == 0 and empty["status"] == "collecting"
+    url = add_piece()
+    assert (
+        check(owner.post(path + "/draw", json={}), 201)["author_name"]
+        == "Тест Потребител"
+    )
+    assert (
+        owner.patch(
+            url, json={"display_text": "Друг текст", "content_version": 1}
+        ).status_code
+        == 409
+    )
+    assert owner.delete(url, headers={"If-Match": "1"}).status_code == 409
+
+
+def test_catalog_sync_drops_unused_entries_without_breaking_prior_tables(party):
+    owner = start(party)
+    path = party[-1]
+    with core.engine.begin() as conn:
+        old, unused = conn.scalars(
+            text("""INSERT INTO builtin_fortunes(display_text,spoken_text,normalized_key)
+          SELECT 'Минал текст '||i,'Минал текст '||i,repeat(i::text,64) FROM generate_series(1,2) i RETURNING id""")
+        ).all()
+    try:
+        check(action(owner, path, "fill-builtin", builtin_ids=[str(old)]))
+        with core.engine.begin() as conn:
+            assert import_catalog(conn) == 10
+            assert (
+                conn.scalar(
+                    text("select active from builtin_fortunes where id=:id"),
+                    {"id": old},
+                )
+                is False
+            )
+            assert (
+                conn.scalar(
+                    text("select id from builtin_fortunes where id=:id"), {"id": unused}
+                )
+                is None
+            )
+        assert len(check(owner.get(path + "/catalog"))) == 10
+        assert check(owner.post(path + "/draw", json={}), 201)[
+            "display_text"
+        ].startswith("Минал текст")
+    finally:
+        with core.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "delete from builtin_fortunes where id=:id and not exists(select from fortunes where builtin_id=:id)"
+                ),
+                {"id": unused},
+            )

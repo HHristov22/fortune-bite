@@ -21,7 +21,7 @@ SELECT count(*) AS active_catalog FROM builtin_fortunes WHERE active;
 SELECT count(*) AS total_draws FROM draws;
 DO $$
 BEGIN
- IF (SELECT count(*) FROM builtin_fortunes WHERE active) <> 210 OR
+ IF (SELECT count(*) FROM builtin_fortunes WHERE active) <> 10 OR
     NOT EXISTS (SELECT FROM alembic_version WHERE version_num='0022') OR
     NOT EXISTS (SELECT FROM pg_indexes WHERE tablename='events' AND indexname='events_one_primary') OR
     EXISTS (SELECT FROM draws d JOIN users u ON u.id=d.user_id LEFT JOIN personal_fortunes p ON p.draw_id=d.id

@@ -1,5 +1,12 @@
 import { test, expect } from "@playwright/test";
-import { account, button, link, snap } from "./helpers";
+import {
+  account,
+  button,
+  link,
+  snap,
+  chooseFortunes,
+  catalogFortunes,
+} from "./helpers";
 
 test("moderated guest suggestions require approval, and open mode adds directly", async ({
   browser,
@@ -59,10 +66,17 @@ test("moderated guest suggestions require approval, and open mode adds directly"
   await expect(host.getByText("За одобрение · 1")).toBeVisible({
     timeout: 10000,
   });
+  await expect(
+    host.getByText("От Яна Николова", { exact: true }),
+  ).toBeVisible();
   await snap(host, "approval");
   await button(host, "Одобри").click();
   await expect(host.getByText("Добавени късмети · 1")).toBeVisible();
   await expect(host.getByText("За одобрение · 1")).toHaveCount(0);
+  await expect(
+    host.getByText("От Яна Николова", { exact: true }),
+  ).toBeVisible();
+  await expect(button(host, "Вземи си парче")).toBeVisible();
   await writer.bringToFront();
   await writer.reload();
   await expect(
@@ -90,11 +104,15 @@ test("moderated guest suggestions require approval, and open mode adds directly"
   await expect(writer.getByText("Добавени късмети · 2")).toBeVisible();
   await expect(link(writer, "Управление")).toHaveCount(0);
   await expect(button(writer, "Свободно добавяне")).toHaveCount(0);
-  await button(writer, "Подготви баницата").click();
-  await button(writer, "Поднеси сега").click();
+  await expect(button(writer, "Подготви баницата")).toHaveCount(0);
+  await expect(button(writer, "Поднеси сега")).toHaveCount(0);
   await expect(button(writer, "Вземи си парче")).toBeVisible();
-  await link(writer, "Управление").click();
-  await expect(link(writer, "Към трапезата")).toBeVisible();
+  await expect(link(writer, "Настройки")).toHaveCount(0);
+  const management = await link(host, "Управление").getAttribute("href");
+  const table = writer.url();
+  await writer.goto(management!);
+  await expect(writer).toHaveURL(table);
+  await expect(button(writer, "Прибери баницата")).toHaveCount(0);
   await host.bringToFront();
 
   await button(host, "Стани от трапезата").click();
@@ -105,7 +123,9 @@ test("moderated guest suggestions require approval, and open mode adds directly"
     host.getByRole("heading", { name: "Хайде на трапезата!" }),
   ).toBeVisible();
   await writer.bringToFront();
-  await link(writer, "Към трапезата").click();
+  await writer.reload();
+  await expect(link(writer, "Управление")).toBeVisible();
+  await expect(link(writer, "Настройки")).toBeVisible();
   await expect(writer.getByText("Чорбаджийка", { exact: true })).toBeVisible();
   await writer.close();
   await host.close();
@@ -149,11 +169,9 @@ test("a late guest can draw in review mode without approval", async ({
   await expect(button(host, "Код за трапезата")).toHaveCount(0);
   await button(host, "Добави късмети").click();
   await expect(host.getByLabel("Текст на късмета")).toBeVisible();
-  await button(host, "Добави от каталога").click();
-  await expect(host.getByRole("dialog")).toHaveCount(0);
+  await chooseFortunes(host, catalogFortunes[0]);
   await expect(host.getByText("Добавени късмети · 1")).toBeVisible();
-  await button(host, "Подготви баницата").click();
-  await button(host, "Поднеси сега").click();
+  await expect(button(host, "Вземи си парче")).toBeVisible();
   await link(host, "Управление").click();
   await expect(host.getByText("Опитаха баницата · 0 от 1")).toBeVisible();
   await guest.bringToFront();
@@ -167,6 +185,8 @@ test("a late guest can draw in review mode without approval", async ({
   await button(guest, "Вземи си парче").click();
   await expect(guest.locator("blockquote")).toBeVisible();
   const fortune = await guest.locator("blockquote").innerText();
+  expect(fortune).toBe(catalogFortunes[0]);
+  await expect(guest.locator(".strip b")).toHaveText("От FortuneBite");
   await host.bringToFront();
   await host.reload();
   await expect(host.getByText("Опитаха баницата · 1 от 2")).toBeVisible();

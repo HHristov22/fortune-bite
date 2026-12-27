@@ -37,6 +37,13 @@ export function Role({
     </span>
   );
 }
+// A piece waiting for its recording is still physically on the tray.
+export function trayCount(
+  event: Pick<Occasion, "total" | "remaining" | "pending" | "failed">,
+) {
+  const waiting = event.pending + event.failed;
+  return { total: event.total + waiting, remaining: event.remaining + waiting };
+}
 export function Pastry({
   total,
   remaining,
@@ -53,6 +60,7 @@ export function Pastry({
 export function GroupSummary({ group: g }: { group: Group }) {
   const Kind = symbols[g.kind];
   const event = g.nearest_event;
+  const tray = event ? trayCount(event) : { total: 0, remaining: 0 };
   return (
     <Link className={"card group-summary " + g.kind} to={"/groups/" + g.id}>
       <div className="row spread">
@@ -65,7 +73,7 @@ export function GroupSummary({ group: g }: { group: Group }) {
       <h3>{g.name}</h3>
       {event ? (
         <div className="featured-event">
-          <Pastry total={event.total} remaining={event.remaining} />
+          <Pastry {...tray} />
           <div>
             {event.title !== g.name && <strong>{event.title}</strong>}
             <p>
@@ -80,8 +88,8 @@ export function GroupSummary({ group: g }: { group: Group }) {
                 : "Баницата още не е поднесена."}
             </p>
             <b>
-              {event.remaining === 1 ? "Остава" : "Остават"} {event.remaining}{" "}
-              от {event.total}
+              {tray.remaining === 1 ? "Остава" : "Остават"} {tray.remaining} от{" "}
+              {tray.total}
             </b>
             {event.pending > 0 && (
               <p>
@@ -91,18 +99,13 @@ export function GroupSummary({ group: g }: { group: Group }) {
             )}
           </div>
         </div>
+      ) : g.occasion_status && g.occasion_status !== "closed" ? (
+        <div className="featured-event">
+          <Pastry {...tray} />
+          <p>Събираме късмети</p>
+        </div>
       ) : (
-        <p>
-          {g.occasion_status === "collecting"
-            ? "Събираме късмети"
-            : g.occasion_status === "draft"
-              ? "Чернова"
-              : g.occasion_status === "preparing"
-                ? "Озвучаваме късметите"
-                : g.occasion_status === "ready"
-                  ? "Готова за поднасяне"
-                  : "Трапезата е вдигната."}
-        </p>
+        <p>Трапезата е вдигната.</p>
       )}
       <div className="summary-footer">
         Към трапезата <ArrowRight />

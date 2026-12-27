@@ -404,7 +404,7 @@ def update_group(g: UUID, data: EditSettings, db: DB, user: User):
             "SELECT id FROM events WHERE group_id=:g AND NOT legacy_extra FOR UPDATE",
             g=g,
         )
-    membership(db, g, user["id"], lock=True)
+    membership(db, g, user["id"], host=True, lock=True)
     db.execute(
         text(
             """UPDATE groups SET name=coalesce(:name,name),kind=coalesce(:kind,kind) WHERE id=:g"""
@@ -430,7 +430,7 @@ def create_code(g: UUID, db: DB, user: User, data: NewCode | None = None) -> Iss
 
 @router.get("/groups/{g}/codes", response_model=list[CodeInfo])
 def list_codes(g: UUID, db: DB, user: User):
-    membership(db, g, user["id"])
+    membership(db, g, user["id"], host=True)
     return rows(
         db,
         """SELECT i.id, u.username AS created_by, i.expires_at
@@ -444,7 +444,7 @@ def list_codes(g: UUID, db: DB, user: User):
 
 @router.delete("/groups/{g}/codes/{i}", status_code=204)
 def revoke_code(g: UUID, i: UUID, db: DB, user: User):
-    membership(db, g, user["id"], lock=True)
+    membership(db, g, user["id"], host=True, lock=True)
     if not one(
         db,
         """UPDATE invites SET revoked_at=clock_timestamp()
@@ -701,7 +701,7 @@ class AudioOverview(BaseModel):
 
 @router.get("/groups/{g}/audio-status")
 def audio_overview(g: UUID, db: DB, user: User) -> AudioOverview:
-    membership(db, g, user["id"])
+    membership(db, g, user["id"], host=True)
     return one(
         db,
         """select count(*) filter(where a.status='ready') ready,

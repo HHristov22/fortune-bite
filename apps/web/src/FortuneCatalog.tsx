@@ -1,0 +1,139 @@
+import type { components } from "./api/generated/types";
+import { useRef, useState } from "react";
+import { Search } from "lucide-react";
+import { api, useAction, useData } from "./api";
+import { Feedback, Modal } from "./ui";
+
+type Choice = components["schemas"]["CatalogItem"];
+
+export function FortuneCatalog({
+  base,
+  version,
+  capacity,
+  dismiss,
+  done,
+}: {
+  base: string;
+  version: number;
+  capacity: number;
+  dismiss: () => void;
+  done: () => void;
+}) {
+  const catalog = useData<Choice[]>(base + "/catalog");
+  const [query, search] = useState("");
+  const submit = useRef<HTMLButtonElement>(null);
+  const [selection, choose] = useState<string[]>([]);
+  const selected = new Set(selection);
+  const items = catalog.data ?? [];
+  const needle = query.trim().toLocaleLowerCase("bg");
+  const matches = items.filter((item) =>
+    item.display_text.toLocaleLowerCase("bg").includes(needle),
+  );
+  const ids = items
+    .filter((item) => !item.added && selected.has(item.id))
+    .map((item) => item.id);
+  const full = ids.length >= capacity;
+  const save = useAction(
+    () =>
+      api(base + "/fill-builtin", "POST", {
+        expected_version: version,
+        builtin_ids: ids,
+      }),
+    done,
+  );
+  function toggle(id: string, checked: boolean) {
+    save.reset();
+    choose((current) =>
+      checked ? [...current, id] : current.filter((value) => value !== id),
+    );
+  }
+  return (
+    <Modal
+      title="Избери от каталога"
+      onClose={() => {
+        if (!save.isPending) dismiss();
+      }}
+    >
+      <div className="catalog-picker">
+        <label className="catalog-search">
+          <Search aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="Търси късмет"
+            placeholder="Търси късмет"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+        </label>
+        <div className="row spread catalog-summary" role="status">
+          <span>Резултати · {matches.length}</span>
+          <strong>Избрани · {ids.length}</strong>
+        </div>
+        <Feedback error={catalog.error} busy={catalog.isPending} />
+        {catalog.error && (
+          <button className="secondary" onClick={() => void catalog.refetch()}>
+            Опитай отново
+          </button>
+        )}
+        {catalog.data && (
+          <div
+            className="catalog-choices"
+            role="group"
+            aria-label="Късмети от каталога"
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !submit.current?.disabled) {
+                event.preventDefault();
+                submit.current?.focus();
+              }
+            }}
+          >
+            {!matches.length && (
+              <p>
+                {items.length
+                  ? "Няма съвпадения. Опитай с друга дума."
+                  : "В момента каталогът е празен."}
+              </p>
+            )}
+            {matches.map(({ id, display_text, added }) => (
+              <label key={id} className="catalog-option">
+                <input
+                  type="checkbox"
+                  checked={!added && selected.has(id)}
+                  disabled={
+                    added || save.isPending || (full && !selected.has(id))
+                  }
+                  onChange={(ev) => toggle(id, ev.target.checked)}
+                />
+                <span>
+                  {display_text}
+                  {added && <small>Вече е в баницата</small>}
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
+        {full && (
+          <p role="status">
+            {ids.length === capacity
+              ? "Запълни всички свободни места."
+              : "Остават места за " + capacity + " късмета. Намали избора."}
+          </p>
+        )}
+        <Feedback error={save.error} />
+        <button
+          ref={submit}
+          type="button"
+          disabled={
+            !ids.length ||
+            ids.length > capacity ||
+            save.isPending ||
+            catalog.isFetching
+          }
+          onClick={() => save.mutate(undefined)}
+        >
+          Добави избраните
+        </button>
+      </div>
+    </Modal>
+  );
+}

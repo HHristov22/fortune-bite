@@ -1,6 +1,7 @@
 """Private, bounded MP3 storage. Keys are generated only by the worker."""
 
 import os
+import re
 import tempfile
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -12,6 +13,17 @@ from botocore.exceptions import ClientError
 
 MAX_BYTES = 3_000_000
 PREFIX = "fortunebite/"
+CATALOG = re.compile(r"(catalog-[0-9a-f]{64})(?:-[0-9a-f]{32})?\.mp3")
+
+
+def catalog_reference(key, asset_id):
+    """Keep audio_assets.object_key unique while sharing the underlying MP3."""
+    return f"{key.removesuffix('.mp3')}-{asset_id.hex}.mp3"
+
+
+def media_key(key):
+    match = CATALOG.fullmatch(key)
+    return match[1] + ".mp3" if match else key
 
 
 def local():
@@ -124,6 +136,7 @@ def objects():
 
 
 def size(key):
+    key = media_key(key)
     if local():
         return (directory() / key).stat().st_size
     client, args = params(key)
@@ -136,6 +149,7 @@ def size(key):
 
 
 def read(key, start, end):
+    key = media_key(key)
     if local():
         with (directory() / key).open("rb") as stream:
             stream.seek(start)

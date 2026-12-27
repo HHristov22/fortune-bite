@@ -41,18 +41,20 @@ def flush_retired(*, strict=False, batch=500, seconds=10):
         keys = _claim_deletions(batch)
         if not keys:
             break
-        deleted = []
-        if store.local():
-            for key in keys:
+        # Retire event references only. The catalog belongs to no individual event.
+        deleted = [key for key in keys if store.CATALOG.fullmatch(key)]
+        private = [key for key in keys if not store.CATALOG.fullmatch(key)]
+        if private and store.local():
+            for key in private:
                 try:
                     store.delete(key)
                 except OSError as exc:
                     error = exc
                 else:
                     deleted.append(key)
-        else:
+        elif private:
             try:
-                deleted = store.delete_many(keys)
+                deleted.extend(store.delete_many(private))
             except (BotoCoreError, ClientError, OSError) as exc:
                 error = exc
         if deleted:

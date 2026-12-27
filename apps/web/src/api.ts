@@ -90,6 +90,8 @@ function invalidateWrite(path: string, conflict: boolean, method: string) {
     if (action === "process") return; // preparation already polls the queue
     const base = "/events/" + id;
     eventId = id;
+    if (["fill-builtin", "proposals", "fortunes", "writers"].includes(action))
+      keys.add(base + "/catalog");
     // The writer editor applies the returned version directly on success.
     if (action !== "writers" || conflict) keys.add(base + "/manage");
     keys.add(base + "/contributions/me");

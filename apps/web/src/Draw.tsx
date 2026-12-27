@@ -6,6 +6,7 @@ import { api, ApiError, client, useAction, useData } from "./api";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Back, Feedback, Modal } from "./ui";
 import { Banitsa } from "./Banitsa";
+import { trayCount } from "./GroupSummary";
 import "./draw.css";
 
 type Result = components["schemas"]["Result"];
@@ -84,6 +85,13 @@ function Ribbon() {
   );
 }
 
+export function authorLabel(item: Pick<Result, "author_name" | "source">) {
+  return (
+    "От " +
+    (item.source === "builtin" ? "FortuneBite" : item.author_name || "гост")
+  );
+}
+
 function Strip({
   result: r,
   opening = false,
@@ -117,14 +125,7 @@ function Strip({
           />
         </svg>
         <blockquote>{r.display_text}</blockquote>
-        <b>
-          От{" "}
-          {r.author_username
-            ? "@" + r.author_username
-            : r.source === "builtin"
-              ? "FortuneBite"
-              : "гост"}
-        </b>
+        <b>{authorLabel(r)}</b>
         {r.audio_url && (
           <Listen key={r.audio_url} url={r.audio_url} label="Чуй късмета" />
         )}
@@ -136,7 +137,7 @@ function Strip({
 }
 export function Draw({ base }: { base: string }) {
   const path = base + "/me";
-  const me = useData<Personal>(path, 10000);
+  const me = useData<Personal>(path, 5000);
   // Keep the action key through an uncertain network response.
   const user = client.getQueryData<{ id: string }>(["/me"]);
   const storageKey = "draw:" + user?.id + ":" + base;
@@ -201,7 +202,8 @@ export function Draw({ base }: { base: string }) {
   );
   if (me.error || !me.data)
     return <Feedback error={me.error} busy={me.isPending} />;
-  const { result, results, remaining, total, can_draw, status } = me.data;
+  const { result, results, can_draw, status } = me.data;
+  const { remaining, total } = trayCount(me.data);
   const revealed = !!result && result.draw_id === draw.data?.draw_id;
   return (
     <section
@@ -228,7 +230,6 @@ export function Draw({ base }: { base: string }) {
           {me.data.failed === 1
             ? "Един късмет остана без запис."
             : `${me.data.failed} късмета останаха без запис.`}{" "}
-          Опитай отново от „Управление“.
         </p>
       )}
       {can_draw ? (

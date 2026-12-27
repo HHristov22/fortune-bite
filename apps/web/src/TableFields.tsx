@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AudioNotice, VoicePicker } from "./Voice";
+import { VoicePicker } from "./Voice";
 import { calendarDay, lastDay } from "./time";
 import type { Management } from "./Events";
 
@@ -13,11 +13,7 @@ export function Deadline({ endsAt }: { endsAt?: string | null }) {
         min={calendarDay()}
         required
         defaultValue={endsAt ? lastDay(endsAt) : calendarDay(new Date(), 7)}
-        aria-describedby="deadline-note"
       />
-      <span className="field-note" id="deadline-note">
-        До края на избрания ден по българско време.
-      </span>
     </label>
   );
 }
@@ -26,7 +22,8 @@ export function Reading({ event }: { event?: Management }) {
   const [withAudio, setWithAudio] = useState(event?.audio_mode !== "text_only");
   const privateText =
     event?.audio_mode === "text_only" &&
-    event.fortunes.some((f) => f.source === "manual");
+    (event.proposals.length > 0 ||
+      event.fortunes.some((f) => f.source === "manual"));
   return (
     <>
       <label>
@@ -43,12 +40,7 @@ export function Reading({ event }: { event?: Management }) {
         </select>
       </label>
       {privateText && <p>Тези късмети са добавени без озвучаване.</p>}
-      {withAudio && (
-        <>
-          <VoicePicker initial={event?.voice_id ?? "lora"} />
-          <AudioNotice />
-        </>
-      )}
+      {withAudio && <VoicePicker initial={event?.voice_id ?? "lora"} />}
     </>
   );
 }

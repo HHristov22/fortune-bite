@@ -55,8 +55,7 @@ export function Auth({
   const [error, setError] = useState<Error>();
   const [conflict, setConflict] = useState("");
   const [released, setReleased] = useState(false);
-  const [recover, setRecover] = useState(false);
-  const [byEmail, setByEmail] = useState(false);
+  const [recover, setRecover] = useState<"email" | "legacy">();
   const [avatarId, setAvatarId] = useState<number>();
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
@@ -89,7 +88,7 @@ export function Auth({
     popup
       .querySelector<HTMLInputElement>("input")
       ?.focus({ preventScroll: true });
-  }, [byEmail, recover]);
+  }, [recover]);
   function beginRequest() {
     request.current?.abort();
     request.current = new AbortController();
@@ -162,20 +161,17 @@ export function Auth({
           <X />
         </button>
       </div>
-      {byEmail ? (
+      {recover === "email" ? (
         <Recovery
-          byKey={() => setByEmail(false)}
+          byKey={() => setRecover("legacy")}
           initial={getValues("identifier")}
-          back={() => {
-            setByEmail(false);
-            setRecover(false);
-          }}
+          back={() => setRecover(undefined)}
         />
-      ) : recover ? (
+      ) : recover === "legacy" ? (
         <KeyRecovery
           initial={getValues("identifier")}
-          back={() => setRecover(false)}
-          byEmail={() => setByEmail(true)}
+          back={() => setRecover(undefined)}
+          byEmail={() => setRecover("email")}
         />
       ) : (
         <form className="stack card" onSubmit={submit}>
@@ -274,8 +270,7 @@ export function Auth({
                   disabled={isSubmitting}
                   onClick={() => {
                     setError(undefined);
-                    setByEmail(Boolean(emailInput(getValues("identifier"))));
-                    setRecover(true);
+                    setRecover("email");
                   }}
                 >
                   Забравена парола?
@@ -394,10 +389,7 @@ function KeyRecovery({
         label="Нова парола"
         autoComplete="new-password"
       />
-      <p>
-        Поне 8 знака. След смяната ще излезеш от другите устройства. Създай нов
-        ключ от профила си.
-      </p>
+      <p>Поне 8 знака. След смяната ще излезеш от другите устройства.</p>
       <Feedback error={error} />
       <button disabled={busy}>Запази и влез</button>
       <button
@@ -406,7 +398,7 @@ function KeyRecovery({
         className="secondary"
         onClick={byEmail}
       >
-        Имам потвърден имейл
+        Възстанови по имейл
       </button>
       <button disabled={busy} type="button" className="quiet" onClick={back}>
         Обратно към входа
@@ -486,13 +478,17 @@ function Recovery({
     >
       {!challenge ? (
         <>
-          <p>Въведи потвърдения имейл от профила си.</p>
+          <p>Въведи имейла от профила си.</p>
           <label>
             Имейл
             <input
               type="email"
               autoComplete="email"
               value={address}
+              disabled={busy}
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={254}
               required
               onChange={(ev) => setAddress(ev.target.value)}
             />
@@ -501,8 +497,9 @@ function Recovery({
       ) : (
         <>
           <p>
-            Ако адресът <strong>{address}</strong> е потвърден, ще получиш код.
-            Той важи {Math.ceil(challenge.expires_in / 60)} минути.
+            Ако има профил с имейл <strong>{address}</strong>, ще получиш
+            шестцифрен код. Той важи {Math.ceil(challenge.expires_in / 60)}{" "}
+            минути.
           </p>
           <label key={challenge.challenge_id}>
             Код от имейла
@@ -531,14 +528,11 @@ function Recovery({
       <button disabled={busy}>
         {busy ? "Момент…" : challenge ? "Запази и влез" : "Изпрати код"}
       </button>
-      <button
-        disabled={busy}
-        type="button"
-        className="secondary"
-        onClick={byKey}
-      >
-        Имам ключ за възстановяване
-      </button>
+      {!challenge && (
+        <button disabled={busy} type="button" className="quiet" onClick={byKey}>
+          Стар профил без имейл?
+        </button>
+      )}
       {challenge && (
         <button
           className="quiet"
@@ -549,18 +543,8 @@ function Recovery({
           Изпрати отново {wait > 0 && "(" + wait + ")"}
         </button>
       )}
-      <button
-        className="quiet"
-        type="button"
-        disabled={busy}
-        onClick={() => {
-          if (challenge) {
-            setChallenge(undefined);
-            setError(undefined);
-          } else back();
-        }}
-      >
-        {challenge ? "Промени имейла" : "Обратно към входа"}
+      <button className="quiet" type="button" disabled={busy} onClick={back}>
+        Обратно към входа
       </button>
     </form>
   );

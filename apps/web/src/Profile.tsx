@@ -116,20 +116,7 @@ function Security({ me }: { me: Profile }) {
   return (
     <section className="card stack profile-card">
       <h2>Сигурност</h2>
-      <div role="status">
-        <h3>Възстановяване на паролата</h3>
-        <p>
-          {me.email_verified
-            ? "Можеш да получиш код на потвърдения си имейл."
-            : me.has_recovery_key
-              ? "Имаш активен еднократен ключ. Използвай го заедно с потребителското си име."
-              : me.email
-                ? "Все още няма как да си върнеш достъпа, ако забравиш паролата си. Потвърди имейла си или запази ключ за възстановяване."
-                : "Добави имейл и го потвърди или запази ключ за възстановяване."}
-        </p>
-      </div>
-      {!me.email_verified && <RecoveryKey username={me.username} />}
-
+      {!me.email && <RecoveryKey username={me.username} />}
       <button
         className="secondary self-start"
         type="button"
@@ -256,9 +243,8 @@ function RecoveryKey({ username }: { username: string }) {
               }}
             >
               <p>
-                Този ключ е единственият начин да си върнеш достъпа, ако
-                забравиш паролата си. Можеш да го използваш веднъж. Новият ключ
-                отменя стария.
+                Използвай ключа еднократно, ако нямаш имейл в профила си. Новият
+                ключ отменя стария.
               </p>
               <PasswordField
                 name="password"
@@ -439,9 +425,10 @@ function VerifyEmail({ me, close }: { me: Profile; close: () => void }) {
         ) : (
           <>
             <p>
-              След потвърждение ще можеш да възстановиш паролата си чрез{" "}
-              <strong>{me.email}</strong>. Ако имаш ключ за възстановяване, той
-              ще спре да действа.
+              Ще изпратим код до <strong>{me.email}</strong>, за да потвърдиш
+              адреса си.
+              {me.has_recovery_key &&
+                " След потвърждението старият ключ за възстановяване ще спре да действа."}
             </p>
             <PasswordField
               name="password"

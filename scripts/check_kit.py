@@ -75,7 +75,8 @@ def run():
         require(entry["code"] not in codes, "Повторен код")
         texts.add(key)
         codes.add(entry["code"])
-    require(len(texts) >= 200, "Недостатъчен каталог")
+    require(len(texts) == 10, "Каталогът трябва да съдържа 10 текста")
+    require(catalog == json.loads(read("apps/api/builtin.bg.json")), "Различни каталози")
     count = pilot["group"]["default_target_count"]
     require(len(event["manual"]) + event["fill_from_catalog"] == count, "Провери броя късмети")
     require(pilot["expected"]["distinct_draws"] == len(emails)

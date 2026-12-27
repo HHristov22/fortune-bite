@@ -98,29 +98,22 @@ export function Proposals({ event: e }: { event: Review }) {
   if (!e.proposals.length) return null;
   const shown = expanded ? e.proposals : e.proposals.slice(0, 3);
   const full = e.count >= 200;
-  const preparing = e.status === "preparing";
   return (
     <section className="card stack">
       <h2>
         {e.is_owner ? "За одобрение" : "Чакат одобрение"} · {e.proposals.length}
       </h2>
-      {e.is_owner && (full || preparing) && (
-        <p>
-          {full
-            ? "Баницата е пълна."
-            : "Ще можеш да одобриш предложенията след подготовката."}
-        </p>
-      )}
+      {e.is_owner && full && <p>Баницата е пълна.</p>}
       <Feedback error={review.error} />
-      {shown.map(({ id, display_text, author_username }) => (
-        <div className="entry grid gap-2" key={id}>
+      {shown.map(({ id, display_text, author_name }) => (
+        <div className="entry fortune-sheet grid gap-2" key={id}>
           <p>{display_text}</p>
-          {e.is_owner && <b>От @{author_username}</b>}
+          {e.is_owner && <b>От {author_name}</b>}
           <div className="row">
             {e.is_owner ? (
               <>
                 <button
-                  disabled={review.isPending || full || preparing}
+                  disabled={review.isPending || full}
                   onClick={() => review.mutate({ id, action: "approve" })}
                 >
                   <Check />

@@ -422,6 +422,9 @@ def test_manual_close_immediately_removes_recordings(queue, monkeypatch):
         json={"expected_version": version},
         headers={"actor": "member"},
     )
+    assert r.status_code == 403
+    assert store.size(key) > 0
+    r = client.post(f"/events/{event}/close", json={"expected_version": version})
     assert r.status_code == 200, r.text
     with pytest.raises(FileNotFoundError):
         store.size(key)
@@ -878,3 +881,219 @@ def test_automatic_reading_in_background_preserves_display_and_old_assets(
         audio.reset(conn, current.asset_id)
     assert worker.once()
     assert sent == [prepared, original]
+
+
+@pytest.mark.skipif(
+    os.getenv("REAL_CATALOG_AUDIO") != "1", reason="Opt in to six real GlasLab calls"
+)
+def test_real_catalog_audio(monkeypatch, tmp_path):
+    assert core.local and core.engine.url.database.startswith("fb_qa_")
+    monkeypatch.setenv("AUDIO_DIR", os.getenv("QA_CATALOG_DIR", str(tmp_path)))
+    monkeypatch.delenv("GLASLAB_URL", raising=False)
+    assert store.local()
+    with core.engine.connect() as conn:
+        assert (
+            conn.scalar(text("select count(*) from builtin_fortunes where active"))
+            == 10
+        )
+        assert set(conn.scalars(text("select id from voices where active"))) == {
+            "ivo",
+            "lora",
+            "niki",
+            "siyana",
+            "vera",
+            "yavor",
+        }
+    first = worker.prewarm(1)
+    assert first["generated"] + first["reused"] == 6
+    monkeypatch.setattr(
+        worker, "synthesize", lambda _: pytest.fail("unexpected synthesis")
+    )
+    assert worker.prewarm(1) == dict(generated=0, reused=6)
+
+
+def test_catalog_cache_is_shared_but_permissions_are_not(queue, monkeypatch):
+    engine, event, client = queue
+    mp3 = worker.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200))
+    calls = []
+
+    def synth(row):
+        calls.append(row)
+        return mp3
+
+    monkeypatch.setattr(worker, "synthesize", synth)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("""
+            DELETE FROM fortunes;
+            INSERT INTO builtin_fortunes(display_text,spoken_text,normalized_key)
+                VALUES ('Радост!', 'Радост!',repeat('a',64));
+            INSERT INTO groups(name,default_voice_id) VALUES('Втора','lora');
+            INSERT INTO memberships(group_id,user_id,role)
+              SELECT g.id,m.user_id,m.role FROM groups g CROSS JOIN memberships m
+              WHERE g.name='Втора';
+            INSERT INTO events(group_id,created_by,title,target_count,voice_id,model_revision,status,ends_at)
+              SELECT g.id,m.user_id,g.name,1,'lora','glaslab-v1','open',now()+interval '1 day'
+              FROM groups g JOIN memberships m ON g.id=m.group_id WHERE g.name='Втора' AND m.role='owner';
+            INSERT INTO fortunes(event_id,group_id,builtin_id,display_text,spoken_text,normalized_key)
+              SELECT e.id,e.group_id,b.id,b.display_text,b.spoken_text,b.normalized_key
+              FROM events e CROSS JOIN builtin_fortunes b;
+        """)
+        other = conn.scalar(text("select id from events where status='open'"))
+        a, b = [
+            conn.scalar(text("select id from fortunes where event_id=:e"), dict(e=e))
+            for e in (event, other)
+        ]
+        assert not audio.enqueue(conn, event)
+    assert worker.once()
+    with engine.begin() as conn:
+        audio.enqueue_new(conn, other, b)
+    assert worker.once()
+    assert not worker.once()
+    assert len(calls) == 1
+    key = worker.catalog_key(calls[0])
+    assert [name for name, _ in store.objects()] == [key]
+    with engine.connect() as conn:
+        refs = conn.scalars(
+            text("select object_key from audio_assets where status='ready'")
+        ).all()
+        assert len(set(refs)) == 2
+        assert {store.media_key(ref) for ref in refs} == {key}
+        assert audio.ready(conn, event) and audio.ready(conn, other)
+    guest = {"actor": "member"}
+    preview = f"/events/{event}/fortunes/{a}/preview"
+    assert client.get(preview).content == mp3[0]
+    assert client.get(preview, headers=guest).status_code == 404
+    assert client.get(f"/events/{event}/fortunes/{b}/preview").status_code == 404
+    personal = f"/events/{other}/me/audio"
+    assert client.get(personal, headers=guest).status_code == 404
+    result = client.post(f"/events/{other}/draw", json={}, headers=guest)
+    assert result.status_code == 201, result.text
+    assert client.get(personal, headers=guest).content == mp3[0]
+    with engine.begin() as conn:
+        conn.execute(
+            text("update events set status='closed',closed_at=now() where id=:e"),
+            dict(e=event),
+        )
+    worker.flush_retired(strict=True)
+    assert client.get(preview).status_code == 404
+    assert (
+        client.get(personal, headers={**guest, "Range": "bytes=0-7"}).content
+        == mp3[0][:8]
+    )
+    store.delete(key)
+    assert client.get(personal, headers=guest).status_code != 200
+    assert worker.once() and len(calls) == 2
+    assert client.get(personal, headers=guest).content == mp3[0]
+    with engine.begin() as conn:
+        conn.execute(
+            text("update events set status='closed',closed_at=now() where id=:e"),
+            dict(e=other),
+        )
+    worker.flush_retired(strict=True)
+    assert client.get(personal, headers=guest).status_code == 404
+    assert store.size(key) == len(mp3[0])
+    with engine.connect() as conn:
+        assert conn.scalar(text("select count(*) from retired_objects")) == 0
+
+
+def test_catalog_version_and_busy_lease(queue, monkeypatch):
+    engine, _, _ = queue
+    row = dict(
+        builtin_id=uuid4(),
+        spoken_text="Радост!",
+        voice_id="lora",
+        model_revision=audio.MODEL_REVISION,
+        speed=1,
+        melody=1,
+    )
+    key = worker.catalog_key(row)
+    for field, value in (
+        ("builtin_id", uuid4()),
+        ("spoken_text", "Успех!"),
+        ("voice_id", "ivo"),
+        ("model_revision", "future"),
+        ("speed", 1.01),
+    ):
+        assert worker.catalog_key({**row, field: value}) != key
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "insert into worker_leases values(:t,gen_random_uuid(),now()+interval '1 minute')"
+            ),
+            dict(t=key),
+        )
+    monkeypatch.setattr(
+        worker, "synthesize", lambda _: pytest.fail("duplicate synthesis")
+    )
+    with pytest.raises(worker.Failure, match="catalog_busy"):
+        worker.catalog_recording(row)
+
+
+@pytest.mark.skipif(
+    not os.getenv("QA_CATALOG_DIR"), reason="Requires ten pre-recorded catalog texts"
+)
+def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
+    """Use a private copy of the complete catalog. No network or demo writes."""
+    from shutil import copyfile
+
+    from test_groups import household
+
+    assert core.local and core.engine.url.database.startswith("fb_qa_")
+    for path in Path(os.environ["QA_CATALOG_DIR"]).glob("catalog-*.mp3"):
+        copyfile(path, tmp_path / path.name)
+    monkeypatch.setenv("AUDIO_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        worker, "synthesize", lambda _: pytest.fail("Unexpected synthesis")
+    )
+    assert worker.prewarm(10) == dict(generated=0, reused=60)
+    received = set()
+    with household(events.router, draws.router, audio.router) as (clients, _):
+        host = clients["maria"]
+        for voice in ["lora", "ivo", "niki", "siyana", "yavor", "vera"]:
+            group = host.post(
+                "/groups",
+                json={
+                    "name": "Проверка " + voice,
+                    "default_voice_id": voice,
+                    "audio_mode": "required",
+                },
+            )
+            assert group.status_code == 201
+            base = "/events/" + group.json()["event_id"]
+            choices = host.get(base + "/catalog").json()
+            ids = [item["id"] for item in choices]
+            expected = {
+                item["display_text"]: tmp_path
+                / worker.catalog_key(
+                    dict(
+                        builtin_id=item["id"],
+                        spoken_text=item["display_text"],
+                        voice_id=voice,
+                        model_revision=audio.MODEL_REVISION,
+                        speed=1,
+                        melody=1,
+                    )
+                )
+                for item in choices
+            }
+            assert len(expected) == 10
+            selected = host.post(
+                base + "/fill-builtin", json={"builtin_ids": ids, "expected_version": 1}
+            )
+            assert selected.status_code == 200 and selected.json()["status"] == "open"
+            for _ in range(10):
+                assert worker.once()
+            assert host.get(base + "/me").json()["remaining"] == 10
+            for _ in range(10):
+                result = host.post(base + "/draw", json={"request_id": str(uuid4())})
+                assert result.status_code == 201
+                response = host.get(result.json()["audio_url"].removeprefix("/api/v1"))
+                assert response.status_code == 200
+                worker.validate_mp3(response.content)
+                assert (
+                    response.content
+                    == expected.pop(result.json()["display_text"]).read_bytes()
+                )
+                received.add(response.content)
+            assert not expected
+    assert len(received) == 60

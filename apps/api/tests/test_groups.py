@@ -139,10 +139,10 @@ def test_private_invitations_and_roles(family):
     assert "code" not in owner.get(path).json()
     assert member.post("/groups/join", json={"code": group["code"]}).status_code == 200
     assert owner.get(path + "/audio-status").json()["ready"] == 0
-    assert member.get(path + "/audio-status").status_code == 200
+    assert member.get(path + "/audio-status").status_code == 403
     assert target.get(path + "/audio-status").status_code == 404
     assert member.get(path + "/members").status_code == 200
-    assert member.patch(path, json={"name": "При приятели"}).status_code == 200
+    assert member.patch(path, json={"name": "При приятели"}).status_code == 403
 
     def invite(name):
         return member.post(path + "/invitations", json={"username": name})
@@ -165,7 +165,7 @@ def test_private_invitations_and_roles(family):
     target_url = path + "/members/" + str(users["yana"]["id"])
     for action in ("promote", "demote", "transfer"):
         assert owner.patch(target_url, json={"action": action}).status_code == 422
-    assert target.patch(path, json={"name": "Семейство"}).status_code == 200
+    assert target.patch(path, json={"name": "Семейство"}).status_code == 403
     assert member.patch(target_url, json={"action": "remove"}).status_code == 403
     owner_url = path + "/members/" + str(users["maria"]["id"])
     assert owner.patch(owner_url, json={"action": "remove"}).status_code == 403
@@ -275,7 +275,7 @@ def test_named_voice_selection():
         )
 
 
-def test_codes_are_shared_but_named_invites_are_private(family):
+def test_codes_are_managed_by_owner_but_named_invites_are_private(family):
     clients, users = family
     owner, member, guest, outsider = (
         clients[i] for i in ("maria", "hristo", "yana", "outsider")
@@ -286,19 +286,20 @@ def test_codes_are_shared_but_named_invites_are_private(family):
     assert outsider.post(codes, json={}).status_code == 404
     assert outsider.get(codes).status_code == 404
     assert member.post("/groups/join", json={"code": group["code"]}).is_success
-    assert len(member.get(codes).json()) == 1
+    assert member.get(codes).status_code == 403
     issued = member.post(codes, json={}).json()
     token = codes + "/" + issued["id"]
     assert guest.post("/groups/join", json={"code": issued["code"]}).is_success
-    assert len(guest.get(codes).json()) == 2
+    assert guest.get(codes).status_code == 403
     assert outsider.delete(token).status_code == 404
-    issued_codes = member.get(codes).json()
+    issued_codes = owner.get(codes).json()
     assert len(issued_codes) == 2
     assert issued_codes[0]["id"] == issued["id"]
     assert issued_codes[0]["created_by"] == users["hristo"]["username"]
     assert "code" not in issued_codes[0] and "code_digest" not in issued_codes[0]
     assert len(owner.get(codes).json()) == 2
-    assert guest.delete(token).status_code == 204
+    assert guest.delete(token).status_code == 403
+    assert owner.delete(token).status_code == 204
     assert (
         outsider.post("/groups/join", json={"code": issued["code"]}).status_code == 409
     )
@@ -406,7 +407,7 @@ def test_delete_preserves_only_received_text_and_retires_audio(family):
     [memory] = guest.get("/history").json()
     assert memory["title"] == group["name"]
     assert memory["display_text"] == "Успех"
-    assert memory["author_username"] == users["maria"]["username"]
+    assert memory["author_name"] == "Тест Потребител"
     assert not memory["accessible"] and memory["audio_url"] is None
     assert owner.get("/history").json() == []
     with core.engine.begin() as conn:

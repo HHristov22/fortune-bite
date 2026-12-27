@@ -827,6 +827,23 @@ export interface paths {
         patch: operations["update_fortune_api_v1_events__e__fortunes__f__patch"];
         trace?: never;
     };
+    "/api/v1/events/{e}/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Catalog */
+        get: operations["catalog_api_v1_events__e__catalog_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events/{e}/fill-builtin": {
         parameters: {
             query?: never;
@@ -1146,8 +1163,8 @@ export interface components {
              * @enum {string}
              */
             source: "builtin" | "manual";
-            /** Author Username */
-            author_username: string | null;
+            /** Author Name */
+            author_name: string | null;
             /** Audio Url */
             audio_url: string | null;
         };
@@ -1183,6 +1200,18 @@ export interface components {
         Avatar: {
             /** Avatar Id */
             avatar_id: number;
+        };
+        /** CatalogItem */
+        CatalogItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Display Text */
+            display_text: string;
+            /** Added */
+            added: boolean;
         };
         /** Challenge */
         Challenge: {
@@ -1438,8 +1467,8 @@ export interface components {
         Fill: {
             /** Expected Version */
             expected_version: number;
-            /** Count */
-            count?: number | null;
+            /** Builtin Ids */
+            builtin_ids: string[];
         };
         /** Filled */
         Filled: {
@@ -1515,8 +1544,8 @@ export interface components {
             id: string;
             /** Display Text */
             display_text: string;
-            /** Author Username */
-            author_username: string | null;
+            /** Author Name */
+            author_name: string | null;
             /** Author Id */
             author_id: string | null;
             /**
@@ -1526,6 +1555,8 @@ export interface components {
             source: "builtin" | "manual";
             /** Content Version */
             content_version: number;
+            /** Drawn */
+            drawn: boolean;
         };
         /** Group */
         Group: {
@@ -1591,8 +1622,8 @@ export interface components {
              * @enum {string}
              */
             source: "builtin" | "manual";
-            /** Author Username */
-            author_username: string | null;
+            /** Author Name */
+            author_name: string | null;
             /**
              * Drawn At
              * Format: date-time
@@ -1995,8 +2026,8 @@ export interface components {
             id: string;
             /** Display Text */
             display_text: string;
-            /** Author Username */
-            author_username: string;
+            /** Author Name */
+            author_name: string;
         };
         /** Publish */
         Publish: {
@@ -2098,8 +2129,8 @@ export interface components {
              * @enum {string}
              */
             source: "builtin" | "manual";
-            /** Author Username */
-            author_username: string | null;
+            /** Author Name */
+            author_name: string | null;
             /**
              * Drawn At
              * Format: date-time
@@ -3820,6 +3851,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Event"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    catalog_api_v1_events__e__catalog_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                e: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItem"][];
                 };
             };
             /** @description Validation Error */

@@ -7,7 +7,7 @@ import { useWriters } from "./Writers";
 import { EventList, TableBanitsa } from "./Events";
 import { useState, useEffect } from "react";
 import { lazy, Suspense } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import {
   LogOut,
   Settings,
@@ -582,6 +582,7 @@ export function GroupPage({
       </>
     );
   const host = g.role === "owner";
+  if (manage && !host) return <Navigate to={base} replace />;
   if (manage)
     return (
       <>
@@ -627,10 +628,12 @@ export function GroupPage({
               )}
             </>
           )}
-          <Link className="btn secondary" to={base + "/manage"}>
-            <Settings />
-            Настройки
-          </Link>
+          {host && (
+            <Link className="btn secondary" to={base + "/manage"}>
+              <Settings />
+              Настройки
+            </Link>
+          )}
         </div>
       </div>
       {g.has_legacy ? (

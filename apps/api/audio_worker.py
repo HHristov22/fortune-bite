@@ -1,6 +1,7 @@
 """GlasLab FastAPI worker. Launch with python -m audio_worker run."""
 
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -17,7 +18,14 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 import audio_store as store
-from audio import MODEL_REVISION, matches_fingerprint, ready, sample_key, versions
+from audio import (
+    MODEL_REVISION,
+    PROFILE,
+    matches_fingerprint,
+    ready,
+    sample_key,
+    versions,
+)
 from audio_identity import fingerprint as raw_fingerprint
 from audio_lifecycle import expire_recordings, flush_retired
 from core import engine
@@ -104,22 +112,112 @@ def fetch_mp3(path, payload=None):
     return validate_mp3(data)
 
 
+def reading(row):
+    if row.get("fingerprint") and row["fingerprint"] == raw_fingerprint(row):
+        # A retry of an older asset must render the original reading.
+        return unicodedata.normalize("NFC", row["spoken_text"])
+    return prepare_speech(row["spoken_text"])
+
+
 def synthesize(row):
     if row["model_revision"] != MODEL_REVISION:
         raise Failure("model_mismatch", True)
-    reading = prepare_speech(row["spoken_text"])
-    if row.get("fingerprint") and row["fingerprint"] == raw_fingerprint(row):
-        # A retry of an older asset must render the original reading.
-        reading = unicodedata.normalize("NFC", row["spoken_text"])
     return fetch_mp3(
         "/v1/speech",
         {
-            "text": reading,
+            "text": reading(row),
             "voice": row["voice_id"],
             "speed": float(row["speed"]),
             "format": "mp3",
         },
     )
+
+
+def catalog_key(row):
+    identity = [
+        "catalog-v1",
+        str(row["builtin_id"]),
+        row["spoken_text"],
+        reading(row),
+        row["voice_id"],
+        row["model_revision"],
+        PROFILE,
+        format(row["speed"], ".2f"),
+        format(row["melody"], ".2f"),
+    ]
+    digest = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode())
+    return f"catalog-{digest.hexdigest()}.mp3"
+
+
+def cached_duration(key):
+    try:
+        size = store.size(key)
+        if 0 < size <= store.MAX_BYTES:
+            return validate_mp3(store.read(key, 0, size - 1))[1]
+    except (FileNotFoundError, Failure):
+        pass
+    return None
+
+
+def catalog_recording(row):
+    """Only built-ins may be retained across events. Never hold a DB lock during I/O."""
+    key = catalog_key(row)
+    if ms := cached_duration(key):
+        return key, ms, False
+    # Separate workers can encounter the same missing voice at different tables.
+    with engine.begin() as conn:
+        token = conn.scalar(
+            text("""INSERT INTO worker_leases(task,token,expires_at)
+            VALUES(:key,gen_random_uuid(),now()+interval '120 seconds')
+            ON CONFLICT(task) DO UPDATE SET token=excluded.token,expires_at=excluded.expires_at
+            WHERE worker_leases.expires_at<=now() RETURNING token"""),
+            dict(key=key),
+        )
+    if not token:
+        raise Failure("catalog_busy", delay=5)
+    try:
+        if ms := cached_duration(key):
+            return key, ms, False
+        data, ms = synthesize(row)
+        store.put(key, data)
+        return key, ms, True
+    finally:
+        with engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM worker_leases WHERE task=:key AND token=:token"),
+                dict(key=key, token=token),
+            )
+
+
+def prewarm(limit):
+    if not 1 <= limit <= 10:
+        raise ValueError("Expected 1–10 catalog entries")
+    with engine.connect() as conn:
+        rows = (
+            conn.execute(
+                text("""
+            SELECT b.id AS builtin_id,b.spoken_text,v.id AS voice_id,
+                1.00 AS speed,1.00 AS melody,:revision AS model_revision
+            FROM (SELECT id,coalesce(spoken_text,display_text) AS spoken_text FROM builtin_fortunes WHERE active ORDER BY id LIMIT :limit) b
+            CROSS JOIN voices v WHERE v.active ORDER BY b.id,v.id
+        """),
+                dict(limit=limit, revision=MODEL_REVISION),
+            )
+            .mappings()
+            .all()
+        )
+    if not rows:
+        raise Failure("empty_catalog")
+    generated = 0
+    for row in rows:
+        _, ms, created = catalog_recording(row)
+        log("catalog_audio", voice=row["voice_id"], ms=ms, created=created)
+        if created:
+            generated += 1
+            time.sleep(3.2)
+    result = dict(generated=generated, reused=len(rows) - generated)
+    log("prewarm", **result)
+    return result
 
 
 def sample_audio(voice):
@@ -211,7 +309,7 @@ def claim(db):
     )
     data = (
         db.execute(
-            text("""select e.voice_id,1.00 AS speed,1.00 AS melody,e.model_revision,coalesce(f.spoken_text,f.display_text) AS spoken_text,f.content_version
+            text("""select f.builtin_id,e.voice_id,1.00 AS speed,1.00 AS melody,e.model_revision,coalesce(f.spoken_text,f.display_text) AS spoken_text,f.content_version
         from events e join fortunes f on e.id=f.event_id where e.id=:e and f.id=:f"""),
             {"e": job.event_id, "f": job.fortune_id},
         )
@@ -261,6 +359,14 @@ def finish(db, job, key=None, ms=None, error=None):
         )
         return False
     if error:
+        if error.code == "catalog_busy":
+            db.execute(
+                text("""UPDATE jobs SET status='queued',attempts=attempts-1,
+                      run_after=now()+interval '5 seconds',lease_token=null,
+                      lease_until=null,updated_at=now() WHERE id=:id"""),
+                job,
+            )
+            return False
         failed = error.permanent or job["attempts"] + 1 >= job["max_attempts"]
         delay = max(error.delay, [2, 8, 30][min(2, job["attempts"])] + random.random())
         db.execute(
@@ -319,8 +425,12 @@ def once():
     try:
         if job["attempts"] >= job["max_attempts"]:
             raise Failure("lease_expired", True)
-        data, ms = synthesize(job)
-        store.put(key, data)
+        if job["builtin_id"]:
+            shared, ms, _ = catalog_recording(job)
+            key = store.catalog_reference(shared, job["asset_id"])
+        else:
+            data, ms = synthesize(job)
+            store.put(key, data)
     except Failure as exc:
         error = exc
     except Exception as exc:  # noqa: BLE001 - worker boundary must redact private errors
@@ -470,9 +580,38 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "command",
-        choices=["sync", "samples", "run", "once", "cleanup", "metrics", "purge"],
+        choices=[
+            "sync",
+            "samples",
+            "run",
+            "once",
+            "cleanup",
+            "metrics",
+            "purge",
+            "prewarm",
+        ],
     )
-    command = parser.parse_args().command
+    parser.add_argument(
+        "--limit",
+        type=int,
+        help="Prewarm the first N catalog fortunes with all active voices",
+    )
+    args = parser.parse_args()
+    command = args.command
+    if command == "prewarm":
+        if args.limit is None or not 1 <= args.limit <= 10:
+            parser.error("prewarm requires --limit 1–10")
+        try:
+            return prewarm(args.limit)
+        except Exception as exc:
+            log(
+                "prewarm_failed",
+                code=exc.code if isinstance(exc, Failure) else type(exc).__name__,
+                retry_after=getattr(exc, "delay", 0),
+            )
+            raise SystemExit(1) from None
+    if args.limit is not None:
+        parser.error("--limit only applies to prewarm")
     if command != "run":
         return {
             "sync": sync_voices,

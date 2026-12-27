@@ -686,13 +686,144 @@ def test_recovery_mail_error_remains_private_and_revokes_code(monkeypatch):
             conn.execute(text("DELETE FROM users WHERE id=:id"), {"id": profile["id"]})
 
 
-def test_email_is_unique_and_verified_only_from_profile():
+def request_reset(visitor, email):
+    response = visitor.post(base + "/auth/reset/start", json={"email": email.upper()})
+    assert response.status_code == 202
+    assert set(response.json()) == {"challenge_id", "expires_in", "retry_after"}
+    messages = httpx.get(
+        "http://127.0.0.1:8025/api/v1/messages", trust_env=False
+    ).json()["messages"]
+    message = next(
+        m
+        for m in messages
+        if m["To"][0]["Address"] == email and "смяна на паролата" in m["Subject"]
+    )
+    letter = httpx.get(
+        f"http://127.0.0.1:8025/api/v1/message/{message['ID']}", trust_env=False
+    ).json()
+    # Do not expose the unverified profile's identity to the mailbox.
+    assert "Христо" not in letter["Text"] and "Христо" not in letter["HTML"]
+    portrait = sha256((ASSETS / "avatar-20.png").read_bytes()).hexdigest()
+    assert all(
+        part["Checksums"]["SHA256"].lower() != portrait for part in letter["Inline"]
+    )
+    return {
+        "challenge_id": response.json()["challenge_id"],
+        "code": re.search(r"\b[0-9]{6}\b", letter["Text"])[0],
+    }
+
+
+def test_first_reset_proves_mailbox_and_rotates_credentials_once():
+    owner, profile = register_account()
+    second = client()
+    visitor = client()
+    url = base + "/auth/reset/verify"
+    email = profile["email"]
+    try:
+        assert login(second, email).is_success
+        key = owner.post(base + "/me/recovery-key", json={"password": password}).json()[
+            "recovery_key"
+        ]
+        release = request_release(visitor, email)
+        otp = request_reset(visitor, email)
+        assert not owner.get(base + "/me").json()["email_verified"]
+        assert owner.post(base + "/me/email/verify", json=otp).status_code == 422
+        assert (
+            visitor.post(
+                base + "/auth/email-release/verify", json={**otp, "email": email}
+            ).status_code
+            == 422
+        )
+        data = {**otp, "password": "new-pass"}
+        assert (
+            visitor.post(url, json={**data, "email": "other@example.test"}).status_code
+            == 422
+        )
+        visitors = [client(), client()]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            statuses = list(
+                pool.map(lambda c: c.post(url, json=data).status_code, visitors)
+            )
+        assert sorted(statuses) == [200, 422]
+        current = visitors[statuses.index(200)]
+        assert current.get(base + "/me").json() == {
+            **profile,
+            "email_verified": True,
+            "has_recovery_key": False,
+        }
+        for stale in (owner, second, visitors[statuses.index(422)]):
+            assert stale.get(base + "/me").status_code == 401
+        assert (
+            visitor.post(base + "/auth/email-release/verify", json=release).status_code
+            == 422
+        )
+        assert (
+            visitor.post(
+                base + "/auth/recover",
+                json={
+                    "identifier": profile["username"],
+                    "recovery_key": key,
+                    "password": password,
+                },
+            ).status_code
+            == 422
+        )
+        assert login(client(), email).status_code == 401
+        assert login(client(), profile["username"], data["password"]).is_success
+    finally:
+        remove_fixture(profile)
+
+
+def test_releasing_unconfirmed_address_cancels_pending_password_reset():
+    owner, profile = register_account()
+    visitor = client()
+    email = profile["email"]
+    try:
+        otp = request_reset(visitor, email)
+        release = request_release(visitor, email)
+        assert (
+            visitor.post(base + "/auth/email-release/verify", json=release).status_code
+            == 204
+        )
+        assert (
+            visitor.post(
+                base + "/auth/reset/verify", json={**otp, "password": "other-password"}
+            ).status_code
+            == 422
+        )
+        assert owner.get(base + "/me").json()["email"] is None
+        assert login(client(), profile["username"]).is_success
+    finally:
+        remove_fixture(profile)
+
+
+def test_old_mailbox_code_cannot_reset_after_address_changes():
+    owner, profile = register_account()
+    visitor = client()
+    try:
+        otp = request_reset(visitor, profile["email"])
+        replacement = f"{uuid4()}@example.test"
+        assert owner.patch(
+            base + "/me/profile",
+            json={"email": replacement, "gender": "male", "password": password},
+        ).is_success
+        assert (
+            visitor.post(
+                base + "/auth/reset/verify", json={**otp, "password": "other-password"}
+            ).status_code
+            == 422
+        )
+        assert login(client(), replacement).is_success
+        assert owner.get(base + "/me").json() == {**profile, "email": replacement}
+    finally:
+        remove_fixture(profile)
+
+
+def test_email_is_unique_and_confirmation_is_purpose_bound():
     c, profile = register_account()
     other, second = register_account()
     email = profile["email"]
     try:
-        # New accounts have a password login alias, but the mailbox
-        # cannot reset the account until its owner confirms it.
         again = client().post(
             base + "/auth/register",
             json={**names, "email": email.upper(), "password": password},
@@ -702,12 +833,6 @@ def test_email_is_unique_and_verified_only_from_profile():
             c.post(base + "/me/recovery-key", json={"password": password}).status_code
             == 200
         )
-        reset = client().post(base + "/auth/reset/start", json={"email": email})
-        assert reset.status_code == 202
-        with engine.connect() as conn:
-            assert not conn.scalar(
-                text("SELECT 1 FROM otp_challenges WHERE reset_user_id=:id"), profile
-            )
         issue = c.post(base + "/me/email/start", json={"password": password})
         assert issue.status_code == 202
         messages = httpx.get(

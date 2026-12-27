@@ -1,5 +1,12 @@
 import { test, expect, type Request } from "@playwright/test";
-import { account, button, link, snap } from "./helpers";
+import {
+  account,
+  button,
+  link,
+  snap,
+  chooseFortunes,
+  catalogFortunes,
+} from "./helpers";
 
 test("a new table starts empty and supports catalog, manual and edited fortunes", async ({
   page,
@@ -42,7 +49,29 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
   expect(new URL(writes[0].url()).pathname).toBe("/api/v1/groups");
   expect(writes[0].postDataJSON().audio_mode).toBe("required");
   expect(writes[0].postDataJSON()).not.toHaveProperty("fortunes");
-  await expect(button(page, "Подготви баницата")).toBeDisabled();
+  await expect(button(page, "Подготви баницата")).toHaveCount(0);
+  await expect(button(page, "Поднеси сега")).toHaveCount(0);
+  await expect(button(page, "Вземи си парче")).toHaveCount(0);
+  await expect(page.getByText(/За озвучаване изпращаме/)).toHaveCount(0);
+  const deadline = page.getByLabel("Кога ще вдигнем трапезата?");
+  const reader = page.getByLabel("Кой ще прочете късметите?");
+  await link(page, "Управление").click();
+  await expect(button(page, "С моето одобрение")).toBeVisible();
+  const nextDate = new Date(Date.now() + 3 * 86400000)
+    .toISOString()
+    .slice(0, 10);
+  await deadline.fill(nextDate);
+  await reader.selectOption("yavor");
+  const saved = page.waitForResponse(
+    (r) =>
+      r.request().method() === "PATCH" && /\/events\/[a-f0-9-]+$/.test(r.url()),
+  );
+  await button(page, "Запази настройките").click();
+  expect((await saved).ok()).toBe(true);
+  await page.reload();
+  await expect(deadline).toHaveValue(nextDate);
+  await expect(reader).toHaveValue("yavor");
+  await link(page, "Към трапезата").click();
   await expect(button(page, "Добави късмети")).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await button(page, "Добави късмети").click();
@@ -50,17 +79,34 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
   await expect(page.getByRole("dialog").locator("textarea")).toHaveCount(1);
   await expect(page.getByRole("spinbutton")).toHaveCount(0);
   await expect(button(page, "Добави от каталога")).toHaveCount(1);
-  await button(page, "Добави от каталога").click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await chooseFortunes(page, catalogFortunes[0]);
   await expect(page.getByText("Добавени късмети · 1")).toBeVisible();
   await expect(page.getByText("От FortuneBite", { exact: true })).toHaveCount(
     1,
   );
-  await expect(button(page, "Подготви баницата")).toBeEnabled();
+  await expect(page.getByText("Баницата е на трапезата!")).toBeVisible();
+  await link(page, "Управление").click();
+  await expect(deadline).toHaveValue(nextDate);
+  await expect(reader).toHaveCount(0);
+  await expect(button(page, "Прибери баницата")).toBeVisible();
+  await link(page, "Към трапезата").click();
   const later = "Нова усмивка всяка сутрин!";
   await button(page, "Добави късмети").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.locator("textarea")).toHaveCount(1);
+  await button(page, "Добави от каталога").click();
+  const search = page.getByRole("searchbox", { name: "Търси късмет" });
+  await expect(page.getByRole("checkbox")).toHaveCount(10);
+  await search.fill("несъществуващтекст");
+  await expect(
+    page.getByText("Няма съвпадения. Опитай с друга дума."),
+  ).toBeVisible();
+  await search.fill(catalogFortunes[0]);
+  await expect(page.getByRole("checkbox")).toBeDisabled();
+  await expect(page.getByText("Вече е в баницата")).toBeVisible();
+  await expect(button(page, "Добави избраните")).toBeDisabled();
+  await dialog.getByRole("button", { name: "Затвори", exact: true }).click();
+  await expect(editor).toBeVisible();
   await editor.fill(later);
   await expect(button(page, "Добави от каталога")).toBeDisabled();
   const added = page.waitForRequest(
@@ -74,6 +120,7 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
     expected_audio_mode: "required",
   });
   const own = page.locator(".entry").filter({ hasText: later });
+  await expect(own).toContainText("От Мария Николова");
   await own.getByRole("button", { name: "Редактирай", exact: true }).click();
   await expect(dialog.locator("textarea")).toHaveCount(1);
   await expect(editor).toHaveValue(later);
@@ -88,9 +135,26 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
     expected_audio_mode: "required",
     content_version: expect.any(Number),
   });
+  await expect(dialog).toHaveCount(0);
   await expect(page.getByText(revised, { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByText(revised, { exact: true })).toBeVisible();
   await expect(page.getByText("Добавени късмети · 2")).toBeVisible();
   await expect(page.getByText(later, { exact: true })).toHaveCount(0);
+  for (const [text, remaining] of [
+    [revised, 1],
+    [catalogFortunes[0], 0],
+  ] as const) {
+    const row = page.locator(".entry").filter({ hasText: text });
+    page.once("dialog", (dialog) => dialog.accept());
+    await row.getByRole("button", { name: "Премахни", exact: true }).click();
+    await expect(row).toHaveCount(0);
+    await expect(
+      page.getByText("Добавени късмети · " + remaining),
+    ).toBeVisible();
+  }
+  await expect(
+    page.getByText("Събираме късмети", { exact: true }),
+  ).toBeVisible();
+  await expect(button(page, "Вземи си парче")).toHaveCount(0);
 });

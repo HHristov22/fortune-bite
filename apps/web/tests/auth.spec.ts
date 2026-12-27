@@ -76,9 +76,6 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
     await expect(p.getByLabel("Код от имейла")).toBeVisible();
     await p.getByLabel("Код от имейла").fill(await mailboxCode(p, email));
     await button(p, "Потвърди").click();
-    await expect(
-      p.getByText(/Можеш да получиш код на потвърдения/),
-    ).toBeVisible();
     await expect(button(p, "Потвърди имейла")).toHaveCount(0);
     await expect(button(p, "Ключ за възстановяване")).toHaveCount(0);
   }
@@ -143,19 +140,21 @@ test("recover password, sign out everywhere and close account", async ({
   const username = await account(p, ["Христо", "Кирилов", "Христов"]);
   await menu(p);
   await link(p, "Моят профил").click();
-  await button(p, "Ключ за възстановяване").click();
-  await p.getByLabel("Текуща парола").fill("abcdefgh");
-  await button(p, "Създай ключ").click();
-  const key = await p.locator("dialog code").innerText();
-  await button(p, "Готово").click();
-  await expect(p.getByText(/Имаш активен еднократен ключ/)).toBeVisible();
+  const email = await p.locator(".profile-details p").first().innerText();
+  await expect(button(p, "Ключ за възстановяване")).toHaveCount(0);
+  await expect(p.getByText("Възстановяване на паролата")).toHaveCount(0);
   await logout(p);
   await link(p, "Вход").click();
   await p
     .getByLabel("Потребителско име или имейл", { exact: true })
     .fill(username);
   await button(p, "Забравена парола?").click();
-  await p.getByLabel("Ключ за възстановяване").fill(key);
+  await p.getByLabel("Имейл", { exact: true }).fill(email);
+  await button(p, "Изпрати код").click();
+  await expect(p.getByLabel("Код от имейла")).toBeVisible();
+  await expect(button(p, "Промени имейла")).toHaveCount(0);
+  await expect(p.getByText(/ключ за възстановяване/i)).toHaveCount(0);
+  await p.getByLabel("Код от имейла").fill(await mailboxCode(p, email));
   const replacement = "abcdefgh9";
   await p.getByLabel("Нова парола", { exact: true }).fill(replacement);
   await button(p, "Запази и влез").click();
@@ -196,7 +195,7 @@ test("email sign-in stays on the same form after a rejected password", async ({
   await expect(page.getByLabel("Имейл", { exact: true })).toHaveValue(
     "nobody@example.test",
   );
-  await button(page, "Имам ключ за възстановяване").click();
+  await button(page, "Стар профил без имейл?").click();
   await expect(
     page.getByLabel("Потребителско име", { exact: true }),
   ).toHaveValue("");

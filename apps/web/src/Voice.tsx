@@ -118,14 +118,6 @@ export function VoicePicker({ initial }: { initial: string }) {
     </div>
   );
 }
-export function AudioNotice() {
-  return (
-    <p>
-      За озвучаване изпращаме текста на външна услуга. Пропусни личните данни.
-    </p>
-  );
-}
-
 export function usePreparation(base: string, enabled: boolean, poll: boolean) {
   const progress = useData<Preparation>(
     base + "/preparation",
@@ -135,6 +127,11 @@ export function usePreparation(base: string, enabled: boolean, poll: boolean) {
   const pending = progress.data?.items.some(
     (item) => item.status === "pending",
   );
+  // The event poll can observe the last completed recording before this query does.
+  const { refetch } = progress;
+  useEffect(() => {
+    if (enabled && !poll && pending) void refetch();
+  }, [enabled, poll, pending, refetch]);
   useEffect(() => {
     if (!import.meta.env.PROD || !enabled || !poll || !pending) return;
     const wake = () => {

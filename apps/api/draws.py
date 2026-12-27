@@ -26,7 +26,7 @@ class Result(BaseModel):
     event_id: UUID
     display_text: str
     source: Literal["builtin", "manual"]
-    author_username: str | None
+    author_name: str | None
     drawn_at: datetime
     audio_url: str | None
 
@@ -34,7 +34,7 @@ class Result(BaseModel):
 class ArchivedFortune(BaseModel):
     display_text: str
     source: Literal["builtin", "manual"]
-    author_username: str | None
+    author_name: str | None
     audio_url: str | None
 
 
@@ -62,7 +62,7 @@ class Personal(BaseModel):
 
 
 RESULT_SQL = """
-SELECT d.request_id,d.id AS draw_id,d.event_id,f.display_text,a.username AS author_username,d.drawn_at,
+SELECT d.request_id,d.id AS draw_id,d.event_id,f.display_text,a.first_name || ' ' || a.last_name AS author_name,d.drawn_at,
 CASE WHEN f.builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source,
 CASE WHEN e.audio_mode='required' AND e.status IN ('open','scheduled') AND e.ends_at>clock_timestamp() THEN '/api/v1/events/' || e.id || '/me/audio?draw_id=' || d.id END AS audio_url,
 e.title,g.name AS group_name,COALESCE(e.purge_after,e.ends_at+interval '2160 hours') AS available_until
@@ -99,7 +99,7 @@ def archive(e: UUID, db: DB, user: User) -> list[ArchivedFortune]:
     # Do not join draws. The same list includes both claimed and unclaimed texts.
     return (
         db.execute(
-            text("""SELECT f.display_text, u.username AS author_username,
+            text("""SELECT f.display_text, u.first_name || ' ' || u.last_name AS author_name,
           CASE WHEN f.builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source,
           NULL::text AS audio_url
           FROM fortunes f LEFT JOIN users u ON u.id=f.author_id AND u.disabled_at IS NULL
@@ -125,7 +125,7 @@ def history(
         db.execute(
             text("""
     SELECT p.draw_id,p.event_id,coalesce(f.display_text,p.archived_text) AS display_text,
-      p.source,p.drawn_at,a.username AS author_username,
+      p.source,p.drawn_at,a.first_name || ' ' || a.last_name AS author_name,
       coalesce(e.title,o.title) AS title,
       coalesce(CASE WHEN m.user_id IS NOT NULL THEN g.name END,
                o.legacy_group_name,'Трапеза') AS group_name,

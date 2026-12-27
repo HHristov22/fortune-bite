@@ -64,13 +64,14 @@ test("live invitation, reusable 24-hour code and table roles", async ({
   await notice.click();
   await button(guest, "Седни на трапезата").click();
   await expect(guest.getByText("Гостенка", { exact: true })).toBeVisible();
-  await link(guest, "Настройки").click();
-  await expect(guest.getByText("Чорбаджия", { exact: true })).toBeVisible();
+  await expect(link(guest, "Настройки")).toHaveCount(0);
+  await expect(link(guest, "Управление")).toHaveCount(0);
+  await expect(button(guest, "Покани гости")).toBeVisible();
   await expect(button(guest, "Премахни")).toHaveCount(0);
   await expect(button(guest, "Архивирай трапезата")).toHaveCount(0);
   await expect(button(guest, "Изтрий трапезата")).toHaveCount(0);
   await guest.screenshot({
-    path: info.outputPath("guest-settings.png"),
+    path: info.outputPath("guest-table.png"),
     fullPage: true,
     animations: "disabled",
   });
