@@ -315,7 +315,8 @@ def test_codes_are_shared_but_named_invites_are_private(family):
     assert guest.delete(sent + "/" + invitation["id"]).status_code == 204
 
 
-def test_only_active_members_can_archive_and_restore(family):
+@pytest.mark.parametrize("archived", [False, True])
+def test_owner_can_permanently_delete_active_and_legacy_tables(family, archived):
     clients, users = family
     owner, member, guest = (clients[i] for i in ("maria", "yana", "guest"))
     group = owner.post("/groups", json={"name": "Трапеза"}).json()
@@ -329,26 +330,145 @@ def test_only_active_members_can_archive_and_restore(family):
     former = clients["hristo"]
     assert former.post("/groups/join", json={"code": group["code"]}).is_success
     assert former.delete(path + "/membership").is_success
-    assert former.post(path + "/archive").status_code == 404
-    assert guest.post(path + "/archive").status_code == 404
-    assert member.post(path + "/archive").status_code == 204
+    if archived:
+        with core.engine.begin() as conn:
+            conn.execute(
+                text("UPDATE groups SET archived_at=now() WHERE id=:g"),
+                {"g": group["id"]},
+            )
+    assert owner.post(path + "/archive").status_code == 404
+    assert owner.post(path + "/restore").status_code == 404
+    assert former.delete(path).status_code == 404
+    assert guest.delete(path).status_code == 404
+    assert member.delete(path).status_code == 403
+    assert not member.get("/groups/archived").json()
+    listing = "/groups/archived" if archived else "/groups"
+    assert owner.get(listing).json()[0]["id"] == group["id"]
+    assert owner.delete(path).status_code == 204
+    assert owner.delete(path).status_code == 404
     assert member.get(path).status_code == 404
     assert member.post(path + "/codes", json={}).status_code == 404
     assert not guest.get("/invitations").json()
     assert not owner.get("/groups").json()
-    assert not former.get("/groups/archived").json()
-    assert not guest.get("/groups/archived").json()
-    assert member.get("/groups/archived").json()[0]["id"] == group["id"]
-    assert owner.get("/groups/archived").json()[0]["id"] == group["id"]
-    assert former.post(path + "/restore").status_code == 404
-    assert guest.post(path + "/restore").status_code == 404
-    assert member.post(path + "/restore").is_success
-    assert owner.post(path + "/archive").is_success
-    assert owner.post(path + "/restore").is_success
-    assert member.get(path).is_success
-    assert not guest.get("/invitations").json()
+    assert not owner.get("/groups/archived").json()
     for token in [code, group["code"]]:
         assert guest.post("/groups/join", json={"code": token}).status_code == 409
+    with core.engine.connect() as conn:
+        for table in [
+            "audit_log",
+            "events",
+            "personal_invites",
+            "invites",
+            "memberships",
+            "groups",
+        ]:
+            field = "id" if table == "groups" else "group_id"
+            assert not conn.scalar(
+                text(f"SELECT 1 FROM {table} WHERE {field}=:g"), {"g": group["id"]}
+            )
+
+
+def test_delete_preserves_only_received_text_and_retires_audio(family):
+    clients, users = family
+    owner, guest = clients["maria"], clients["guest"]
+    group = owner.post("/groups", json={"name": "Бъдни вечер"}).json()
+    assert guest.post("/groups/join", json={"code": group["code"]}).is_success
+    params = dict(
+        g=group["id"],
+        e=group["event_id"],
+        host=users["maria"]["id"],
+        guest=users["guest"]["id"],
+        key=str(uuid4()),
+    )
+    with core.engine.begin() as conn:
+        conn.execute(
+            text("UPDATE events SET status='open',starts_at=now() WHERE id=:e"), params
+        )
+        params["f"] = conn.scalar(
+            text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
+          VALUES(:e,:g,:host,'Успех','Успех',encode(sha256(convert_to('успех','UTF8')),'hex')) RETURNING id"""),
+            params,
+        )
+        conn.execute(
+            text("INSERT INTO draws(event_id,user_id,fortune_id) VALUES(:e,:guest,:f)"),
+            params,
+        )
+        params["asset"] = conn.scalar(
+            text("""INSERT INTO audio_assets(event_id,fortune_id,fingerprint,status,object_key,duration_ms)
+                    VALUES(:e,:f,:key,'ready',:key,100) RETURNING id"""),
+            params,
+        )
+        conn.execute(
+            text("INSERT INTO jobs(asset_id,status) VALUES(:asset,'succeeded')"), params
+        )
+    assert guest.get("/history").json()[0]["audio_url"]
+    assert owner.delete("/groups/" + group["id"]).status_code == 204
+    [memory] = guest.get("/history").json()
+    assert memory["title"] == group["name"]
+    assert memory["display_text"] == "Успех"
+    assert memory["author_username"] == users["maria"]["username"]
+    assert not memory["accessible"] and memory["audio_url"] is None
+    assert owner.get("/history").json() == []
+    with core.engine.begin() as conn:
+        for table in ("draws", "fortunes", "audio_assets"):
+            assert not conn.scalar(
+                text(f"SELECT 1 FROM {table} WHERE event_id=:e"), params
+            )
+        assert not conn.scalar(text("SELECT 1 FROM jobs WHERE asset_id=:asset"), params)
+        assert conn.scalar(
+            text("DELETE FROM retired_objects WHERE object_key=:key RETURNING true"),
+            params,
+        )
+    assert guest.delete("/history/" + memory["draw_id"]).status_code == 204
+
+
+def test_draw_during_deletion_is_either_preserved_or_denied(family):
+    clients, users = family
+    owner, guest = clients["maria"], clients["guest"]
+    group = owner.post(
+        "/groups", json={"name": "Среща", "audio_mode": "text_only"}
+    ).json()
+    assert guest.post("/groups/join", json={"code": group["code"]}).is_success
+    with core.engine.begin() as conn:
+        params = dict(e=group["event_id"], host=users["maria"]["id"])
+        conn.execute(
+            text("UPDATE events SET status='open',starts_at=now() WHERE id=:e"), params
+        )
+        conn.execute(
+            text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
+                SELECT id,group_id,:host,'Мечти','Мечти',encode(sha256(convert_to('мечти','UTF8')),'hex')
+                FROM events WHERE id=:e"""),
+            params,
+        )
+    statuses = race(
+        lambda: guest.post("/events/" + group["event_id"] + "/draw", json={}),
+        lambda: owner.delete("/groups/" + group["id"]),
+    )
+    assert statuses in ([201, 204], [204, 404])
+    history = guest.get("/history").json()
+    if 201 in statuses:
+        [memory] = history
+        assert memory["display_text"] == "Мечти" and not memory["accessible"]
+    else:
+        assert history == []
+
+
+def test_owner_departure_and_permanent_deletion_are_serialized(family):
+    clients, _ = family
+    owner, guest = clients["maria"], clients["guest"]
+    group = owner.post("/groups", json={"name": "Празник"}).json()
+    path = "/groups/" + group["id"]
+    assert guest.post("/groups/join", json={"code": group["code"]}).is_success
+    assert race(
+        lambda: owner.delete(path),
+        lambda: owner.delete(path + "/membership"),
+    ) == [204, 404]
+    result = guest.get(path)
+    if result.is_success:
+        assert result.json()["role"] == "owner"
+        assert owner.delete(path).status_code == 404
+    else:
+        assert result.status_code == 404
 
 
 def test_only_member_cannot_leave_and_removal_is_serialized(family):

@@ -9,7 +9,7 @@ import { Link, Navigate, useParams } from "react-router-dom";
 import { GroupCounts, Pastry } from "./GroupSummary";
 import {
   Plus,
-  PencilLine,
+  BookOpen,
   Settings2,
   CalendarDays,
   ArrowRight,
@@ -302,18 +302,8 @@ function Counter({ event: e }: { event: Celebration }) {
 }
 
 function AddFortunes({ event: e }: { event: Celebration }) {
-  const [step, show] = useState<"choice" | "write" | "builtin">();
-  const close = () => show(undefined);
+  const [open, setOpen] = useState(false);
   const review = e.writer_mode === "review" && !e.is_owner;
-  const base = "/events/" + e.id;
-  const fill = useAction(
-    (count: number) =>
-      api(base + "/fill-builtin", "POST", {
-        expected_version: e.version,
-        count,
-      }),
-    close,
-  );
   if (
     !e.can_write ||
     e.count >= 200 ||
@@ -322,88 +312,38 @@ function AddFortunes({ event: e }: { event: Celebration }) {
     return null;
   return (
     <>
-      <button onClick={() => show(review ? "write" : "choice")}>
+      <button onClick={() => setOpen(true)}>
         <Plus />
         {review ? "Предложи късмет" : "Добави късмети"}
       </button>
-      {step && (
+      {open && (
         <Modal
-          title={
-            step === "write"
-              ? "Нов късмет"
-              : step === "builtin"
-                ? "От каталога"
-                : "Добави късмети"
-          }
-          onClose={close}
+          title={review ? "Предложи късмет" : "Добави късмети"}
+          onClose={() => setOpen(false)}
         >
-          {step === "choice" && !review && (
-            <div className="stack">
-              <button onClick={() => show("write")}>
-                <PencilLine />
-                Напиши късмет
-              </button>
-              <button
-                className="secondary"
-                onClick={() => {
-                  fill.reset();
-                  show("builtin");
-                }}
-              >
-                От каталога
-              </button>
-            </div>
-          )}
-          {step === "write" && (
-            <Editor
-              key={e.audio_mode}
-              base={base}
-              withAudio={e.audio_mode === "required"}
-              onDone={close}
-              review={review}
-            />
-          )}
-          {review && step !== "write" && (
-            <button onClick={() => show("write")}>Предложи късмет</button>
-          )}
-          {step === "builtin" && !review && (
-            <form
-              className="stack"
-              onSubmit={(ev) => {
-                ev.preventDefault();
-                fill.mutate(
-                  Number(new FormData(ev.currentTarget).get("count")),
-                );
-              }}
-            >
-              <p>Ще изберем случайни късмети без повторения.</p>
-              <label>
-                Брой от каталога
-                <input
-                  required
-                  name="count"
-                  type="number"
-                  min={1}
-                  max={200 - e.count}
-                  defaultValue={1}
-                />
-              </label>
-              <Feedback error={fill.error} />
-              <button disabled={fill.isPending}>Добави от каталога</button>
-            </form>
-          )}
+          <Editor
+            key={e.audio_mode}
+            base={"/events/" + e.id}
+            withAudio={e.audio_mode === "required"}
+            review={review}
+            catalogVersion={review ? undefined : e.version}
+            onDone={() => setOpen(false)}
+          />
         </Modal>
       )}
     </>
   );
 }
+
 function Editor({
   base,
   item,
   onDone,
   withAudio,
   review = false,
+  catalogVersion,
 }: {
+  catalogVersion?: number;
   review?: boolean;
   base: string;
   item?: Fortune;
@@ -413,6 +353,11 @@ function Editor({
   const [display, set] = useState(item?.display_text ?? "");
   const [spoken, say] = useState(
     item && item.spoken_text !== item.display_text ? item.spoken_text : "",
+  );
+  const fill = useAction(
+    () =>
+      api(base + "/fill-builtin", "POST", { expected_version: catalogVersion }),
+    onDone,
   );
   const save = useAction(
     () =>
@@ -437,7 +382,7 @@ function Editor({
       className="stack"
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate(undefined);
+        if (!save.isPending && !fill.isPending) save.mutate(undefined);
       }}
     >
       <label>
@@ -469,16 +414,32 @@ function Editor({
           : "Под късмета ще пише твоето @име."}
       </p>
       <Feedback
-        error={save.error}
+        error={save.error || fill.error}
         success={save.isSuccess ? "Късметът е записан." : ""}
       />
-      <button disabled={save.isPending || !display.trim()}>
+      <button disabled={save.isPending || fill.isPending || !display.trim()}>
         {item
           ? "Запази промените"
           : review
             ? "Изпрати за одобрение"
             : "Добави късмет"}
       </button>
+      {catalogVersion !== undefined && (
+        <button
+          className="secondary"
+          type="button"
+          disabled={
+            fill.isPending ||
+            save.isPending ||
+            !!display.trim() ||
+            !!spoken.trim()
+          }
+          onClick={() => fill.mutate(undefined)}
+        >
+          <BookOpen />
+          Добави от каталога
+        </button>
+      )}
     </form>
   );
 }
@@ -589,8 +550,6 @@ function Controls({ event: e }: { event: Management }) {
   );
   const published = e.status === "open" || e.status === "scheduled";
   const [permissions, showPermissions] = useState(false);
-  const suggested = Math.min(e.member_count, 200) - e.count;
-  const review = e.writer_mode === "review" && !e.is_owner;
   return (
     <section className="card stack">
       {published ? (
@@ -631,26 +590,6 @@ function Controls({ event: e }: { event: Management }) {
       <fieldset disabled={action.isPending} className="stack">
         {e.status === "collecting" && (
           <>
-            {suggested > 0 && e.can_write && !review && (
-              <>
-                <p>
-                  {e.member_count > 200
-                    ? "Една баница побира до 200 късмета."
-                    : "Допълни баницата, за да има по парче за всеки."}
-                </p>
-                <button
-                  className="secondary"
-                  onClick={() =>
-                    action.mutate({
-                      path: "fill-builtin",
-                      body: { count: suggested },
-                    })
-                  }
-                >
-                  Добави {suggested} от каталога
-                </button>
-              </>
-            )}
             {e.audio_mode === "required" && <AudioNotice />}
             <p>
               {e.count

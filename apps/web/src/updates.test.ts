@@ -56,7 +56,7 @@ test.each([
     ["/invitations", "/groups", "/history::", "/history:1:", "/history:2:"],
   ],
   [
-    "/groups/a/archive",
+    "/groups/a",
     [
       "/groups",
       "/groups/a",
@@ -71,7 +71,7 @@ test.each([
   ["/auth/activity", []],
 ] as const)("limits refresh after %s", async (path, keys) => {
   const changed = cache();
-  await api(path, "POST");
+  await api(path, path === "/groups/a" ? "DELETE" : "POST");
   expect(changed()).toEqual([...keys].sort());
 });
 

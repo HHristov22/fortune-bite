@@ -1,20 +1,16 @@
 """Event configuration, contribution and publication. All writes serialize on the event."""
 
-import re
 from datetime import date, datetime
 from typing import Annotated, Literal
-from unicodedata import normalize
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 
-from catalog import canonical
 from core import DB, User, fail
 from groups import (
     OCCASION_ORDER,
-    Input,
     Voice,
     audit,
     check_voice,
@@ -24,12 +20,12 @@ from groups import (
     one,
     rows,
 )
+from inputs import Input, ManualFortune, manual_values, validate_spoken
 from occasion import AudioMode, WriterMode, calendar_day, end_of_day
 from stock import STOCK_SQL
 
 router = APIRouter(tags=["events"])
 
-Text = Annotated[str, Field(min_length=1, max_length=400)]
 Version = Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]
 
 
@@ -71,10 +67,8 @@ class Edit(EventSettings, Action):
     pass
 
 
-class Write(Input):
+class Write(ManualFortune):
     expected_audio_mode: AudioMode | None = None
-    display_text: Text
-    spoken_text: Text | None = None
 
 
 class Revise(Write):
@@ -423,50 +417,23 @@ def contributions(e: UUID, db: DB, user: User):
     }
 
 
-def validate_spoken(value):
-    spoken = normalize("NFC", value)
-    if re.search(r"\S{101}", spoken):
-        fail(
-            422,
-            "invalid_spoken",
-            "Всяка дума в текста за четене трябва да е до 100 знака.",
-        )
-    if re.search(r"[\[\]]", normalize("NFKC", spoken)) or not re.search(
-        r"[а-яА-Яa-zA-Z0-9]", spoken
-    ):
-        fail(
-            422,
-            "invalid_spoken",
-            "Текстът за четене трябва да съдържа букви или цифри и да е без квадратни скоби.",
-        )
-
-
 def fortune_fields(db, event, data, exclude=None):
     if data.expected_audio_mode and data.expected_audio_mode != event.audio_mode:
         conflict(
             "Настройката за звук е променена. Провери я и опитай отново.",
             "changed_audio_mode",
         )
-    if event.audio_mode == "text_only" and data.spoken_text:
-        fail(
-            422,
-            "text_only",
-            "Тази баница е без озвучаване. Добави само текста на късмета.",
-        )
-    spoken = data.spoken_text or data.display_text
-    if event.audio_mode == "required" or data.spoken_text:
-        validate_spoken(spoken)
-    key = canonical(data.display_text)
+    values = manual_values(data, event.audio_mode)
     if one(
         db,
         """SELECT id FROM fortunes WHERE event_id=:e AND normalized_key=:key AND id IS DISTINCT FROM :f
         UNION ALL SELECT id FROM fortune_proposals WHERE event_id=:e AND normalized_key=:key LIMIT 1""",
         e=event.id,
-        key=key,
+        key=values["key"],
         f=exclude,
     ):
         conflict("Такъв късмет вече е добавен.", "duplicate")
-    return {"e": event.id, "display": data.display_text, "spoken": spoken, "key": key}
+    return {"e": event.id, **values}
 
 
 def reserve(db, event, size):

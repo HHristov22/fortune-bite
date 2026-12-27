@@ -142,7 +142,7 @@ test("three independent members", async ({ browser }) => {
     [m, "Купи си по-голям куфар, ще ти трябва!"],
   ] as const) {
     await button(p, "Добави късмети").click();
-    await button(p, "Напиши късмет").click();
+    await expect(button(p, "Напиши късмет")).toHaveCount(0);
     await p.getByLabel("Текст на късмета").fill(text);
     if (!audio) await expect(p.getByLabel("Текст за прочит")).toHaveCount(0);
     if (audio && p === h)
@@ -155,11 +155,14 @@ test("three independent members", async ({ browser }) => {
   }
   await m.reload();
   await expect(m.getByText("Добавени късмети · 2")).toBeVisible();
-  await button(m, "Добави късмети").click();
-  await button(m, "От каталога").click();
-  await m.getByLabel("Брой от каталога").fill("2");
-  await button(m, "Добави от каталога").click();
-  await expect(m.getByText("Добавени късмети · 4")).toBeVisible();
+  for (const total of [3, 4]) {
+    await button(m, "Добави късмети").click();
+    await expect(m.getByLabel("Текст на късмета")).toBeVisible();
+    await expect(m.getByRole("spinbutton")).toHaveCount(0);
+    await button(m, "Добави от каталога").click();
+    await expect(m.getByRole("dialog")).toHaveCount(0);
+    await expect(m.getByText("Добавени късмети · " + total)).toBeVisible();
+  }
   await snap(m, "manage");
   await button(m, "Подготви баницата").click();
   if (audio) {
@@ -272,15 +275,13 @@ test("three independent members", async ({ browser }) => {
   await snap(h, "group-counts");
   await m.goto(manage);
   await button(m, "Добави късмети").click();
-  await button(m, "Напиши късмет").click();
   await m.getByLabel("Текст на късмета").fill("Смехът ще бъде твоят спътник!");
   await button(m, "Добави късмет").click();
   await expect(m.getByText("Остава 1 от 5")).toBeVisible({
     timeout: audio ? 60000 : 5000,
   });
   await button(m, "Добави късмети").click();
-  await button(m, "От каталога").click();
-  await m.getByLabel("Брой от каталога").fill("1");
+  await expect(m.getByRole("spinbutton")).toHaveCount(0);
   await button(m, "Добави от каталога").click();
   await expect(m.getByText("Остават 2 от 6")).toBeVisible({
     timeout: audio ? 60000 : 5000,
@@ -349,7 +350,7 @@ test("three independent members", async ({ browser }) => {
   await Promise.all([m, h, y].map((p) => p.close()));
 });
 
-test("join after sign-in, archive, restore and invite as a member", async ({
+test("a guest can invite after signing in, only the owner can delete the table", async ({
   browser,
 }) => {
   const owner = await browser.newPage({
@@ -391,24 +392,56 @@ test("join after sign-in, archive, restore and invite as a member", async ({
   await expect(
     guest.getByRole("heading", { name: "Край елхата" }),
   ).toBeVisible();
-  const groupUrl = guest.url();
-  await owner.bringToFront();
-  await link(owner, "Настройки").click();
-  await button(owner, "Архивирай трапезата").click();
-  await button(owner, "Архивирай").click();
-  await owner.getByText("Архивирани трапези (1)").click();
-  await button(owner, "Възстанови").click();
-  await owner.getByRole("link", { name: /Край елхата/ }).click();
-  await link(owner, "Настройки").click();
-  await expect(button(owner, "Предай домакинството")).toHaveCount(0);
-  await expect(button(owner, "Архивирай трапезата")).toBeVisible();
-  await guest.goto(groupUrl);
-  await expect(link(guest, "Настройки")).toBeVisible();
+  const groupUrl = new URL(guest.url());
   await button(guest, "Покани гости").click();
   await button(guest, "Генерирай код").click();
   await expect(
     guest.getByRole("img", { name: "QR код за трапезата" }),
   ).toBeVisible();
   await button(guest, "Готово").click();
+  await expect(
+    guest.getByRole("img", { name: "QR код за трапезата" }),
+  ).toHaveCount(0);
+  await guest.keyboard.press("Escape");
+  await link(guest, "Настройки").click();
+  await expect(
+    guest.getByRole("heading", { name: "Настройки на трапезата" }),
+  ).toBeVisible();
+  await expect(button(guest, "Изтрий трапезата")).toHaveCount(0);
+  await expect(button(guest, "Архивирай трапезата")).toHaveCount(0);
+
+  await owner.bringToFront();
+  await link(owner, "Настройки").click();
+  const remove = button(owner, "Изтрий трапезата");
+  await expect(remove).toBeVisible();
+  await expect(button(owner, "Предай домакинството")).toHaveCount(0);
+  await expect(button(owner, "Архивирай трапезата")).toHaveCount(0);
+  await remove.click();
+  const dialog = owner.getByRole("dialog");
+  await expect(dialog).toContainText("Край елхата");
+  for (const width of [360, 1440]) {
+    await owner.setViewportSize({ width, height: 900 });
+    await expect(button(owner, "Изтрий завинаги")).toBeVisible();
+    await snap(owner, "delete-table-" + width);
+  }
+  await button(owner, "Отказ").click();
+  await expect(dialog).toHaveCount(0);
+  await owner.reload();
+  await remove.click();
+  await button(owner, "Изтрий завинаги").click();
+  await expect(owner).toHaveURL(/\/groups$/);
+  for (const person of [owner, guest]) {
+    await person.goto("/groups");
+    await expect(
+      person.getByRole("heading", { name: "Хайде на трапезата!" }),
+    ).toBeVisible();
+    await expect(person.getByRole("link", { name: /Край елхата/ })).toHaveCount(
+      0,
+    );
+    await expect(person.getByText(/Архивирани трапези/)).toHaveCount(0);
+    await expect(button(person, "Възстанови")).toHaveCount(0);
+    const removed = await person.request.get("/api/v1" + groupUrl.pathname);
+    expect(removed.status()).toBe(404);
+  }
   await Promise.all([owner.close(), guest.close()]);
 });

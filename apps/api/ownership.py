@@ -39,7 +39,7 @@ def pass_ownership(
         fail(
             409,
             "group_owner",
-            "На трапезата няма друг човек. Покани гост или я архивирай от настройките.",
+            "На трапезата няма друг човек. Покани гост или изтрий трапезата.",
         )
     db.execute(
         text("""INSERT INTO audit_log(group_id,actor_id,action)

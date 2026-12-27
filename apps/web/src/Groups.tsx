@@ -1,3 +1,4 @@
+import { useInitialFortunes } from "./InitialFortunes";
 import { TableActions } from "./TableActions";
 import { Person } from "./Avatar";
 import type { components } from "./api/generated/types";
@@ -13,9 +14,8 @@ import {
   Settings,
   UserPlus,
   Share2,
-  Archive,
+  Trash2,
   QrCode,
-  RotateCcw,
 } from "lucide-react";
 import { api, useData, useAction } from "./api";
 import { Back, Clipboard, Feedback, Modal } from "./ui";
@@ -38,9 +38,6 @@ export const date = (s: string) =>
 export function Dashboard() {
   const groups = useData<Group[]>("/groups", 10000);
   const archives = useData<ArchivedGroup[]>("/groups/archived");
-  const restore = useAction((id: string) =>
-    api("/groups/" + id + "/restore", "POST"),
-  );
   return (
     <>
       {(groups.data?.length ?? 0) > 1 && (
@@ -62,25 +59,18 @@ export function Dashboard() {
           </div>
         </section>
       )}
-      <Feedback error={archives.error || restore.error} />
+      <Feedback error={archives.error} />
       {!!archives.data?.length && (
         <details className="card">
           <summary className="cursor-pointer font-bold">
-            Архивирани трапези ({archives.data.length})
+            Стари трапези ({archives.data.length})
           </summary>
           {archives.data.map((group) => (
             <div className="entry row spread" key={group.id}>
               <span>
                 {group.name} · {date(group.archived_at)}
               </span>
-              <button
-                className="secondary"
-                disabled={restore.isPending}
-                onClick={() => restore.mutate(group.id)}
-              >
-                <RotateCcw />
-                Възстанови
-              </button>
+              <DeleteTable group={group} />
             </div>
           ))}
         </details>
@@ -245,33 +235,44 @@ export function SettingsForm({
   onCreated?: (issued: TableCode) => void;
 }) {
   const nav = useNavigate();
+  const [withAudio, setWithAudio] = useState(true);
+  const initial = useInitialFortunes(withAudio);
   const { rules, field } = useWriters({
     is_owner: true,
     writer_mode: "review",
   });
-  const save = useAction(async (form: FormData) => {
-    const identity = {
-      name: String(form.get("name")).trim(),
-      kind: form.get("kind"),
-    };
-    if (g) {
-      await api("/groups/" + g.id, "PATCH", identity);
-      return;
-    }
-    const created = await api<components["schemas"]["NewGroup"]>(
-      "/groups",
-      "POST",
-      {
-        ...identity,
-        ...rules,
-        ends_on: form.get("ends_on"),
-        audio_mode: form.get("audio_mode"),
-        default_voice_id: form.get("voice_id") ?? "lora",
-      },
-    );
-    onCreated?.({ id: created.id, code: created.code });
-    nav("/groups/" + created.id, { replace: true });
-  });
+  const save = useAction(
+    async ({
+      form,
+      fortunes,
+    }: {
+      form: FormData;
+      fortunes: NonNullable<ReturnType<typeof initial.payload>>;
+    }) => {
+      const identity = {
+        name: String(form.get("name")).trim(),
+        kind: form.get("kind"),
+      };
+      if (g) {
+        await api("/groups/" + g.id, "PATCH", identity);
+        return;
+      }
+      const created = await api<components["schemas"]["NewGroup"]>(
+        "/groups",
+        "POST",
+        {
+          ...identity,
+          ...rules,
+          fortunes,
+          ends_on: form.get("ends_on"),
+          audio_mode: form.get("audio_mode"),
+          default_voice_id: form.get("voice_id") ?? "lora",
+        },
+      );
+      onCreated?.({ id: created.id, code: created.code });
+      nav("/groups/" + created.id, { replace: true });
+    },
+  );
   return (
     <>
       {!g && (
@@ -284,11 +285,14 @@ export function SettingsForm({
         className={"card stack group-form " + (g ? "narrow" : "table-setup")}
         onSubmit={(e) => {
           e.preventDefault();
-          if (!save.isPending) save.mutate(new FormData(e.currentTarget));
+          if (save.isPending) return;
+          const fortunes = g ? [] : initial.payload();
+          if (fortunes)
+            save.mutate({ form: new FormData(e.currentTarget), fortunes });
         }}
       >
         {g && <h2>За трапезата</h2>}
-        <div className={g ? "stack" : "columns"}>
+        <fieldset disabled={save.isPending} className={g ? "stack" : "columns"}>
           <div className="stack">
             <label>
               Име на трапезата
@@ -307,20 +311,21 @@ export function SettingsForm({
                 <Options items={kinds} />
               </select>
             </label>
-            {!g && <Deadline />}
+            {!g && initial.field}
           </div>
           {!g && (
             <div className="stack">
+              <Deadline />
               {field}
-              <Reading />
+              <Reading onAudioChange={setWithAudio} />
             </div>
           )}
-        </div>
+        </fieldset>
         <Feedback
           error={save.error}
           success={g && save.isSuccess ? "Промените са запазени." : ""}
         />
-        <button disabled={save.isPending}>
+        <button disabled={save.isPending || initial.busy}>
           {g ? "Запази настройките" : "Сложи трапеза"}
         </button>
       </form>
@@ -515,44 +520,56 @@ function ActiveCodes({ base, name }: { base: string; name: string }) {
   );
 }
 
-function ArchiveGroup({ group }: { group: Group }) {
+function DeleteTable({ group }: { group: Pick<Group, "id" | "name"> }) {
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
-  const archive = useAction(
-    () => api("/groups/" + group.id + "/archive", "POST"),
-    () => nav("/groups", { replace: true }),
+  const remove = useAction(
+    () => api("/groups/" + group.id, "DELETE"),
+    () => {
+      setOpen(false);
+      nav("/groups", { replace: true });
+    },
   );
   return (
     <>
-      <button className="secondary" onClick={() => setOpen(true)}>
-        <Archive />
-        Архивирай трапезата
+      <button
+        className="delete-table"
+        onClick={() => {
+          remove.reset();
+          setOpen(true);
+        }}
+      >
+        <Trash2 />
+        Изтрий трапезата
       </button>
       {open && (
-        <Modal title="Архивиране на трапезата" onClose={() => setOpen(false)}>
+        <Modal
+          title="Да изтрия ли трапезата?"
+          onClose={() => {
+            if (!remove.isPending) setOpen(false);
+          }}
+        >
           <div className="stack">
             <p>
-              „{group.name}“ ще се скрие за всички. Докато е в архива, никой
-              няма да може да добавя късмети или да взема парчета. Сроковете на
-              баниците продължават да текат.
+              „{group.name}“ ще бъде изтрита за всички заедно с баницата и
+              поканите. Това действие е необратимо.
             </p>
-            <p>
-              Всеки на трапезата може да я върне от „Моите трапези“. Старите
-              покани и кодове ще спрат да важат дори след възстановяване.
-            </p>
-            <Feedback error={archive.error} />
+            <p>Всеки ще запази получените текстове в „Моите късмети“.</p>
+            <Feedback error={remove.error} />
             <button
-              disabled={archive.isPending}
-              onClick={() => archive.mutate(undefined)}
+              className="delete-table"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate(undefined)}
             >
-              Архивирай
+              <Trash2 />
+              Изтрий завинаги
             </button>
             <button
-              className="quiet"
-              disabled={archive.isPending}
+              className="secondary"
+              disabled={remove.isPending}
               onClick={() => setOpen(false)}
             >
-              Откажи
+              Отказ
             </button>
           </div>
         </Modal>
@@ -590,7 +607,7 @@ export function GroupPage({
           <div className="stack">
             <SettingsForm group={g} />
             <ActiveCodes base={base} name={g.name} />
-            <ArchiveGroup group={g} />
+            {host && <DeleteTable group={g} />}
           </div>
           <div className="stack">
             <Members base={base} host={host} />
@@ -685,7 +702,7 @@ function LeaveTable({
               <>
                 <p>
                   На „{name}“ няма друг човек, който да поеме трапезата. Можеш
-                  да поканиш гост или да я архивираш.
+                  да поканиш гост или да я изтриеш.
                 </p>
                 <Link className="btn" to={base + "/manage"}>
                   Към настройките

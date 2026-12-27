@@ -22,7 +22,13 @@ export function Deadline({ endsAt }: { endsAt?: string | null }) {
   );
 }
 
-export function Reading({ event }: { event?: Management }) {
+export function Reading({
+  event,
+  onAudioChange,
+}: {
+  event?: Management;
+  onAudioChange?: (enabled: boolean) => void;
+}) {
   const [withAudio, setWithAudio] = useState(event?.audio_mode !== "text_only");
   const privateText =
     event?.audio_mode === "text_only" &&
@@ -34,7 +40,11 @@ export function Reading({ event }: { event?: Management }) {
         <select
           name="audio_mode"
           defaultValue={event?.audio_mode ?? "required"}
-          onChange={(ev) => setWithAudio(ev.target.value === "required")}
+          onChange={(ev) => {
+            const enabled = ev.target.value === "required";
+            setWithAudio(enabled);
+            onAudioChange?.(enabled);
+          }}
         >
           <option value="required" disabled={privateText}>
             С текст и глас

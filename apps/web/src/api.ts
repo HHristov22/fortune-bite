@@ -55,14 +55,15 @@ export async function api<T = void>(
     )
       window.dispatchEvent(new Event("session-ended"));
     const data = await res.json().catch(() => ({}));
-    if (res.status === 409 && method !== "GET") invalidateWrite(path, true);
+    if (res.status === 409 && method !== "GET")
+      invalidateWrite(path, true, method);
     throw new ApiError(
       res.status,
       data.error?.message ?? "Заявката не успя. Опитай отново.",
     );
   }
   const result = res.status === 204 ? undefined : await res.json();
-  if (method !== "GET") invalidateWrite(path, false);
+  if (method !== "GET") invalidateWrite(path, false, method);
   return result;
 }
 export function useData<T>(path: string, poll?: number, enabled = true) {
@@ -80,7 +81,7 @@ export function useData<T>(path: string, poll?: number, enabled = true) {
 }
 // Mutation callbacks can wrap multiple requests. Scope each refresh to the
 // resource actually written, including a version conflict from another tab.
-function invalidateWrite(path: string, conflict: boolean) {
+function invalidateWrite(path: string, conflict: boolean, method: string) {
   const [, resource, id, action] = path.split("/");
   const keys = new Set<string>();
   let eventId: string | undefined;
@@ -123,8 +124,7 @@ function invalidateWrite(path: string, conflict: boolean) {
       if (id === "join") keys.add("/invitations");
       else if (id) keys.add(base);
       if (id) keys.add("/history");
-      if (action === "archive" || action === "restore")
-        keys.add("/groups/archived");
+      if (!action && method === "DELETE") keys.add("/groups/archived");
       if (action === "membership" && conflict) keys.add(base + "/members");
     }
   } else if (resource === "invitations") {

@@ -380,40 +380,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/groups/{g}/archive": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Archive */
-        post: operations["archive_api_v1_groups__g__archive_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/groups/{g}/restore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Restore */
-        post: operations["restore_api_v1_groups__g__restore_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/groups/{g}": {
         parameters: {
             query?: never;
@@ -425,7 +391,8 @@ export interface paths {
         get: operations["get_group_api_v1_groups__g__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Group */
+        delete: operations["delete_group_api_v1_groups__g__delete"];
         options?: never;
         head?: never;
         /** Update Group */
@@ -443,6 +410,23 @@ export interface paths {
         get: operations["draw_counts_api_v1_groups__g__counts_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalog/suggestion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Suggest Fortune */
+        post: operations["suggest_fortune_api_v1_catalog_suggestion_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1217,6 +1201,24 @@ export interface components {
             /** Avatar Id */
             avatar_id: number;
         };
+        /** CatalogPick */
+        CatalogPick: {
+            /**
+             * Builtin Id
+             * Format: uuid
+             */
+            builtin_id: string;
+        };
+        /** CatalogPreview */
+        CatalogPreview: {
+            /**
+             * Builtin Id
+             * Format: uuid
+             */
+            builtin_id: string;
+            /** Display Text */
+            display_text: string;
+        };
         /** Challenge */
         Challenge: {
             /**
@@ -1797,6 +1799,13 @@ export interface components {
             /** Drawn Count */
             drawn_count: number;
         };
+        /** ManualFortune */
+        ManualFortune: {
+            /** Display Text */
+            display_text: string;
+            /** Spoken Text */
+            spoken_text?: string | null;
+        };
         /** Member */
         Member: {
             /** Username */
@@ -1911,6 +1920,8 @@ export interface components {
              * @default lora
              */
             default_voice_id: string;
+            /** Fortunes */
+            fortunes?: (components["schemas"]["ManualFortune"] | components["schemas"]["CatalogPick"])[];
             /**
              * Ends On
              * Format: date
@@ -2149,12 +2160,12 @@ export interface components {
         Retry: Record<string, never>;
         /** Revise */
         Revise: {
-            /** Expected Audio Mode */
-            expected_audio_mode?: ("required" | "text_only") | null;
             /** Display Text */
             display_text: string;
             /** Spoken Text */
             spoken_text?: string | null;
+            /** Expected Audio Mode */
+            expected_audio_mode?: ("required" | "text_only") | null;
             /** Content Version */
             content_version: number;
         };
@@ -2167,6 +2178,11 @@ export interface components {
             writer_mode: "review" | "all";
             /** Expected Version */
             expected_version: number;
+        };
+        /** SuggestionRequest */
+        SuggestionRequest: {
+            /** Exclude */
+            exclude?: string[];
         };
         /** ValidationError */
         ValidationError: {
@@ -2207,12 +2223,12 @@ export interface components {
         };
         /** Write */
         Write: {
-            /** Expected Audio Mode */
-            expected_audio_mode?: ("required" | "text_only") | null;
             /** Display Text */
             display_text: string;
             /** Spoken Text */
             spoken_text?: string | null;
+            /** Expected Audio Mode */
+            expected_audio_mode?: ("required" | "text_only") | null;
         };
         /** Writers */
         Writers: {
@@ -2894,64 +2910,6 @@ export interface operations {
             };
         };
     };
-    archive_api_v1_groups__g__archive_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                g: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    restore_api_v1_groups__g__restore_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                g: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_group_api_v1_groups__g__get: {
         parameters: {
             query?: never;
@@ -2971,6 +2929,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Group"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_group_api_v1_groups__g__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                g: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -3038,6 +3025,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DrawCount"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_fortune_api_v1_catalog_suggestion_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogPreview"];
                 };
             };
             /** @description Validation Error */

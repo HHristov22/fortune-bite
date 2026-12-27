@@ -40,6 +40,7 @@ test("moderated guest suggestions require approval, and open mode adds directly"
   await expect(link(writer, "Управление")).toHaveCount(0);
   await expect(button(writer, "Добави късмети")).toHaveCount(0);
   await button(writer, "Предложи късмет").click();
+  await expect(button(writer, "Добави от каталога")).toHaveCount(0);
   await writer.getByLabel("Текст на късмета").fill("Смях и слънце!");
   await button(writer, "Изпрати за одобрение").click();
   await expect(writer.getByText("Чакат одобрение · 1")).toBeVisible();
@@ -76,7 +77,6 @@ test("moderated guest suggestions require approval, and open mode adds directly"
   await writer.bringToFront();
   await writer.reload();
   await button(writer, "Добави късмети").click();
-  await button(writer, "Напиши късмет").click();
   await writer.getByLabel("Текст на късмета").fill("Късмет за всички!");
   await button(writer, "Добави късмет").click();
   await expect(writer.getByText("Добавени късмети · 2")).toBeVisible();
@@ -135,10 +135,14 @@ test("a late guest can draw in review mode without approval", async ({
   const table = host.url();
   await host.goto(table + "/events/new");
   await expect(host).toHaveURL(table);
-  await expect(button(host, "Добави 1 от каталога")).toBeVisible();
+  await expect(button(host, "Добави късмети")).toBeVisible();
+  await expect(button(host, "Добави 1 от каталога")).toHaveCount(0);
   await expect(link(host, "Нова баница")).toHaveCount(0);
   await expect(button(host, "Код за трапезата")).toHaveCount(0);
-  await button(host, "Добави 1 от каталога").click();
+  await button(host, "Добави късмети").click();
+  await expect(host.getByLabel("Текст на късмета")).toBeVisible();
+  await button(host, "Добави от каталога").click();
+  await expect(host.getByRole("dialog")).toHaveCount(0);
   await expect(host.getByText("Добавени късмети · 1")).toBeVisible();
   await button(host, "Подготви баницата").click();
   await button(host, "Поднеси сега").click();

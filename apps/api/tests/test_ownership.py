@@ -83,7 +83,7 @@ def test_owner_account_deletion_is_atomic_across_tables():
         assert remove().status_code == 409
         for path in (first, second, alone):
             assert owner.get(path).json()["role"] == "owner"
-        assert owner.post(alone + "/archive").is_success
+        assert owner.delete(alone).status_code == 204
         assert remove().status_code == 204
         assert other.get(second).json()["role_label"] == "Чорбаджийка"
         members = guest.get(first + "/members").json()

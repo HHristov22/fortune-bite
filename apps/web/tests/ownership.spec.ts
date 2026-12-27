@@ -37,5 +37,8 @@ test("the remaining guest takes over when the owner leaves", async ({
   await expect(guest.getByText("Чорбаджийка", { exact: true })).toBeVisible();
   await button(guest, "Стани от трапезата").click();
   await expect(guest.getByRole("dialog")).toContainText("няма друг човек");
+  await link(guest, "Към настройките").click();
+  await expect(button(guest, "Изтрий трапезата")).toBeVisible();
+  await expect(button(guest, "Архивирай трапезата")).toHaveCount(0);
   await Promise.all([host.close(), guest.close()]);
 });

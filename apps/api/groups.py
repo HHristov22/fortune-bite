@@ -9,12 +9,13 @@ from uuid import UUID
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core import DB, User, fail, limit
 from inbox_stream import inbox_events
+from inputs import CatalogPick, Input, ManualFortune, manual_values
 from occasion import AudioMode, WriterMode, calendar_day, default_last_day, end_of_day
 from ownership import pass_ownership
 from stock import STOCK_SQL
@@ -30,23 +31,24 @@ ROLE_LABEL_SQL = """CASE WHEN m.role='owner'
 Name = Annotated[str, Field(min_length=1, max_length=100)]
 
 
-class Input(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    @model_validator(mode="after")
-    def no_nul(self):
-        if any(isinstance(v, str) and "\x00" in v for v in vars(self).values()):
-            raise ValueError("Invalid character")
-        return self
-
-
 class Settings(Input):
     name: Name
     kind: Kind = "family"
     default_voice_id: Voice = "lora"
 
 
+class CatalogPreview(CatalogPick):
+    display_text: str
+
+
+class SuggestionRequest(Input):
+    exclude: list[UUID] = Field(default_factory=list, max_length=200)
+
+
 class NewTable(Settings):
+    fortunes: list[ManualFortune | CatalogPick] = Field(
+        default_factory=list, max_length=200
+    )
     ends_on: date = Field(default_factory=default_last_day)
     audio_mode: AudioMode = "required"
     writer_mode: WriterMode = "review"
@@ -275,54 +277,49 @@ def archived_groups(db: DB, user: User):
     return rows(
         db,
         """SELECT g.id,g.name,g.archived_at FROM groups g JOIN memberships m ON m.group_id=g.id
-        WHERE m.user_id=:u AND m.status='active'
+        JOIN users u ON u.id=m.user_id WHERE m.user_id=:u AND m.status='active'
+        AND m.role='owner' AND u.disabled_at IS NULL
         AND g.archived_at IS NOT NULL ORDER BY g.archived_at DESC""",
         u=user["id"],
     )
 
 
-@router.post("/groups/{g}/archive", status_code=204)
-def archive(g: UUID, db: DB, user: User):
-    u = user["id"]
-    membership(db, g, u, lock=True)
-    db.execute(
-        text("UPDATE groups SET archived_at=clock_timestamp() WHERE id=:g"), {"g": g}
-    )
-    db.execute(
-        text(
-            "UPDATE invites SET revoked_at=clock_timestamp() WHERE group_id=:g AND revoked_at IS NULL"
-        ),
-        {"g": g},
-    )
-    db.execute(
-        text(
-            "UPDATE personal_invites SET status='revoked' WHERE group_id=:g AND status='pending'"
-        ),
-        {"g": g},
-    )
-    audit(db, g, u, "group.archive")
-
-
-@router.post("/groups/{g}/restore", status_code=204)
-def restore(g: UUID, db: DB, user: User):
-    u = user["id"]
-    if not one(
+def require_delete_owner(db, g, u, *, lock=False):
+    # Include previously archived tables, which regular membership lookup hides.
+    member = one(
         db,
-        """SELECT id FROM groups WHERE id=:g AND archived_at IS NOT NULL FOR NO KEY UPDATE""",
-        g=g,
-    ):
-        missing()
-    if not one(
-        db,
-        """SELECT m.user_id FROM memberships m JOIN users u ON u.id=m.user_id
-         WHERE m.group_id=:g AND m.user_id=:u AND m.status='active'
-         AND u.disabled_at IS NULL FOR SHARE OF m,u""",
+        """SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
+        WHERE m.group_id=:g AND m.user_id=:u AND m.status='active'
+          AND u.disabled_at IS NULL"""
+        + (" FOR SHARE OF m,u" if lock else ""),
         g=g,
         u=u,
-    ):
+    )
+    if not member:
         missing()
-    db.execute(text("UPDATE groups SET archived_at=NULL WHERE id=:g"), {"g": g})
-    audit(db, g, u, "group.restore")
+    if member.role != "owner":
+        forbidden()
+
+
+@router.delete("/groups/{g}", status_code=204)
+def delete_group(g: UUID, db: DB, user: User):
+    # Check before taking locks, then recheck in case ownership changed.
+    require_delete_owner(db, g, user["id"])
+    # Draws and audio finalization lock the occasion first. Include legacy
+    # occasions in stable order, then serialize with departures and invitations.
+    db.execute(
+        text("SELECT id FROM events WHERE group_id=:g ORDER BY id FOR UPDATE"),
+        {"g": g},
+    ).all()
+    if not one(db, "SELECT id FROM groups WHERE id=:g FOR UPDATE", g=g):
+        missing()
+    require_delete_owner(db, g, user["id"], lock=True)
+
+    # Delete whole events before memberships. Their triggers preserve received
+    # fortunes and queue object deletion while cascades clear draws and jobs.
+    for table in ("audit_log", "events", "personal_invites", "invites", "memberships"):
+        db.execute(text(f"DELETE FROM {table} WHERE group_id=:g"), {"g": g})
+    db.execute(text("DELETE FROM groups WHERE id=:g"), {"g": g})
 
 
 @router.get("/groups/{g}", response_model=Group)
@@ -371,6 +368,78 @@ def check_voice(db, voice):
         fail(422, "invalid_voice", "Избери от списъка кой да чете късметите.")
 
 
+@router.post("/catalog/suggestion", response_model=CatalogPreview)
+def suggest_fortune(data: SuggestionRequest, db: DB, user: User):
+    limit(db, f"catalog:{user['id']}", 240, 60)
+    choice = one(
+        db,
+        """SELECT id AS builtin_id,display_text FROM builtin_fortunes
+        WHERE active AND NOT (id=ANY(CAST(:skip AS uuid[])))
+        ORDER BY random() LIMIT 1""",
+        skip=data.exclude,
+    )
+    if not choice:
+        fail(
+            409,
+            "catalog_shortage",
+            "Няма други късмети в каталога. Напиши свой късмет.",
+        )
+    return choice
+
+
+def insert_initial_fortunes(db, data: NewTable, group_id, event_id, author):
+    # Re-read trusted catalog contents in the creation transaction. A preview
+    # never confers attribution or permission to supply the catalog text.
+    ids = [f.builtin_id for f in data.fortunes if isinstance(f, CatalogPick)]
+    catalog = (
+        {
+            row.id: row
+            for row in rows(
+                db,
+                """SELECT id,display_text,spoken_text,normalized_key
+        FROM builtin_fortunes WHERE active AND id=ANY(:ids) FOR SHARE""",
+                ids=ids,
+            )
+        }
+        if ids
+        else {}
+    )
+    seen = set()
+    entries = []
+    for number, item in enumerate(data.fortunes, 1):
+        if isinstance(item, CatalogPick):
+            record = catalog.get(item.builtin_id)
+            if not record:
+                fail(
+                    422,
+                    "invalid_builtin",
+                    f"Късмет №{number} вече не е в каталога. Избери друг.",
+                )
+            values = dict(
+                display=record.display_text,
+                spoken=record.spoken_text,
+                key=record.normalized_key,
+            )
+            source = dict(author=None, builtin=record.id)
+        else:
+            values = manual_values(item, data.audio_mode)
+            source = dict(author=author, builtin=None)
+        if values["key"] in seen:
+            fail(
+                409,
+                "duplicate",
+                f"Късмет №{number} се повтаря. Промени го или го премахни.",
+            )
+        seen.add(values["key"])
+        entries.append(dict(g=group_id, e=event_id, **values, **source))
+    db.execute(
+        text("""INSERT INTO fortunes
+        (group_id,event_id,author_id,builtin_id,display_text,spoken_text,normalized_key)
+        VALUES(:g,:e,:author,:builtin,:display,:spoken,:key)"""),
+        entries,
+    )
+
+
 @router.post("/groups", status_code=201, response_model=NewGroup)
 def create_group(data: NewTable, db: DB, user: User):
     u = user["id"]
@@ -381,28 +450,45 @@ def create_group(data: NewTable, db: DB, user: User):
     deadline = end_of_day(data.ends_on)
     if deadline <= db.scalar(text("SELECT clock_timestamp()")):
         fail(422, "invalid_end", "Избери днешна или бъдеща дата.")
+    settings = data.model_dump(exclude={"fortunes"})
     g = one(
         db,
         """INSERT INTO groups(name,kind,default_voice_id)
         VALUES(:name,:kind,:default_voice_id)
         RETURNING id""",
-        **data.model_dump(),
+        **settings,
     ).id
     db.execute(
         text("INSERT INTO memberships(group_id,user_id,role) VALUES(:g,:u,'owner')"),
         {"g": g, "u": u},
     )
-    db.execute(
+    event_id = db.scalar(
         text("""INSERT INTO events(group_id,created_by,title,target_count,voice_id,model_revision,status,ends_at,audio_mode,writer_mode)
-        VALUES(:g,:u,:name,1,:default_voice_id,'unprepared','collecting',:deadline,:audio_mode,:writer_mode)"""),
-        dict(g=g, u=u, deadline=deadline, **data.model_dump()),
+        VALUES(:g,:u,:name,:size,:default_voice_id,'unprepared','collecting',:deadline,:audio_mode,:writer_mode) RETURNING id"""),
+        dict(g=g, u=u, size=max(1, len(data.fortunes)), deadline=deadline, **settings),
     )
+    if data.fortunes:
+        insert_initial_fortunes(db, data, g, event_id, u)
     code = issue(db, g, u)
     return {**get_group(g, db, user), "code": code.code}
 
 
 @router.patch("/groups/{g}", response_model=Group)
 def update_group(g: UUID, data: EditSettings, db: DB, user: User):
+    if data.name:
+        # Same lock order as deletion. Check access before taking an event lock.
+        if not one(
+            db,
+            """SELECT user_id FROM memberships WHERE group_id=:g AND user_id=:u AND status='active'""",
+            g=g,
+            u=user["id"],
+        ):
+            missing()
+        one(
+            db,
+            "SELECT id FROM events WHERE group_id=:g AND NOT legacy_extra FOR UPDATE",
+            g=g,
+        )
     membership(db, g, user["id"], lock=True)
     db.execute(
         text(
