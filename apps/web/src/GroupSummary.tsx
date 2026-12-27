@@ -62,7 +62,7 @@ export function GroupSummary({ group: g }: { group: Group }) {
         </span>
         <Role role={g.role} label={g.role_label} />
       </div>
-      <h2>{g.name}</h2>
+      <h3>{g.name}</h3>
       {event ? (
         <div className="featured-event">
           <Pastry total={event.total} remaining={event.remaining} />
@@ -101,39 +101,70 @@ export function GroupSummary({ group: g }: { group: Group }) {
   );
 }
 type Count = components["schemas"]["DrawCount"];
-export function GroupCounts({ base }: { base: string }) {
-  const events = useData<components["schemas"]["Event"][]>(base + "/events");
-  const visible = events.data?.filter((e) =>
+type Occasion = components["schemas"]["Event"];
+export function GroupCounts({
+  base,
+  events,
+}: {
+  base: string;
+  events: Occasion[];
+}) {
+  const [choice, select] = useState("");
+  const visible = events.filter((e) =>
     ["open", "scheduled", "closed"].includes(e.status),
   );
-  const [choice, select] = useState("");
-  const event = visible?.some((e) => e.id === choice) ? choice : "";
-  const counts = useData<Count[]>(
-    base + "/counts" + (event ? "?event_id=" + event : ""),
-    5000,
-  );
+  const event =
+    visible.find((e) => e.id === choice) ??
+    visible.find((e) => e.status === "open") ??
+    visible[0];
+  if (!event) return null;
   return (
     <section className="card stack counts">
       <h2>
         <UsersRound />
         Кой колко парчета е изял?
       </h2>
-      {!!visible?.length && (
+      {visible.length > 1 ? (
         <label>
-          Покажи за
-          <select value={event} onChange={(e) => select(e.target.value)}>
-            <option value="">Всички поводи</option>
+          Баница
+          <select value={event.id} onChange={(e) => select(e.target.value)}>
             {visible.map((e) => (
               <option key={e.id} value={e.id}>
-                {e.title}
+                {e.title} ·{" "}
+                {e.status === "closed"
+                  ? "Приключила"
+                  : e.status === "open"
+                    ? "На трапезата"
+                    : "Насрочена"}
+                {e.starts_at &&
+                  " · " +
+                    new Date(e.starts_at).toLocaleString("bg-BG", {
+                      dateStyle: "short",
+                      timeStyle: "short",
+                      timeZone: "Europe/Sofia",
+                    })}
               </option>
             ))}
           </select>
         </label>
+      ) : (
+        <p>{event.title}</p>
       )}
+      <PortionCounts base={base} event={event} />
+    </section>
+  );
+}
+
+function PortionCounts({ base, event }: { base: string; event: Occasion }) {
+  const counts = useData<Count[]>(
+    base + "/counts?event_id=" + event.id,
+    event.read_only ? undefined : 5000,
+  );
+  return (
+    <>
       <Feedback error={counts.error} busy={counts.isPending} />
       {counts.data && (
-        <table>
+        <table aria-label={"Парчета от „" + event.title + "“"}>
           <thead>
             <tr>
               <th scope="col">На трапезата</th>
@@ -154,6 +185,6 @@ export function GroupCounts({ base }: { base: string }) {
           </tbody>
         </table>
       )}
-    </section>
+    </>
   );
 }

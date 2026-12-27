@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { LogOut } from "lucide-react";
+import { LogOut, Trash2 } from "lucide-react";
 import { PasswordField } from "./PasswordField";
 import { Avatar, AvatarPicker } from "./Avatar";
 import { api, client, useAction } from "./api";
@@ -130,14 +130,14 @@ function Security({ username }: { username?: string }) {
       <div className="entry">
         <button
           type="button"
-          className="quiet text-red-800"
+          className="delete-account"
           disabled={logout.isPending}
           onClick={() => {
             remove.reset();
             setDeleting(true);
           }}
         >
-          Изтрий акаунта
+          <Trash2 /> Изтрий акаунта
         </button>
       </div>
       {deleting && (
@@ -172,7 +172,9 @@ function Security({ username }: { username?: string }) {
               autoComplete="current-password"
             />
             <Feedback error={remove.error} />
-            <button disabled={remove.isPending}>Изтрий окончателно</button>
+            <button className="delete-account" disabled={remove.isPending}>
+              Изтрий окончателно
+            </button>
             <button
               className="quiet"
               type="button"

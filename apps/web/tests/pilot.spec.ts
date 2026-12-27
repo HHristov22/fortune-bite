@@ -231,6 +231,10 @@ test("three independent members", async ({ browser }) => {
   await expect(
     h.getByRole("row").filter({ hasText: friend }),
   ).not.toContainText("Кирилов");
+  await expect(
+    h.getByRole("table", { name: "Парчета от „Нова година“" }),
+  ).toBeVisible();
+  await expect(h.getByText("Всички поводи")).toHaveCount(0);
   await snap(h, "group-counts");
   await m.goto(manage);
   await button(m, "Добави късмети").click();
@@ -270,6 +274,10 @@ test("three independent members", async ({ browser }) => {
   await h.goto("/groups");
   await expect(h.getByRole("link", { name: /Приятели.*Гост/ })).toBeVisible();
   await expect(h.getByRole("link", { name: /Гост.*Христови/ })).toBeVisible();
+  for (const action of ["Сложи трапеза", "Седни на трапезата"]) {
+    await expect(link(h, action).locator(".table-art")).toBeVisible();
+  }
+  await expect(h.getByRole("heading", { name: "Моите трапези" })).toBeVisible();
   await snap(h, "two-groups");
   await logout(h);
   await expect(link(h, "Вход")).toBeVisible();

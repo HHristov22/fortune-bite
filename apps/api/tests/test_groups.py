@@ -431,7 +431,10 @@ def test_active_group_counts_and_reentry(family, depart):
         outsider.post("/invitations/" + invitation["id"] + "/accept").status_code == 409
     )
     assert member.get(path).status_code == 404
+    with core.engine.begin() as conn:
+        conn.execute(text("UPDATE groups SET name='Нов кръг' WHERE id=:g"), params)
     history = member.get("/history").json()
+    assert history[0]["group_name"] == "Трапеза"
     assert len(history) == 1 and history[0]["display_text"] == "Успех"
     assert not history[0]["accessible"] and history[0]["audio_url"] is None
     assert member.get(scoped).status_code == 404
@@ -440,6 +443,7 @@ def test_active_group_counts_and_reentry(family, depart):
     code = owner.post(path + "/codes", json={}).json()["code"]
     assert member.post("/groups/join", json={"code": code}).is_success
     assert member.get(path).json()["role"] == "member"
+    assert member.get("/history").json()[0]["group_name"] == "Нов кръг"
     assert outsider.get("/invitations").json() == []
     assert sorted(r["draw_count"] for r in member.get(scoped).json()) == [0, 0, 1]
     with core.engine.connect() as conn:

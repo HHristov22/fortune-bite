@@ -18,7 +18,7 @@ import {
 import { api, useData, useAction } from "./api";
 import { Back, Clipboard, Feedback, Modal } from "./ui";
 
-import { kinds, Role, GroupSummary, GroupCounts } from "./GroupSummary";
+import { kinds, Role, GroupSummary } from "./GroupSummary";
 const QRCodeSVG = lazy(() =>
   import("qrcode.react").then((m) => ({ default: m.QRCodeSVG })),
 );
@@ -41,14 +41,17 @@ export function Dashboard() {
   );
   return (
     <>
-      {groups.data && <TableActions first={!groups.data.length} />}
+      <TableActions />
       <Feedback busy={groups.isPending} error={groups.error} />
       {!!groups.data?.length && (
-        <div className="group-grid">
-          {groups.data.map((g) => (
-            <GroupSummary key={g.id} group={g} />
-          ))}
-        </div>
+        <section className="stack">
+          <h2>Моите трапези</h2>
+          <div className="group-grid">
+            {groups.data.map((g) => (
+              <GroupSummary key={g.id} group={g} />
+            ))}
+          </div>
+        </section>
       )}
       <Feedback error={archives.error || restore.error} />
       {!!archives.data?.length && (
@@ -557,7 +560,6 @@ export function GroupPage({ manage = false }: { manage?: boolean }) {
         </div>
       </div>
       <EventList base={base} host={host} />
-      <GroupCounts base={base} />
       {!host && <LeaveTable base={base} name={g.name} />}
     </>
   );

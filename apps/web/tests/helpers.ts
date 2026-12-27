@@ -61,7 +61,7 @@ export async function account(p: Page, identity: string | string[]) {
   if (!names) {
     await button(p, "Влез").click();
     await expect(
-      p.getByRole("heading", { name: /^(Хайде на трапезата!|Моите трапези)$/ }),
+      p.getByRole("heading", { name: "Хайде на трапезата!", level: 1 }),
     ).toBeVisible();
     return currentUser(p);
   }
@@ -79,7 +79,7 @@ export async function account(p: Page, identity: string | string[]) {
   await button(p, "Създай акаунт").click();
   await expect(p.getByText(/Запомни името си за вход/)).toBeVisible();
   await expect(
-    p.getByRole("heading", { name: /^(Хайде на трапезата!|Моите трапези)$/ }),
+    p.getByRole("heading", { name: "Хайде на трапезата!", level: 1 }),
   ).toBeVisible();
   return currentUser(p);
 }

@@ -120,11 +120,11 @@ test("account, sign out, new session", async ({ page: p, browserName }) => {
   await p.getByLabel("Парола", { exact: true }).fill("abcdefgh");
   await button(p, "Влез").click();
   await expect(
-    p.getByRole("heading", { name: /^(Хайде на трапезата!|Моите трапези)$/ }),
+    p.getByRole("heading", { name: "Хайде на трапезата!", level: 1 }),
   ).toBeVisible();
   await p.reload();
   await expect(
-    p.getByRole("heading", { name: /^(Хайде на трапезата!|Моите трапези)$/ }),
+    p.getByRole("heading", { name: "Хайде на трапезата!", level: 1 }),
   ).toBeVisible();
   const cookies = await p.context().cookies();
   const session = cookies.find((cookie) => cookie.name === "session");
@@ -180,7 +180,10 @@ test("recover password, sign out everywhere and close account", async ({
   await button(p, "Влез").click();
   await menu(p);
   await link(p, "Моят профил").click();
-  await button(p, "Изтрий акаунта").click();
+  const remove = button(p, "Изтрий акаунта");
+  await expect(remove).toHaveCSS("background-color", "rgb(181, 31, 52)");
+  await snap(p, "security-action");
+  await remove.click();
   await p.getByLabel("Текуща парола").fill(replacement);
   await button(p, "Изтрий окончателно").click();
   await expect(link(p, "Вход")).toBeVisible();

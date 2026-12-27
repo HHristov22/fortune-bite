@@ -4,7 +4,7 @@ import { AudioNotice, usePreparation, Recording } from "./Voice";
 import { Draw } from "./Draw";
 import { lazy, Suspense, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Pastry } from "./GroupSummary";
+import { GroupCounts, Pastry } from "./GroupSummary";
 import {
   Plus,
   PencilLine,
@@ -114,6 +114,9 @@ export function EventList({ base, host }: { base: string; host: boolean }) {
             <EventCard key={e.id} event={e} host={host} />
           ))}
         </>
+      )}
+      {events.data && (
+        <GroupCounts key={base} base={base} events={events.data} />
       )}
     </>
   );
@@ -646,7 +649,16 @@ function Controls({ event: e }: { event: Management }) {
           <button
             className="secondary"
             onClick={() => {
-              if (confirm("Да прибера ли баницата за всички?"))
+              const warning =
+                e.audio_mode === "required"
+                  ? " Записите ще бъдат изтрити."
+                  : "";
+              if (
+                confirm(
+                  "Да прибера ли баницата за всички? След това никой няма да може да взема парчета." +
+                    warning,
+                )
+              )
                 action.mutate({ path: "close" });
             }}
           >

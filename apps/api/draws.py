@@ -126,7 +126,9 @@ def history(
             text("""
     SELECT p.draw_id,p.event_id,coalesce(f.display_text,p.archived_text) AS display_text,
       p.source,p.drawn_at,a.username AS author_username,
-      coalesce(e.title,o.title) AS title, coalesce(g.name,o.legacy_group_name,'Трапеза') AS group_name,
+      coalesce(e.title,o.title) AS title,
+      coalesce(CASE WHEN m.user_id IS NOT NULL THEN g.name END,
+               o.legacy_group_name,'Трапеза') AS group_name,
       (g.archived_at IS NULL AND m.user_id IS NOT NULL AND d.id IS NOT NULL
        AND coalesce(e.purge_after,e.ends_at+interval '2160 hours','infinity')>clock_timestamp()) AS accessible,
       CASE WHEN g.archived_at IS NULL AND m.user_id IS NOT NULL AND d.id IS NOT NULL

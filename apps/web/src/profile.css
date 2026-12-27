@@ -20,3 +20,11 @@
   background: #eef7ef;
   border-radius: 1rem;
 }
+
+button.delete-account {
+  background: #b51f34;
+  color: white;
+}
+button.delete-account:hover {
+  background: #92162b;
+}

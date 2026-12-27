@@ -14,6 +14,7 @@ from sqlalchemy import text
 from catalog import canonical
 from core import DB, User, fail, limit
 from groups import (
+    OCCASION_ORDER,
     Input,
     Name,
     Voice,
@@ -252,9 +253,9 @@ def list_events(g: UUID, db: DB, user: User):
     return rows(
         db,
         EVENT
-        + """WHERE e.group_id=:g AND (e.status NOT IN ('closed','scheduled','open')
+        + f"""WHERE e.group_id=:g AND (e.status NOT IN ('closed','scheduled','open')
         OR coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp())
-        ORDER BY e.created_at DESC""",
+        ORDER BY {OCCASION_ORDER}""",
         g=g,
         u=u,
     )

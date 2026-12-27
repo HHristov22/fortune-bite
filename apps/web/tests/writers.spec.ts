@@ -94,23 +94,28 @@ test("a late guest can draw in review mode without approval", async ({
   await button(host, "Сложи трапеза").click();
   const code = await host.locator("dialog strong").innerText();
   await button(host, "Готово").click();
-  await link(host, "Нова баница").click();
-  await host.getByLabel("За какъв повод?").fill("Отворена баница");
-  await host.getByLabel("Как да поднесем късметите?").selectOption("text_only");
-  await expect(host.getByLabel("Как да добавяме късмети?")).toHaveValue(
-    "review",
-  );
-  await expect(host.getByText(/Кой тегли/)).toHaveCount(0);
-  await expect(host.getByRole("checkbox")).toHaveCount(0);
-  const edit = host.waitForRequest(
-    (req) => req.method() === "POST" && req.url().endsWith("/events"),
-  );
-  await button(host, "Започни да събираш късмети").click();
-  expect((await edit).postDataJSON()).not.toHaveProperty("participant_ids");
-  await button(host, "Добави 1 от каталога").click();
-  await expect(host.getByText("Добавени късмети · 1")).toBeVisible();
-  await button(host, "Подготви баницата").click();
-  await button(host, "Поднеси сега").click();
+  async function serve(title: string, members: number) {
+    await link(host, "Нова баница").click();
+    await host.getByLabel("За какъв повод?").fill(title);
+    await host
+      .getByLabel("Как да поднесем късметите?")
+      .selectOption("text_only");
+    await expect(host.getByLabel("Как да добавяме късмети?")).toHaveValue(
+      "review",
+    );
+    await expect(host.getByText(/Кой тегли/)).toHaveCount(0);
+    await expect(host.getByRole("checkbox")).toHaveCount(0);
+    const edit = host.waitForRequest(
+      (req) => req.method() === "POST" && req.url().endsWith("/events"),
+    );
+    await button(host, "Започни да събираш късмети").click();
+    expect((await edit).postDataJSON()).not.toHaveProperty("participant_ids");
+    await button(host, `Добави ${members} от каталога`).click();
+    await expect(host.getByText(`Добавени късмети · ${members}`)).toBeVisible();
+    await button(host, "Подготви баницата").click();
+    await button(host, "Поднеси сега").click();
+  }
+  await serve("Отворена баница", 1);
   await expect(host.getByText("Опитаха баницата · 0 от 1")).toBeVisible();
   await guest.bringToFront();
   await account(guest, ["Яна", "Петрова", "Николова"]);
@@ -136,12 +141,41 @@ test("a late guest can draw in review mode without approval", async ({
     host.getByRole("heading", { name: "Минали празници" }),
   ).toBeVisible();
   await expect(button(host, "Стани от трапезата")).toHaveCount(0);
+  await serve("Втора баница", 2);
+  await expect(host.getByText("Опитаха баницата · 0 от 2")).toBeVisible();
   await guest.bringToFront();
   await guest.reload();
   await expect(guest.locator("blockquote")).toHaveText(fortune);
   await expect(button(guest, "Вземи си парче")).toHaveCount(0);
   await snap(guest, "archive");
   await link(guest, "Към трапезата").click();
+  const choice = guest.getByRole("combobox", { name: "Баница", exact: true });
+  await expect(choice.locator("option")).toHaveCount(2);
+  const portions = guest
+    .getByRole("row")
+    .filter({ hasText: "Яна Николова" })
+    .getByRole("cell");
+  await expect(portions).toHaveText("0");
+  await choice.selectOption({ index: 1 });
+  await expect(portions).toHaveText("1");
+  await choice.selectOption({ index: 0 });
+  await expect(portions).toHaveText("0");
+  await button(guest, "Стани от трапезата").click();
+  const dialog = guest.getByRole("dialog");
+  const close = dialog.getByRole("button", { name: "Затвори" });
+  for (const width of [360, 390, 768, 1024, 1440]) {
+    await guest.setViewportSize({ width, height: 840 });
+    await expect(close).toBeVisible();
+    await guest.evaluate(() => document.fonts.ready);
+    const frame = (await dialog.boundingBox())!;
+    const icon = (await close.boundingBox())!;
+    expect(frame.x + frame.width - icon.x - icon.width).toBeLessThan(32);
+    expect(icon.y - frame.y).toBeLessThan(32);
+    expect(icon.width).toBeGreaterThanOrEqual(44);
+    await snap(guest, "leave-" + width);
+  }
+  await close.click();
+  await expect(dialog).toHaveCount(0);
   await button(guest, "Стани от трапезата").click();
   await button(guest, "Оставам").click();
   await button(guest, "Стани от трапезата").click();

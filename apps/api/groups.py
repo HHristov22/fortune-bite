@@ -227,6 +227,12 @@ INBOX = """SELECT p.id,p.group_id,g.name AS group_name,s.username AS invited_by,
     JOIN users s ON s.id=p.invited_by
     WHERE p.user_id=:u AND p.status='pending' AND p.expires_at>clock_timestamp()
     AND g.archived_at IS NULL AND m.status='active' AND s.disabled_at IS NULL"""
+# Show the same occasion on the dashboard, table and default portion counter.
+OCCASION_ORDER = """CASE
+    WHEN e.status IN ('open','scheduled') AND e.ends_at>now() AND e.starts_at<=now() THEN 0
+    WHEN e.status='scheduled' AND e.starts_at>now() THEN 1
+    ELSE 2 END,
+    abs(extract(epoch from coalesce(e.starts_at,e.created_at)-now())),e.id"""
 MY_GROUPS = f"""SELECT g.id,g.name,g.kind,
     g.default_voice_id,m.role,{ROLE_LABEL_SQL},
     (SELECT json_build_object('id',e.id,'title',e.title,'starts_at',e.starts_at,
@@ -236,7 +242,7 @@ MY_GROUPS = f"""SELECT g.id,g.name,g.kind,
      CROSS JOIN LATERAL ({STOCK_SQL}) s
      WHERE e.group_id=g.id AND e.status IN ('open','scheduled') AND e.ends_at>now()
        AND e.starts_at IS NOT NULL
-     ORDER BY (e.starts_at>now()),abs(extract(epoch from e.starts_at-now())),e.id LIMIT 1
+     ORDER BY {OCCASION_ORDER} LIMIT 1
     ) AS nearest_event
     FROM groups g JOIN memberships m ON m.group_id=g.id JOIN users u ON u.id=m.user_id
     WHERE m.user_id=:u AND m.status='active' AND u.disabled_at IS NULL AND g.archived_at IS NULL"""
@@ -317,24 +323,29 @@ COUNTABLE = """e.group_id=:g AND e.status IN ('open','scheduled','closed')
 @router.get("/groups/{g}/counts", response_model=list[DrawCount])
 def draw_counts(g: UUID, db: DB, user: User, event_id: UUID | None = None):
     membership(db, g, user["id"])
-    params = dict(g=g, event=event_id)
-    if event_id and not one(
-        db, f"SELECT e.id FROM events e WHERE e.id=:event AND {COUNTABLE}", **params
-    ):
+    # Resolve one occasion even for clients that omit the selector.
+    occasion = one(
+        db,
+        f"""SELECT e.id FROM events e WHERE {COUNTABLE}
+        AND (CAST(:event AS uuid) IS NULL OR e.id=:event)
+        ORDER BY {OCCASION_ORDER} LIMIT 1""",
+        g=g,
+        event=event_id,
+    )
+    if event_id and not occasion:
         missing()
     return rows(
         db,
-        f"""SELECT u.username,u.first_name,u.last_name,u.avatar_id,coalesce(t.draw_count,0) AS draw_count
+        """SELECT u.username,u.first_name,u.last_name,u.avatar_id,coalesce(t.draw_count,0) AS draw_count
         FROM memberships m JOIN users u ON u.id=m.user_id
         LEFT JOIN (
             SELECT d.user_id,count(*) AS draw_count FROM draws d
-            JOIN events e ON e.id=d.event_id
-            WHERE {COUNTABLE} AND (CAST(:event AS uuid) IS NULL OR e.id=:event)
-            GROUP BY d.user_id
+            WHERE d.event_id=:event GROUP BY d.user_id
         ) t ON t.user_id=m.user_id
         WHERE m.group_id=:g AND m.status='active' AND u.disabled_at IS NULL
         ORDER BY u.username""",
-        **params,
+        g=g,
+        event=occasion.id if occasion else None,
     )
 
 

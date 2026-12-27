@@ -329,7 +329,7 @@ body:has(.workspace dialog[open]) {
   background: #e2f1e4;
   color: #136044;
 }
-.group-summary h2 {
+.group-summary h3 {
   font-size: clamp(1.6rem, 2.5vw, 1.85rem);
 }
 .featured-event {
@@ -373,7 +373,7 @@ body:has(.workspace dialog[open]) {
   color: var(--muted);
 }
 
-.first-table {
+.table-actions {
   display: grid;
   gap: 1.55rem;
 }
@@ -484,7 +484,7 @@ body:has(.workspace dialog[open]) {
 }
 
 @media (max-width: 40rem) {
-  .first-table {
+  .table-actions {
     gap: 1.2rem;
   }
   .table-choice {
@@ -507,12 +507,6 @@ body:has(.workspace dialog[open]) {
   }
   .table-choices {
     grid-auto-rows: 1fr;
-    grid-template-columns: 1fr;
-  }
-}
-@media (max-width: 26rem) {
-  .workspace .table-actions {
-    display: grid;
     grid-template-columns: 1fr;
   }
 }

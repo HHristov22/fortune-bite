@@ -515,6 +515,62 @@ def test_builtin_result_and_expiry(party):
     assert len(check(host.get("/history"))) == 1
 
 
+def test_counts_isolate_occasions_and_tables_even_with_identical_names(party):
+    clients, users, table, first = party
+    host = clients["maria"]
+    other = check(host.post("/groups", json={"name": "Христови"}), 201)
+    second_table = "/groups/" + other["id"]
+    check(clients["hristo"].post("/groups/join", json={"code": other["code"]}))
+
+    def new_event(base):
+        return (
+            "/events/"
+            + check(host.post(base + "/events", json={"title": "Нова година"}), 201)[
+                "id"
+            ]
+        )
+
+    def serve(base, path, pieces):
+        start((clients, users, base, path))
+        check(action(host, path, "fill-builtin", count=pieces))
+        check(action(host, path, "prepare"))
+        check(action(host, path, "publish", mode="now"))
+        for _ in range(pieces):
+            check(
+                clients["hristo"].post(
+                    path + "/draw", json={"request_id": str(uuid4())}
+                ),
+                201,
+            )
+
+    def counts(base, path=None):
+        suffix = "?event_id=" + path.split("/")[-1] if path else ""
+        return clients["hristo"].get(base + "/counts" + suffix)
+
+    second = new_event(table)
+    serve(table, second, 1)
+    serve(table, first, 2)
+    # The older draft was served last. All three views must agree.
+    assert check(host.get(table))["nearest_event"]["id"] == first.split("/")[-1]
+    assert check(host.get(table + "/events"))[0]["id"] == first.split("/")[-1]
+    assert sum(row["draw_count"] for row in check(counts(table))) == 2
+    check(action(host, first, "close"))
+    third = new_event(second_table)
+    serve(second_table, third, 3)
+    for base, path, expected in [
+        (table, first, 2),
+        (table, second, 1),
+        (table, None, 1),
+        (second_table, None, 3),
+    ]:
+        assert sum(row["draw_count"] for row in check(counts(base, path))) == expected
+    assert (
+        counts(table, third).status_code
+        == counts(second_table, first).status_code
+        == 404
+    )
+
+
 def test_replenishment_and_group_privacy(party):
     clients, _, group, path = party
     host = start(party)

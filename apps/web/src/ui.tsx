@@ -74,8 +74,15 @@ export function Modal({
     return () => dialog.close();
   }, []);
   return (
-    <dialog aria-label={title} ref={ref} onCancel={onClose}>
-      <div className="row spread">
+    <dialog
+      aria-label={title}
+      ref={ref}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+    >
+      <div className="dialog-heading">
         <h2>{title}</h2>
         <button
           className="quiet"
