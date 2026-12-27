@@ -17,6 +17,25 @@ export async function snap(p: Page, name: string) {
     ),
   ).toBeLessThanOrEqual(1);
 }
+export async function tableCode(p: Page, screenshot?: string) {
+  await button(p, "Покани гости").click();
+  await button(p, "Генерирай код").click();
+  const dialog = p.getByRole("dialog", {
+    name: "Код за трапезата",
+    exact: true,
+  });
+  await expect(
+    dialog.getByRole("img", { name: "QR код за трапезата" }),
+  ).toBeVisible();
+  await expect(dialog.getByText("Поканата е активна 24 часа.")).toBeVisible();
+  const code = await dialog.locator("strong").innerText();
+  if (screenshot) await snap(p, screenshot);
+  await dialog.getByRole("button", { name: "Готово" }).click();
+  await expect(dialog).toHaveCount(0);
+  await p.keyboard.press("Escape");
+  await expect(p.getByRole("dialog")).toHaveCount(0);
+  return code;
+}
 export async function menu(p: Page) {
   if (await button(p, "Меню").isVisible()) await button(p, "Меню").click();
   return p.getByRole("navigation", { name: "Меню" });

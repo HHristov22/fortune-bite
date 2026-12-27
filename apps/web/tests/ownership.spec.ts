@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { account, button, link } from "./helpers";
+import { tableCode, account, button, link } from "./helpers";
 
 test("the remaining guest takes over when the owner leaves", async ({
   browser,
@@ -17,15 +17,36 @@ test("the remaining guest takes over when the owner leaves", async ({
   await button(host, "Сложи трапеза").click();
   await expect(button(host, "Покани гости")).toBeVisible();
   await expect(host.getByRole("dialog")).toHaveCount(0);
-  await button(host, "Код за трапезата").click();
-  const code = await host.locator("dialog strong").innerText();
-  await button(host, "Готово").click();
+  const actions = host.locator(".page-title .page-actions > :is(button, a)");
+  const ownerActions = ["Покани гости", "Настройки"];
+  await expect(actions).toHaveText(ownerActions);
+  const code = await tableCode(host);
+  await expect(actions).toHaveText(ownerActions);
+  await host.reload();
+  await expect(actions).toHaveText(ownerActions);
+  const codeLists: string[] = [];
+  host.on("request", (req) => {
+    if (
+      req.method() === "GET" &&
+      new URL(req.url()).pathname.endsWith("/codes")
+    )
+      codeLists.push(req.url());
+  });
+  await link(host, "Настройки").click();
+  await expect(button(host, "Запази името")).toBeVisible();
+  await expect(host.getByText(/Активни кодове/)).toHaveCount(0);
+  expect(codeLists).toHaveLength(0);
+  await link(host, "Приятели").click();
+  await expect(actions).toHaveText(ownerActions);
   await link(guest, "Седни на трапезата").click();
   await guest.getByLabel("Код за трапезата").fill(code);
   await button(guest, "Седни на трапезата").click();
   await expect(
     guest.locator(".group-meta").getByText("Гостенка", { exact: true }),
   ).toBeVisible();
+  await expect(
+    guest.locator(".page-title .page-actions > :is(button, a)"),
+  ).toHaveText(["Покани гости"]);
   const counts = guest.getByRole("table", { name: "Парчета от „Приятели“" });
   await expect(counts.getByRole("cell")).toHaveText(["0", "0"]);
   await expect(

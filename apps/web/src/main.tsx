@@ -2,14 +2,7 @@ import { PageAnalytics } from "./PageAnalytics";
 import { useActivity } from "./useActivity";
 import { History } from "./Draw";
 import { Manage, EventPage } from "./Events";
-import {
-  type TableCode,
-  Dashboard,
-  Inbox,
-  Join,
-  SettingsForm,
-  GroupPage,
-} from "./Groups";
+import { Dashboard, Inbox, Join, SettingsForm, GroupPage } from "./Groups";
 import { createRoot } from "react-dom/client";
 import { lazy, Suspense, useEffect, useState } from "react";
 import {
@@ -40,7 +33,6 @@ function endSession() {
 }
 function App() {
   const { pathname } = useLocation();
-  const [issued, setIssued] = useState<TableCode>();
   const [registered, setRegistered] = useState(false);
   // Keep the invitation in memory only, including during sign in or registration.
   const [invitation, setInvitation] = useState(() =>
@@ -67,14 +59,6 @@ function App() {
   });
   useActivity(me?.id);
   const logout = useAction(() => api("/auth/logout", "POST"), endSession);
-  useEffect(() => {
-    if (
-      issued &&
-      (!me ||
-        (pathname !== "/groups/new" && pathname !== "/groups/" + issued.id))
-    )
-      setIssued(undefined);
-  }, [issued, me, pathname]);
   useEffect(() => {
     function restore(ev: PageTransitionEvent) {
       if (ev.persisted) {
@@ -165,10 +149,7 @@ function App() {
                 )
               }
             />
-            <Route
-              path="/groups/new"
-              element={<SettingsForm onCreated={setIssued} />}
-            />
+            <Route path="/groups/new" element={<SettingsForm />} />
             <Route
               path="/groups/join"
               element={
@@ -177,7 +158,7 @@ function App() {
             />
             <Route
               path="/groups/:groupId"
-              element={<GroupPage userId={me.id} issued={issued} />}
+              element={<GroupPage userId={me.id} />}
             />
             <Route
               path="/groups/:groupId/manage"

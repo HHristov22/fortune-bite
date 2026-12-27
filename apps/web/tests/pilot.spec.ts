@@ -1,5 +1,6 @@
 import { test, expect, type Request } from "@playwright/test";
 import {
+  tableCode,
   account,
   button,
   link,
@@ -104,12 +105,7 @@ test("three independent members", async ({ browser }) => {
       default_voice_id: audio ? "yavor" : expect.any(String),
     },
   });
-  await button(m, "Код за трапезата").click();
-  await expect(
-    m.getByRole("img", { name: "QR код за трапезата" }),
-  ).toBeVisible();
-  const code = await m.locator("dialog strong").innerText({ timeout: 5000 });
-  await button(m, "Готово").click();
+  const code = await tableCode(m);
   await link(h, "Седни на трапезата").click();
   await h.getByLabel("Код за трапезата").fill(code);
   await button(h, "Седни на трапезата").click();
@@ -373,11 +369,7 @@ test("three independent members", async ({ browser }) => {
   await expect(y.getByLabel("Кой ще прочете късметите?")).toHaveValue("lora");
   await snap(y, "new-group");
   await button(y, "Сложи трапеза").click();
-  await button(y, "Код за трапезата").click();
-  const otherCode = await y
-    .locator("dialog strong")
-    .innerText({ timeout: 5000 });
-  await button(y, "Готово").click();
+  const otherCode = await tableCode(y);
   await h.goto("/groups/join#" + otherCode);
   await expect(h.getByLabel("Код за трапезата")).toHaveValue(otherCode);
   await expect(h).toHaveURL(/groups\/join$/);
@@ -455,15 +447,7 @@ test("a guest can invite after signing in, only the owner can delete the table",
     .getByLabel("Как да поднесем късметите?")
     .selectOption("text_only");
   await button(owner, "Сложи трапеза").click();
-  await button(owner, "Код за трапезата").click();
-  const code = await owner
-    .locator("dialog strong")
-    .innerText({ timeout: 5000 });
-  await expect(
-    owner.getByRole("img", { name: "QR код за трапезата" }),
-  ).toBeVisible();
-  await snap(owner, "qr-invitation");
-  await button(owner, "Готово").click();
+  const code = await tableCode(owner, "qr-invitation");
   await expect(link(owner, "Настройки")).toBeVisible();
   await guest.bringToFront();
   await guest.goto("/groups/join#" + code);

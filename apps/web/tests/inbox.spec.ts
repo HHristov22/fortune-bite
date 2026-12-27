@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { account, button, link } from "./helpers";
+import { tableCode, account, button, link } from "./helpers";
 
 test("live invitation, reusable 24-hour code and table roles", async ({
   browser,
@@ -38,9 +38,7 @@ test("live invitation, reusable 24-hour code and table roles", async ({
   await button(host, "Сложи трапеза").click();
   await expect(button(host, "Покани гости")).toBeVisible();
   await expect(host.getByRole("dialog")).toHaveCount(0);
-  await button(host, "Код за трапезата").click();
-  await expect(host.getByText("Поканата е активна 24 часа.")).toBeVisible();
-  await button(host, "Готово").click();
+  await tableCode(host);
   const invite = button(host, "Покани гости");
   await invite.focus();
   await host.keyboard.press("Enter");

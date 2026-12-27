@@ -252,10 +252,8 @@ body:has(.workspace dialog[open]) {
 }
 .page-title {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 1rem;
-  flex-wrap: wrap;
   margin-bottom: 0.3rem;
 }
 .page-actions {

@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import {
+  tableCode,
   account,
   button,
   link,
@@ -28,9 +29,7 @@ test("moderated guest suggestions require approval, and open mode adds directly"
   await button(host, "Сложи трапеза").click();
   await expect(button(host, "Покани гости")).toBeVisible();
   await expect(host.getByRole("dialog")).toHaveCount(0);
-  await button(host, "Код за трапезата").click();
-  const code = await host.locator("dialog strong").innerText();
-  await button(host, "Готово").click();
+  const code = await tableCode(host);
   await button(host, "Стани от трапезата").click();
   await expect(link(host, "Към настройките")).toBeVisible();
   await button(host, "Оставам").click();
@@ -167,9 +166,7 @@ test("a late guest can draw in review mode without approval", async ({
   await button(host, "Сложи трапеза").click();
   await expect(button(host, "Покани гости")).toBeVisible();
   await expect(host.getByRole("dialog")).toHaveCount(0);
-  await button(host, "Код за трапезата").click();
-  const code = await host.locator("dialog strong").innerText();
-  await button(host, "Готово").click();
+  const code = await tableCode(host);
   expect((await create).postDataJSON()).not.toHaveProperty("participant_ids");
   const table = host.url();
   await host.goto(table + "/events/new");
@@ -287,9 +284,7 @@ test("a guest can propose an exact catalog text and draw it only after approval"
     "review",
   );
   await button(host, "Сложи трапеза").click();
-  await button(host, "Код за трапезата").click();
-  const code = await host.locator("dialog strong").innerText();
-  await button(host, "Готово").click();
+  const code = await tableCode(host);
   await guest.bringToFront();
   await account(guest, ["Христо", "Кирилов", "Христов"]);
   await link(guest, "Седни на трапезата").click();

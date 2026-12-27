@@ -27,7 +27,6 @@ type ArchivedGroup = components["schemas"]["ArchivedGroup"];
 type Group = components["schemas"]["Group"];
 export type Member = components["schemas"]["Member"];
 type Invite = components["schemas"]["Incoming"];
-type Code = components["schemas"]["CodeInfo"];
 type Joined = components["schemas"]["Joined"];
 export const date = (s: string) =>
   new Date(s).toLocaleString("bg-BG", {
@@ -224,15 +223,7 @@ function Issued({ code, close }: { code: string; close: () => void }) {
     </Modal>
   );
 }
-export type TableCode = { id: string; code: string };
-
-export function SettingsForm({
-  group: g,
-  onCreated,
-}: {
-  group?: Group;
-  onCreated?: (issued: TableCode) => void;
-}) {
+export function SettingsForm({ group: g }: { group?: Group }) {
   const nav = useNavigate();
   const { rules, field } = useWriters({
     is_owner: true,
@@ -256,7 +247,6 @@ export function SettingsForm({
         default_voice_id: form.get("voice_id") ?? "lora",
       },
     );
-    onCreated?.({ id: created.id, code: created.code });
     nav("/groups/" + created.id, { replace: true });
   });
   return (
@@ -460,51 +450,6 @@ function Codes({ base }: { base: string }) {
   );
 }
 
-function ActiveCodes({ base, name }: { base: string; name: string }) {
-  const path = base + "/codes";
-  const codes = useData<Code[]>(path);
-  const revoke = useAction((id: string) => api(path + "/" + id, "DELETE"));
-  const active = codes.data?.filter(
-    (c) => Date.parse(c.expires_at) > Date.now(),
-  );
-  if (!active?.length && !codes.error && !revoke.error) return null;
-  return (
-    <section className="card stack">
-      <Feedback error={codes.error || revoke.error} />
-      {!!active?.length && (
-        <details>
-          <summary className="cursor-pointer font-bold">
-            Активни кодове ({active.length})
-          </summary>
-          {active.map((c) => (
-            <div className="entry" key={c.id}>
-              <div className="row spread">
-                <span>
-                  От @{c.created_by} · до {date(c.expires_at)}
-                </span>
-                <button
-                  className="quiet"
-                  disabled={revoke.isPending}
-                  onClick={() => {
-                    if (
-                      confirm(
-                        `Да отменя ли кода от @${c.created_by} за „${name}“? Никой няма да може да го използва отново.`,
-                      )
-                    )
-                      revoke.mutate(c.id);
-                  }}
-                >
-                  Отмени
-                </button>
-              </div>
-            </div>
-          ))}
-        </details>
-      )}
-    </section>
-  );
-}
-
 function DeleteTable({ group }: { group: Pick<Group, "id" | "name"> }) {
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
@@ -566,13 +511,10 @@ function DeleteTable({ group }: { group: Pick<Group, "id" | "name"> }) {
 export function GroupPage({
   manage = false,
   userId,
-  issued,
 }: {
   manage?: boolean;
   userId: string;
-  issued?: TableCode;
 }) {
-  const [showCode, setShowCode] = useState(false);
   const base = "/groups/" + useParams().groupId;
   const { data: g, error } = useData<Group>(base, 15000);
   if (!g || error)
@@ -592,7 +534,6 @@ export function GroupPage({
         <div className="columns">
           <div className="stack">
             <SettingsForm group={g} />
-            <ActiveCodes base={base} name={g.name} />
             {host && <DeleteTable group={g} />}
           </div>
           <div className="stack">
@@ -614,21 +555,6 @@ export function GroupPage({
         </div>
         <div className="page-actions">
           <Inviter base={base} />
-          {issued?.id === g.id && (
-            <>
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => setShowCode(true)}
-              >
-                <QrCode />
-                Код за трапезата
-              </button>
-              {showCode && (
-                <Issued code={issued.code} close={() => setShowCode(false)} />
-              )}
-            </>
-          )}
           {host && (
             <Link className="btn secondary" to={base + "/manage"}>
               <Settings />
