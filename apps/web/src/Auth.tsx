@@ -53,6 +53,7 @@ export function Auth({
     getValues,
   } = useForm<z.infer<typeof schema>>({ resolver: zodResolver(schema) });
   const [error, setError] = useState<Error>();
+  const [pending, setPending] = useState<Challenge>();
   const [conflict, setConflict] = useState("");
   const [released, setReleased] = useState(false);
   const [recover, setRecover] = useState<"email" | "legacy">();
@@ -63,11 +64,13 @@ export function Auth({
   const { state } = useLocation();
   const trigger = state?.trigger;
   const fromHome = trigger === "login" || trigger === "register";
-  const title = recover
-    ? "Забравена парола"
-    : signup
-      ? "Създай акаунт"
-      : "Вход";
+  const title = pending
+    ? "Потвърди имейла си"
+    : recover
+      ? "Забравена парола"
+      : signup
+        ? "Създай акаунт"
+        : "Вход";
   function dismiss() {
     if (fromHome) nav(-1);
     else nav("/", { replace: true });
@@ -88,7 +91,7 @@ export function Auth({
     popup
       .querySelector<HTMLInputElement>("input")
       ?.focus({ preventScroll: true });
-  }, [recover]);
+  }, [recover, pending]);
   function beginRequest() {
     request.current?.abort();
     request.current = new AbortController();
@@ -113,13 +116,19 @@ export function Auth({
       return;
     }
     try {
-      await api(
-        signup ? "/auth/register" : "/auth/login",
-        "POST",
-        signup ? { ...data, avatar_id: avatarId } : data,
-        beginRequest(),
-      );
-      if (signup) onCreated?.();
+      if (signup) {
+        const { password: _password, ...details } = data;
+        setPending(
+          await api<Challenge>(
+            "/auth/register/start",
+            "POST",
+            { ...details, avatar_id: avatarId },
+            beginRequest(),
+          ),
+        );
+        return;
+      }
+      await api("/auth/login", "POST", data, beginRequest());
       await client.invalidateQueries({ queryKey: ["/me"] });
     } catch (e) {
       if (signup && e instanceof ApiError && e.status === 409 && data.email)
@@ -129,7 +138,7 @@ export function Auth({
   });
   return (
     <dialog
-      className={"auth" + (signup ? " signup" : "")}
+      className={"auth" + (signup && !pending ? " signup" : "")}
       aria-labelledby="auth-title"
       ref={dialog}
       onCancel={(event) => {
@@ -161,7 +170,31 @@ export function Auth({
           <X />
         </button>
       </div>
-      {recover === "email" ? (
+      {pending ? (
+        <RegistrationCode
+          email={getValues("email")!}
+          challenge={pending}
+          back={() => setPending(undefined)}
+          resend={submit}
+          busy={isSubmitting}
+          resendError={error}
+          verify={async (code) => {
+            await api(
+              "/auth/register",
+              "POST",
+              {
+                ...getValues(),
+                avatar_id: avatarId,
+                challenge_id: pending.challenge_id,
+                code,
+              },
+              beginRequest(),
+            );
+            onCreated?.();
+            await client.invalidateQueries({ queryKey: ["/me"] });
+          }}
+        />
+      ) : recover === "email" ? (
         <Recovery
           byKey={() => setRecover("legacy")}
           initial={getValues("identifier")}
@@ -320,6 +353,96 @@ export function Auth({
         </form>
       )}
     </dialog>
+  );
+}
+
+function RegistrationCode({
+  email,
+  challenge,
+  verify,
+  back,
+  resend,
+  busy,
+  resendError,
+}: {
+  email: string;
+  challenge: Challenge;
+  verify: (code: string) => Promise<void>;
+  back: () => void;
+  resend: () => Promise<void>;
+  busy: boolean;
+  resendError?: Error;
+}) {
+  const [wait, setWait] = useState(challenge.retry_after);
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<Error>();
+  useEffect(() => setWait(challenge.retry_after), [challenge]);
+  useEffect(() => {
+    if (!wait) return;
+    const id = setTimeout(() => setWait(wait - 1), 1000);
+    return () => clearTimeout(id);
+  }, [wait]);
+  const disabled = busy || checking;
+  return (
+    <form
+      key="signup-code"
+      className="stack card"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (disabled) return;
+        setChecking(true);
+        setError(undefined);
+        try {
+          await verify(String(new FormData(event.currentTarget).get("code")));
+        } catch (e) {
+          setError(e as Error);
+        } finally {
+          setChecking(false);
+        }
+      }}
+    >
+      <p>
+        Изпратихме шестцифрен код на <strong>{email}</strong>. Въведи го до{" "}
+        {Math.ceil(challenge.expires_in / 60)} минути, за да завършиш
+        регистрацията.
+      </p>
+      <label key={challenge.challenge_id}>
+        Код от имейла
+        <input
+          className="signup-code"
+          name="code"
+          autoComplete="one-time-code"
+          inputMode="numeric"
+          pattern="[0-9]{6}"
+          maxLength={6}
+          required
+          autoFocus
+        />
+      </label>
+      <Feedback error={error ?? resendError} />
+      <button disabled={disabled}>
+        {checking ? "Проверка…" : "Потвърди и влез"}
+      </button>
+      <button
+        type="button"
+        className="quiet"
+        disabled={disabled || wait > 0}
+        onClick={() => {
+          setError(undefined);
+          void resend();
+        }}
+      >
+        Изпрати отново {wait > 0 && "(" + wait + ")"}
+      </button>
+      <button
+        type="button"
+        className="quiet"
+        disabled={disabled}
+        onClick={back}
+      >
+        Обратно към регистрацията
+      </button>
+    </form>
   );
 }
 

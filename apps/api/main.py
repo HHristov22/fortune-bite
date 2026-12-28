@@ -33,7 +33,7 @@ from core import (
     local,
 )
 
-SUPPORTED_REVISIONS = {"0024"}
+SUPPORTED_REVISIONS = {"0025"}
 
 app = FastAPI(
     title="FortuneBite",

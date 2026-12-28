@@ -63,10 +63,9 @@ export async function account(p: Page, identity: string | string[]) {
       "Фамилия",
     ].entries())
       await p.getByLabel(label).fill(names[i]);
+  const email = randomUUID() + "@example.test";
   if (names) {
-    await p
-      .getByLabel("Имейл", { exact: true })
-      .fill(randomUUID() + "@example.test");
+    await p.getByLabel("Имейл", { exact: true }).fill(email);
     await p
       .getByLabel("Пол", { exact: true })
       .selectOption(["Яна", "Мария"].includes(names[0]) ? "female" : "male");
@@ -96,6 +95,11 @@ export async function account(p: Page, identity: string | string[]) {
     })
     .check();
   await button(p, "Създай акаунт").click();
+  await expect(p.getByLabel("Код от имейла")).toBeVisible();
+  await p
+    .getByLabel("Код от имейла")
+    .fill(await mailboxCode(p, email, "Код за регистрация"));
+  await button(p, "Потвърди и влез").click();
   await expect(p.getByText(/Запомни името си за вход/)).toBeVisible();
   await expect(
     p.getByRole("heading", { name: "Хайде на трапезата!", level: 1 }),
@@ -136,4 +140,29 @@ export async function chooseFortunes(page: Page, ...texts: string[]) {
     await expect(
       page.locator(".entry").filter({ hasText: text }),
     ).toContainText("От FortuneBite");
+}
+
+export async function mailboxCode(p: Page, address: string, subject: string) {
+  const host =
+    process.env.E2E_DOCKER === "1" ? "host.docker.internal" : "127.0.0.1";
+  let code: string | undefined;
+  await expect
+    .poll(async () => {
+      const response = await p.request.get(
+        `http://${host}:8025/api/v1/messages`,
+      );
+      const { messages } = await response.json();
+      const message = messages.find(
+        (m: { To: { Address: string }[]; Subject: string }) =>
+          m.To[0].Address === address && m.Subject.includes(subject),
+      );
+      if (!message) return false;
+      const letter = await p.request.get(
+        `http://${host}:8025/api/v1/message/${message.ID}`,
+      );
+      code = (await letter.json()).Text.match(/\b[0-9]{6}\b/)?.[0];
+      return Boolean(code);
+    })
+    .toBe(true);
+  return code!;
 }

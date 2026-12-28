@@ -47,7 +47,9 @@ flowchart LR
 | `/me/email/verify` | POST |
 | `/auth/email-release/start` | POST |
 | `/auth/email-release/verify` | POST |
+| `/auth/register/start` | POST |
 | `/auth/register` | POST |
+| `/feedback` | POST |
 | `/auth/login` | POST |
 | `/me/profile` | PATCH |
 | `/me/recovery-key` | POST |

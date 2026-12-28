@@ -223,3 +223,19 @@ def test_feedback_resend_idempotency(gmail, monkeypatch):
         for request in send.call_args_list:
             assert request.kwargs["headers"]["Idempotency-Key"] == "FB-TEST-sender"
             assert request.kwargs["json"]["to"] == ["member@example.test"]
+
+
+def test_official_gmail_sender_can_receive_feedback(gmail, monkeypatch):
+    import feedback
+
+    monkeypatch.setattr(feedback, "local", False)
+    monkeypatch.setenv("FEEDBACK_TO_EMAIL", core.env["GMAIL_USER"])
+    assert feedback.owner_address() == core.env["GMAIL_USER"]
+
+
+def test_registration_letter():
+    letter = code_letter("019823", PERSON, purpose="register")
+    assert "регистрация" in letter.subject and "019823" not in letter.subject
+    for body in [letter.text, letter.html]:
+        assert "Христо" in body and "019823" in body and "10 минути" in body
+        assert "Моят профил" not in body and "регистрацията" in body

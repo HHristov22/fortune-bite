@@ -48,24 +48,43 @@ def check_letter(message, avatar_id):
         assert "споделяй" not in letter[version]
 
 
-def register_account(*, legacy=False):
+def start_signup(c, email):
+    response = c.post(base + "/auth/register/start", json={**names, "email": email})
+    assert response.status_code == 202 and "set-cookie" not in response.headers
+    messages = httpx.get(
+        "http://127.0.0.1:8025/api/v1/messages?limit=100", trust_env=False
+    ).json()["messages"]
+    message = next(
+        m
+        for m in messages
+        if m["To"][0]["Address"] == email and "Код за регистрация" in m["Subject"]
+    )
+    return {
+        "challenge_id": response.json()["challenge_id"],
+        "code": re.search(r"\b[0-9]{6}\b", message["Snippet"])[0],
+    }
+
+
+def register_account(*, unverified=False):
     c = client()
     email = f"{uuid4()}@example.test"
+    otp = start_signup(c, email)
     result = c.post(
-        base + "/auth/register", json={**names, "email": email, "password": password}
+        base + "/auth/register",
+        json={**names, "email": email, "password": password, **otp},
     )
     assert result.status_code == 201
     c.headers["X-CSRF-Token"] = c.cookies["csrf"]
     profile = c.get(base + "/me").json()
     assert result.json() == {"username": profile["username"]}
-    assert profile["email"] == email and not profile["email_verified"]
+    assert profile["email"] == email and profile["email_verified"]
     assert profile["gender"] == "male"
-    if legacy:
-        # Simulate a verified account enrolled before username-only signup.
-        profile["email_verified"] = True
+    if unverified:
+        # Legacy fixture for profiles created before mandatory registration codes.
+        profile["email_verified"] = False
         with engine.begin() as conn:
             conn.execute(
-                text("UPDATE users SET email_verified=true WHERE id=:id"), profile
+                text("UPDATE users SET email_verified=false WHERE id=:id"), profile
             )
     return c, profile
 
@@ -81,19 +100,23 @@ def login(c, identifier, pwd=password):
     )
 
 
-def test_direct_authentication_without_code(monkeypatch):
+def test_registration_requires_code_but_login_stays_direct(monkeypatch):
     from unittest.mock import Mock
 
     import auth
 
     mail = Mock(side_effect=AssertionError("Should not send mail"))
-    monkeypatch.setattr(auth, "send_code", mail)
     monkeypatch.setattr(auth, "configured", lambda: False)
     c = client()
     assert c.get(base + "/me").status_code == 401
     assert c.get(base + "/ready").status_code == 200
     url = base + "/auth/register"
-    data = {**names, "password": password}
+    data = {
+        **names,
+        "password": password,
+        "challenge_id": str(uuid4()),
+        "code": "456789",
+    }
     assert (
         c.post(url, headers={"Origin": "https://wrong.test"}, json=data).status_code
         == 403
@@ -102,7 +125,7 @@ def test_direct_authentication_without_code(monkeypatch):
         {"email": "broken"},
         {"gender": "invalid"},
         {"email_verified": True},
-        {"code": "123456"},
+        {"code": "invalid"},
         {"username": "abc1234"},
         {"password": "short"},
     ]:
@@ -112,9 +135,13 @@ def test_direct_authentication_without_code(monkeypatch):
             c.post(url, json={k: v for k, v in data.items() if k != key}).status_code
             == 422
         )
-    for action in ("register/start", "register/verify", "login/start", "login/verify"):
+    assert c.post(url, json={**names, "password": password}).status_code == 422
+    assert c.post(url + "/start", json=names).status_code == 503
+    monkeypatch.undo()
+    for action in ("register/verify", "login/start", "login/verify"):
         assert c.post(base + "/auth/" + action, json={}).status_code == 404
     c, profile = register_account()
+    monkeypatch.setattr(auth, "deliver", mail)
     try:
         handle = profile["username"]
         assert re.fullmatch("hrh[0-9]{4}", handle)
@@ -160,8 +187,8 @@ def test_legacy_login_with_verified_email_or_handle(monkeypatch):
 
     mail = Mock(side_effect=AssertionError("Login must not send email"))
     monkeypatch.setattr(auth, "send_code", mail)
+    _, profile = register_account()
     monkeypatch.setattr(auth, "configured", lambda: False)
-    _, profile = register_account(legacy=True)
     email, handle = profile["email"], profile["username"]
     try:
         for identifier in (f"  {email.upper()}  ", "@" + handle, handle):
@@ -190,7 +217,7 @@ def test_legacy_login_with_verified_email_or_handle(monkeypatch):
 
 
 def test_login_rate_limit_is_shared_between_email_and_username():
-    _, profile = register_account(legacy=True)
+    _, profile = register_account()
     visitor = client()
     try:
         for identifier in (profile["email"].upper(), "@" + profile["username"]) * 5:
@@ -203,7 +230,7 @@ def test_login_rate_limit_is_shared_between_email_and_username():
 
 def test_email_reset_expired_and_locked():
     for expired in [True, False]:
-        c, profile = register_account(legacy=True)
+        c, profile = register_account()
         try:
             email = profile["email"]
             visitor = client()
@@ -346,7 +373,7 @@ def test_sliding_168_hours_per_device_then_direct_login():
 
 
 def test_null_password_is_not_a_valid_login():
-    c, profile = register_account(legacy=True)
+    c, profile = register_account()
     try:
         with engine.begin() as conn:
             conn.execute(
@@ -406,7 +433,7 @@ def test_avatar_required_at_signup_and_protected_profile_change():
 
 
 def test_recovery_key_rotation_race_and_session_revocation():
-    c, profile = register_account()
+    c, profile = register_account(unverified=True)
     key_url = base + "/me/recovery-key"
     recover = base + "/auth/recover"
     try:
@@ -465,7 +492,7 @@ def test_recovery_key_rotation_race_and_session_revocation():
 
 
 def test_reset_password_scope_and_session_revocation():
-    c, profile = register_account(legacy=True)
+    c, profile = register_account()
     assert (
         c.post(base + "/me/recovery-key", json={"password": password}).status_code
         == 409
@@ -534,7 +561,7 @@ def test_reset_password_scope_and_session_revocation():
 
 
 def test_delete_account_ownership_and_author_privacy():
-    c, profile = register_account()
+    c, profile = register_account(unverified=True)
     u = {"u": profile["id"], "email": profile["email"]}
     copy = client()
     copy.cookies.update(c.cookies)
@@ -665,7 +692,7 @@ def test_delete_account_ownership_and_author_privacy():
 def test_recovery_mail_error_remains_private_and_revokes_code(monkeypatch):
     import auth
 
-    c, profile = register_account(legacy=True)
+    c, profile = register_account()
 
     def offline(*args):
         raise OSError("mail offline")
@@ -714,7 +741,7 @@ def request_reset(visitor, email):
 
 
 def test_first_reset_proves_mailbox_and_rotates_credentials_once():
-    owner, profile = register_account()
+    owner, profile = register_account(unverified=True)
     second = client()
     visitor = client()
     url = base + "/auth/reset/verify"
@@ -775,7 +802,7 @@ def test_first_reset_proves_mailbox_and_rotates_credentials_once():
 
 
 def test_releasing_unconfirmed_address_cancels_pending_password_reset():
-    owner, profile = register_account()
+    owner, profile = register_account(unverified=True)
     visitor = client()
     email = profile["email"]
     try:
@@ -798,7 +825,7 @@ def test_releasing_unconfirmed_address_cancels_pending_password_reset():
 
 
 def test_old_mailbox_code_cannot_reset_after_address_changes():
-    owner, profile = register_account()
+    owner, profile = register_account(unverified=True)
     visitor = client()
     try:
         otp = request_reset(visitor, profile["email"])
@@ -820,13 +847,13 @@ def test_old_mailbox_code_cannot_reset_after_address_changes():
 
 
 def test_email_is_unique_and_confirmation_is_purpose_bound():
-    c, profile = register_account()
-    other, second = register_account()
+    c, profile = register_account(unverified=True)
+    other, second = register_account(unverified=True)
     email = profile["email"]
     try:
         again = client().post(
-            base + "/auth/register",
-            json={**names, "email": email.upper(), "password": password},
+            base + "/auth/register/start",
+            json={**names, "email": email.upper()},
         )
         assert again.status_code == 409
         assert (
@@ -871,7 +898,7 @@ def test_email_is_unique_and_confirmation_is_purpose_bound():
 
 
 def test_update_gender_and_correct_email_requires_password():
-    c, profile = register_account()
+    c, profile = register_account(unverified=True)
     try:
         url = base + "/me/profile"
         change = {
@@ -952,7 +979,7 @@ def request_release(visitor, email):
 
 
 def test_mailbox_release_is_separate_from_login_reset_and_confirmation():
-    original, profile = register_account()
+    original, profile = register_account(unverified=True)
     visitor = client()
     email = profile["email"]
     url = base + "/auth/email-release"
@@ -987,15 +1014,21 @@ def test_mailbox_release_is_separate_from_login_reset_and_confirmation():
         assert before == {**profile, "email": None, "has_recovery_key": True}
         assert login(client(), profile["username"]).status_code == 200
         assert login(client(), email).status_code == 401
+        with engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM rate_limits WHERE key=:key"),
+                {"key": digest("register:" + email)},
+            )
+        otp = start_signup(visitor, email)
         assert (
             visitor.post(
                 base + "/auth/register",
-                json={**names, "email": email, "password": "new-account"},
+                json={**names, "email": email, "password": "new-account", **otp},
             ).status_code
             == 201
         )
         new = visitor.get(base + "/me").json()
-        assert new["id"] != profile["id"] and not new["email_verified"]
+        assert new["id"] != profile["id"] and new["email_verified"]
         assert login(client(), email, "new-account").status_code == 200
         assert login(client(), email).status_code == 401
         assert original.patch(
@@ -1013,7 +1046,7 @@ def test_mailbox_release_is_separate_from_login_reset_and_confirmation():
 
 
 def test_confirming_mailbox_cancels_pending_release():
-    owner, profile = register_account()
+    owner, profile = register_account(unverified=True)
     visitor = client()
     email = profile["email"]
     try:
@@ -1043,7 +1076,7 @@ def test_confirming_mailbox_cancels_pending_release():
 
 
 def test_mailbox_release_rejects_repeated_wrong_codes():
-    owner, profile = register_account()
+    owner, profile = register_account(unverified=True)
     visitor = client()
     try:
         body = request_release(visitor, profile["email"])
@@ -1058,7 +1091,7 @@ def test_mailbox_release_rejects_repeated_wrong_codes():
 
 
 def test_replacing_address_revokes_release_even_if_restored():
-    owner, profile = register_account()
+    owner, profile = register_account(unverified=True)
     visitor = client()
     try:
         body = request_release(visitor, profile["email"])
@@ -1082,8 +1115,8 @@ def test_verified_and_unknown_addresses_get_neutral_release_response(monkeypatch
     import auth
 
     send = Mock()
+    owner, profile = register_account()
     monkeypatch.setattr(auth, "deliver", send)
-    owner, profile = register_account(legacy=True)
     try:
         for address in [profile["email"], f"{uuid4()}@example.test"]:
             response = client().post(
@@ -1100,3 +1133,93 @@ def test_verified_and_unknown_addresses_get_neutral_release_response(monkeypatch
         assert owner.get(base + "/me").json() == profile
     finally:
         remove_fixture(profile)
+
+
+def test_signup_mailbox_required_before_account_or_session():
+    c = client()
+    email = f"{uuid4()}@example.test"
+    url = base + "/auth/register"
+    body = {**names, "email": email, "password": password}
+    otp = start_signup(c, email)
+    assert c.get(base + "/me").status_code == 401
+    assert login(client(), email).status_code == 401
+    assert c.post(url, json=body).status_code == 422
+    assert c.post(url + "/start", json={**names, "email": email}).status_code == 429
+    assert (
+        c.post(url, json={**body, **otp, "email": "other@example.test"}).status_code
+        == 422
+    )
+    assert (
+        c.post(
+            base + "/auth/reset/verify", json={**otp, "password": password}
+        ).status_code
+        == 422
+    )
+    with engine.connect() as conn:
+        assert not conn.scalar(text("select 1 from users where email=:email"), body)
+    with ThreadPoolExecutor(2) as pool:
+        results = list(
+            pool.map(lambda _: client().post(url, json={**body, **otp}), range(2))
+        )
+    assert sorted(r.status_code for r in results) == [201, 422]
+    assert sum("set-cookie" in r.headers for r in results) == 1
+    assert c.post(url, json={**body, **otp}).status_code == 422
+    with engine.begin() as conn:
+        assert conn.scalar(
+            text("select email_verified from users where email=:email"), body
+        )
+        conn.execute(text("delete from users where email=:email"), body)
+
+
+def test_signup_expiration_resend_and_attempt_limit():
+    c = client()
+    url = base + "/auth/register"
+    email = f"{uuid4()}@example.test"
+    body = {**names, "email": email, "password": password}
+    first = start_signup(c, email)
+    with engine.begin() as conn:
+        conn.execute(
+            text("delete from rate_limits where key=:key"),
+            {"key": digest("register:" + email)},
+        )
+    latest = start_signup(c, email)
+    assert c.post(url, json={**body, **first}).status_code == 422
+    wrong = "000000" if latest["code"] != "000000" else "111111"
+    for _ in range(5):
+        assert c.post(url, json={**body, **latest, "code": wrong}).status_code == 422
+    assert c.post(url, json={**body, **latest}).status_code == 422
+    email = f"{uuid4()}@example.test"
+    expired = start_signup(c, email)
+    with engine.begin() as conn:
+        conn.execute(
+            text("""UPDATE otp_challenges SET created_at=now()-interval '11 minutes',
+            expires_at=now()-interval '1 second' WHERE id=:challenge_id"""),
+            expired,
+        )
+    assert c.post(url, json={**body, "email": email, **expired}).status_code == 422
+    assert c.get(base + "/me").status_code == 401
+
+
+def test_signup_failed_delivery_leaves_no_account_or_usable_code(monkeypatch):
+    from unittest.mock import Mock
+
+    import auth
+
+    email = f"{uuid4()}@example.test"
+    monkeypatch.setattr(
+        auth, "deliver", Mock(side_effect=OSError("private smtp error"))
+    )
+    c = client()
+    response = c.post(base + "/auth/register/start", json={**names, "email": email})
+    assert response.status_code == 503 and "private smtp error" not in response.text
+    assert "set-cookie" not in response.headers
+    with engine.connect() as conn:
+        assert not conn.scalar(
+            text("select 1 from users where email=:email"), {"email": email}
+        )
+        assert conn.scalar(
+            text(
+                "select revoked_at is not null from otp_challenges where signup_binding=:b"
+            ),
+            {"b": auth.signup_binding(email)},
+        )

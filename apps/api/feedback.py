@@ -82,8 +82,10 @@ def owner_address():
         ).normalized
     except EmailNotValidError:
         return None
-    # The receipt must not reveal the private inbox via its From header.
-    return owner if source.casefold() != owner.casefold() else None
+    # The public Gmail sender doubles as the site's feedback inbox.
+    return (
+        owner if backend == "gmail" or source.casefold() != owner.casefold() else None
+    )
 
 
 @router.post("/feedback", status_code=202)

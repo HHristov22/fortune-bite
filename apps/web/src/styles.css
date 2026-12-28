@@ -482,6 +482,13 @@ body:has(.auth[open]) {
   background: #031d19a3;
   backdrop-filter: blur(5px);
 }
+.auth .signup-code {
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: 0.32em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
 .auth-heading {
   display: flex;
   position: sticky;

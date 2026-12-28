@@ -20,7 +20,7 @@ owner = "feedback@example.test"
 def account(monkeypatch):
     assert local
     monkeypatch.setenv("FEEDBACK_TO_EMAIL", owner)
-    c, me = register_account(legacy=True)
+    c, me = register_account()
     try:
         yield c, me
     finally:
@@ -158,6 +158,12 @@ def test_invalid(account, monkeypatch):
         ],
     ]:
         assert c.post(path, json=data(**payload)).status_code == 422
+    other, profile = register_account(unverified=True)
+    try:
+        assert other.post(path, json=valid).status_code == 403
+    finally:
+        remove_fixture(profile)
+
     with patch("mail_delivery.deliver") as deliver:
         for bad in ["", "bad", feedback.env["SMTP_FROM"]]:
             monkeypatch.setenv("FEEDBACK_TO_EMAIL", bad)
@@ -166,11 +172,6 @@ def test_invalid(account, monkeypatch):
         monkeypatch.delenv("SMTP_HOST")
         assert c.post(path, json=valid).status_code == 503
         deliver.assert_not_called()
-    other, profile = register_account()
-    try:
-        assert other.post(path, json=valid).status_code == 403
-    finally:
-        remove_fixture(profile)
 
 
 @pytest.mark.parametrize("target", ["owner", "sender"])
@@ -299,7 +300,7 @@ def test_scheduled_recovery_uses_protected_route(account, monkeypatch):
 
 def test_account_scoping(account):
     c, _ = account
-    other, profile = register_account(legacy=True)
+    other, profile = register_account()
     try:
         body = data(rating=2)
         with patch("mail_delivery.deliver") as mail:

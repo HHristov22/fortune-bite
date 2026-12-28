@@ -72,7 +72,7 @@ class Details(Address):
     gender: Literal["male", "female"]
 
 
-class Register(Password, Names, Avatar, Details):
+class Signup(Names, Avatar, Details):
     pass
 
 
@@ -83,6 +83,10 @@ class Login(Password):
 class Confirmation(Input):
     challenge_id: UUID
     code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+class Register(Signup, Confirmation, Password):
+    pass
 
 
 class Verify(Confirmation, Password):
@@ -136,13 +140,14 @@ def ip(request):
 
 
 def deliver_code(email, code, cid, recipient: Recipient | None, purpose):
-    # Avoid exposing mail transport latency, delivery failures or recipients
-    # to the anonymous caller. Only this one-time code is revoked on failure.
+    # Reset and release keep a neutral response. Registration can report a
+    # delivery problem before displaying its mandatory code step.
     try:
         if purpose == "reset":
             send_code(email, code, recipient)
         else:
             deliver(email, code_letter(code, recipient, purpose=purpose), local=local)
+        return True
     except (OSError, smtplib.SMTPException, httpx.HTTPError, RuntimeError, KeyError):
         logging.getLogger("uvicorn.error").warning("code_delivery_failed")
         with engine.begin() as conn:
@@ -150,6 +155,7 @@ def deliver_code(email, code, cid, recipient: Recipient | None, purpose):
                 text("UPDATE otp_challenges SET revoked_at=now() WHERE id=:cid"),
                 {"cid": cid},
             )
+        return False
 
 
 def revoke_codes(db, uid, *, releasing=None):
@@ -367,22 +373,90 @@ def release_verify(data: ReleaseAddress, request: Request, response: Response, d
     )
 
 
+def email_taken():
+    fail(
+        409,
+        "email",
+        "Този имейл вече се използва. Влез в профила си или избери друг имейл.",
+    )
+
+
 def email_conflict(exc):
     if (
         getattr(exc.orig, "sqlstate", None) == "23505"
         and exc.orig.diag.constraint_name == "users_email_key"
     ):
-        fail(
-            409,
-            "email",
-            "Този имейл вече се използва. Влез в профила си или избери друг имейл.",
-        )
+        email_taken()
     raise exc
+
+
+def signup_binding(email):
+    return hmac.digest(env["OTP_PEPPER"].encode(), f"signup:{email}".encode(), "sha256")
+
+
+@router.post("/auth/register/start", status_code=202)
+def register_start(data: Signup, request: Request, db: DB) -> Challenge:
+    if not configured():
+        fail(
+            503,
+            "mail_unavailable",
+            "В момента не можем да изпратим код за регистрация.",
+        )
+    limit(db, "register-ip:" + ip(request), 60, 600)
+    if db.scalar(select(Account.id).where(Account.email == data.email)):
+        email_taken()
+    db.commit()
+    limit(db, "register-hour:" + data.email, 10, 3600)
+    limit(db, "register:" + data.email, 1, 60)
+    binding = signup_binding(data.email)
+    cid = uuid4()
+    code = f"{secrets.randbelow(1000000):06d}"
+    db.execute(
+        text("""UPDATE otp_challenges SET revoked_at=now()
+        WHERE signup_binding=:binding AND consumed_at IS NULL AND revoked_at IS NULL"""),
+        {"binding": binding},
+    )
+    db.execute(
+        text("""INSERT INTO otp_challenges(id,code_digest,expires_at,signup_binding)
+        VALUES(:cid,:sig,now()+interval '10 minutes',:binding)"""),
+        dict(cid=cid, sig=signature(cid, code, "register"), binding=binding),
+    )
+    db.commit()
+    if not deliver_code(
+        data.email, code, cid, Recipient(data.first_name, data.avatar_id), "register"
+    ):
+        fail(
+            503,
+            "mail_unavailable",
+            "Не успяхме да изпратим кода. Опитай отново след минута.",
+        )
+    return Challenge(challenge_id=cid)
 
 
 @router.post("/auth/register", status_code=201)
 def register(data: Register, request: Request, response: Response, db: DB) -> Identity:
-    limit(db, "register-ip:" + ip(request), 60, 600)
+    if not configured():
+        fail(503, "mail_unavailable", "В момента не можем да потвърдим кода.")
+    limit(db, "register-verify:" + ip(request), 120, 600)
+    params = {"id": data.challenge_id, "binding": signup_binding(data.email)}
+    stored = db.scalar(
+        text("""SELECT code_digest FROM otp_challenges
+        WHERE id=:id AND signup_binding=:binding AND revoked_at IS NULL AND consumed_at IS NULL
+          AND attempts<5 AND expires_at>clock_timestamp() FOR UPDATE"""),
+        params,
+    )
+    if stored is None:
+        invalid_code()
+    if not secrets.compare_digest(
+        stored, signature(data.challenge_id, data.code, "register")
+    ):
+        db.execute(
+            text("UPDATE otp_challenges SET attempts=attempts+1 WHERE id=:id"), params
+        )
+        db.commit()
+        invalid_code()
+    # Account, code consumption and first session must commit together.
+    db.execute(text("UPDATE otp_challenges SET consumed_at=now() WHERE id=:id"), params)
     hashed = hasher.hash(data.password.get_secret_value())
 
     def attempt(username):
@@ -393,6 +467,7 @@ def register(data: Register, request: Request, response: Response, db: DB) -> Id
                     username=username,
                     gender=data.gender,
                     email=data.email,
+                    email_verified=True,
                     password_hash=hashed,
                     first_name=data.first_name,
                     middle_name=data.middle_name,

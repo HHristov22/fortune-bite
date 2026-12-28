@@ -24,21 +24,6 @@ async function messages(page: Page) {
 async function read(page: Page, id: string) {
   return (await page.request.get(mailpit + "message/" + id)).json();
 }
-async function verify(page: Page, email: string) {
-  await page.getByLabel("Текуща парола").fill("abcdefgh");
-  await button(page, "Изпрати код").click();
-  let code = "";
-  await expect
-    .poll(async () => {
-      const otp = (await messages(page)).find((m) => m.To[0].Address === email);
-      if (otp)
-        code = (await read(page, otp.ID)).Text.match(/\b[0-9]{6}\b/)?.[0] ?? "";
-      return code.length;
-    })
-    .toBe(6);
-  await page.getByLabel("Код от имейла").fill(code);
-  await button(page, "Потвърди").click();
-}
 test("feedback drafts, focus and narrow screens", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await account(page, ["Мария", "Петрова", "Христова"]);
@@ -58,6 +43,7 @@ test("feedback drafts, focus and narrow screens", async ({ page }) => {
     dialog.getByText("Коментар за баницата (по желание)"),
   ).toBeVisible();
   await expect(dialog.locator(".fb-face[aria-pressed=true]")).toHaveCount(0);
+  await expect(dialog.locator(".fb-scale")).toBeEmpty();
   await expect(dialog.locator(".fb-face")).toHaveCount(5);
   await expect(
     dialog.getByText(/До собственика|До подателя|Изглед на телефон/),
@@ -87,6 +73,7 @@ test("feedback drafts, focus and narrow screens", async ({ page }) => {
   await snap(page, "feedback-desktop");
   await button(page, "Искам още едно парче!").click();
   await expect(dialog.locator(".fb-face[aria-pressed=true]")).toHaveCount(0);
+  await expect(dialog.locator(".fb-scale")).toBeEmpty();
   await button(page, "Идея").click();
   await expect(field).toBeEmpty();
   await expect(field).toHaveAttribute("rows", "5");
@@ -160,9 +147,7 @@ test("verified feedback reaches both Mailpit recipients only once after lost res
   const note = "Обичам празниците!\n<приятели>";
   await page.locator("#fb-message").fill(note);
   const submit = button(page, "Изпрати мнение");
-  await submit.click();
-  await expect(page.locator("dialog[open]")).toHaveCount(1);
-  await verify(page, email);
+  await expect(page.getByLabel("Текуща парола")).toHaveCount(0);
   await expect(page.locator("#fb-message")).toHaveValue(note);
   const keys: string[] = [];
   let ref = "";
@@ -247,15 +232,13 @@ test("verified feedback reaches both Mailpit recipients only once after lost res
 test("ideas and problems send only the active fields", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await account(page, ["Мария", "Петрова", "Христова"]);
-  const email = (await (await page.request.get("/api/v1/me")).json()).email;
   await menu(page);
   const entry = button(page, "Обратна връзка");
   await entry.click();
   await button(page, "Загоря баницата!").click();
   await button(page, "Идея").click();
   await page.locator("#fb-message").fill("Още празнични герои");
-  await button(page, "Изпрати идея").click();
-  await verify(page, email);
+
   for (const [kind, send, done] of [
     ["idea", "Изпрати идея", "Благодарим за идеята!"],
     ["problem", "Съобщи за проблема", "Благодарим, че ни съобщи!"],

@@ -41,7 +41,7 @@ def code_letter(
     code: str,
     recipient: Recipient | None,
     *,
-    purpose: Literal["reset", "confirm", "release"] = "reset",
+    purpose: Literal["reset", "confirm", "release", "register"] = "reset",
 ) -> Letter:
     name = recipient.first_name if recipient else ""
     subject = "Код за смяна на паролата във FortuneBite"
@@ -55,7 +55,14 @@ def code_letter(
         "Ако заявката не е от теб, пренебрегни писмото. Паролата ти ще остане същата."
     )
 
-    if purpose == "release":
+    if purpose == "register":
+        subject = "Код за регистрация във FortuneBite"
+        heading = "Потвърди имейла си"
+        instruction = (
+            f"{name}, въведи този код във FortuneBite, за да завършиш регистрацията си."
+        )
+        notice = "Ако не си поискал този код, пренебрегни писмото. Без кода няма да създадем профил."
+    elif purpose == "release":
         # A mailbox may belong to a different person. Never send profile data.
         subject = "Освобождаване на имейл във FortuneBite"
         heading = "Освободи имейла си"

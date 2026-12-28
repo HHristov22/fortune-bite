@@ -174,6 +174,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/register/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register Start */
+        post: operations["register_start_api_v1_auth_register_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/register": {
         parameters: {
             query?: never;
@@ -2112,6 +2129,18 @@ export interface components {
         };
         /** Register */
         Register: {
+            /**
+             * Password
+             * Format: password
+             */
+            password: string;
+            /**
+             * Challenge Id
+             * Format: uuid
+             */
+            challenge_id: string;
+            /** Code */
+            code: string;
             /** Email */
             email: string;
             /**
@@ -2127,11 +2156,6 @@ export interface components {
             middle_name: string;
             /** Last Name */
             last_name: string;
-            /**
-             * Password
-             * Format: password
-             */
-            password: string;
         };
         /** ReleaseAddress */
         ReleaseAddress: {
@@ -2204,6 +2228,24 @@ export interface components {
             writer_mode: "review" | "all";
             /** Expected Version */
             expected_version: number;
+        };
+        /** Signup */
+        Signup: {
+            /** Email */
+            email: string;
+            /**
+             * Gender
+             * @enum {string}
+             */
+            gender: "male" | "female";
+            /** Avatar Id */
+            avatar_id: number;
+            /** First Name */
+            first_name: string;
+            /** Middle Name */
+            middle_name: string;
+            /** Last Name */
+            last_name: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -2541,6 +2583,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_start_api_v1_auth_register_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Signup"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Challenge"];
+                };
             };
             /** @description Validation Error */
             422: {

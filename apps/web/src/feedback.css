@@ -47,12 +47,6 @@ dialog.feedback-ui::backdrop {
 .feedback-ui fieldset {
   min-width: 0;
 }
-.feedback-ui .fb-scale {
-  gap: 10px;
-}
-.feedback-ui .fb-scale span:last-child {
-  text-align: right;
-}
 .feedback-ui textarea,
 .feedback-ui select {
   margin: 0;
@@ -326,17 +320,10 @@ dialog.feedback-ui::backdrop {
 }
 .feedback-ui .fb-scale {
   margin: 2px auto 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  max-width: 366px;
-  color: #526960;
-  font: 650 13px/1.4 var(--font-sans);
-}
-.feedback-ui .fb-scale[data-picked="true"] {
-  justify-content: center;
+  min-height: 1.4em;
   color: #0b4b40;
-  font-weight: 800;
+  text-align: center;
+  font: 800 13px/1.4 var(--font-sans);
 }
 .feedback-ui .fb-field {
   display: block;

@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import type { components } from "./api/generated/types";
-import { VerifyEmail } from "./Profile";
 import "./feedback.css";
 
 type Input = components["schemas"]["FeedbackInput"];
@@ -115,15 +114,8 @@ function Ornaments({
           </button>
         ))}
       </div>
-      <div className="fb-scale" aria-live="polite" data-picked={!!rating}>
-        {rating ? (
-          ratings[rating - 1]
-        ) : (
-          <>
-            <span>{ratings[0]}</span>
-            <span>{ratings[4]}</span>
-          </>
-        )}
+      <div className="fb-scale" aria-live="polite">
+        {rating ? ratings[rating - 1] : ""}
       </div>
     </>
   );
@@ -142,7 +134,6 @@ export function FeedbackDialog({ me, open, close }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sent, setSent] = useState("");
-  const [verify, setVerify] = useState(false);
   const submitting = useRef(false);
   const attempts = useRef<Partial<Record<Kind, Input>>>({});
   const dialog = useRef<HTMLDialogElement>(null);
@@ -152,10 +143,8 @@ export function FeedbackDialog({ me, open, close }: Props) {
   useEffect(() => {
     if (!open) {
       setSent("");
-      setVerify(false);
       return;
     }
-    if (verify) return;
     const node = dialog.current!;
     node.showModal();
     const viewport = window.visualViewport;
@@ -172,7 +161,7 @@ export function FeedbackDialog({ me, open, close }: Props) {
       viewport?.removeEventListener("scroll", resize);
       node.close();
     };
-  }, [open, verify]);
+  }, [open]);
   useEffect(() => {
     if (sent && !open) setSent("");
     if (sent && open)
@@ -195,7 +184,7 @@ export function FeedbackDialog({ me, open, close }: Props) {
       return;
     }
     if (!me.email_verified) {
-      setVerify(true);
+      setError("Потвърди имейла си в „Моят профил“, за да изпратиш отзива.");
       return;
     }
     const previous = attempts.current[kind];
@@ -237,7 +226,6 @@ export function FeedbackDialog({ me, open, close }: Props) {
     }
   }
   if (!open) return null;
-  if (verify) return <VerifyEmail me={me} close={() => setVerify(false)} />;
   return createPortal(
     <dialog
       id="fb-feedback-dialog"
