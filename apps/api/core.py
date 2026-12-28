@@ -11,7 +11,7 @@ from sqlalchemy import URL, NullPool, create_engine, make_url, text
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import Session
 
-from mail_delivery import cloud_mail_ready
+from mail_delivery import cloud_mail_ready, local_gmail_enabled
 
 env = os.environ
 cloud = bool(env.get("VERCEL")) and env.get("VERCEL_ENV") != "development"
@@ -160,7 +160,11 @@ def configured(*, require_mail=True):
     ):
         return False
     if local:
-        return not require_mail or env.get("MAIL_BACKEND") == "mailpit"
+        return (
+            not require_mail
+            or env.get("MAIL_BACKEND") == "mailpit"
+            or (local_gmail_enabled() and cloud_mail_ready())
+        )
     return (
         env.get("APP_ENV") in {"preview", "production"}
         and env.get("VERCEL_ENV", env["APP_ENV"]) == env["APP_ENV"]

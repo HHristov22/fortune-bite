@@ -107,6 +107,10 @@ class Challenge(BaseModel):
     retry_after: int = 60
 
 
+class SignupChallenge(Challenge):
+    test_mail: bool
+
+
 class Identity(BaseModel):
     username: str
 
@@ -395,7 +399,7 @@ def signup_binding(email):
 
 
 @router.post("/auth/register/start", status_code=202)
-def register_start(data: Signup, request: Request, db: DB) -> Challenge:
+def register_start(data: Signup, request: Request, db: DB) -> SignupChallenge:
     if not configured():
         fail(
             503,
@@ -430,7 +434,9 @@ def register_start(data: Signup, request: Request, db: DB) -> Challenge:
             "mail_unavailable",
             "Не успяхме да изпратим кода. Опитай отново след минута.",
         )
-    return Challenge(challenge_id=cid)
+    return SignupChallenge(
+        challenge_id=cid, test_mail=local and env.get("MAIL_BACKEND") == "mailpit"
+    )
 
 
 @router.post("/auth/register", status_code=201)

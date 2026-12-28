@@ -19,7 +19,7 @@ trap cleanup EXIT
 (
   cd apps/api
   unset VERCEL VERCEL_ENV DATABASE_URL DATABASE_URL_UNPOOLED
-  export PGHOSTADDR=127.0.0.1 POSTGRES_PORT="${port##*:}" MAIL_BACKEND=mailpit
+  export PGHOSTADDR=127.0.0.1 POSTGRES_PORT="${port##*:}" MAIL_BACKEND=mailpit LOCAL_GMAIL_ENABLED=0 GMAIL_USER= GMAIL_APP_PASSWORD=
   export POSTGRES_DB="$name" APP_ENV=development POSTGRES_HOST=127.0.0.1
   export FEEDBACK_TO_EMAIL=feedback@example.test STORAGE_BACKEND=local AUDIO_DIR="$audio" SMTP_HOST=127.0.0.1
   uv run --locked python -c 'from core import local,engine,env; assert local and engine.url.database==env["POSTGRES_DB"] and engine.url.host=="127.0.0.1"'

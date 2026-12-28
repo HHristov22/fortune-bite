@@ -220,6 +220,7 @@ test("registration needs a valid code and rejects an already verified email", as
   await expect(
     page.getByRole("button", { name: /Изпрати отново/ }),
   ).toBeDisabled();
+  await expect(page.getByText(/само в локалната тестова поща/)).toBeVisible();
   await snap(page, "registration-code");
   const code = await mailboxCode(page, email, "Код за регистрация");
   await field.fill(code === "000000" ? "111111" : "000000");

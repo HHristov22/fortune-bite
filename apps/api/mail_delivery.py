@@ -29,6 +29,16 @@ def gmail_credentials():
     return address.normalized, password
 
 
+def local_gmail_enabled():
+    # QA always sets the backend to Mailpit and disables this switch.
+    return (
+        os.environ.get("APP_ENV") == "development"
+        and os.environ.get("MAIL_BACKEND") == "gmail"
+        and os.environ.get("LOCAL_GMAIL_ENABLED") == "1"
+        and not os.environ.get("FB_ISOLATED_BROWSER")
+    )
+
+
 def cloud_mail_ready():
     if os.environ.get("MAIL_BACKEND") == "gmail":
         return gmail_credentials() is not None
@@ -42,7 +52,7 @@ class DeliveryUnknown(Exception):
 
 
 @contextmanager
-def smtp_session(connection, delivery_key):
+def smtp_session(connection):
     accepted = False
     try:
         with connection as smtp:
@@ -50,8 +60,8 @@ def smtp_session(connection, delivery_key):
             accepted = True
     except OSError:
         # A failed QUIT cannot undo acceptance of DATA. Retrying here would
-        # duplicate feedback. Keep the existing behavior for login codes.
-        if not (delivery_key and accepted):
+        # duplicate feedback or revoke a code that was successfully sent.
+        if not accepted:
             raise
 
 
@@ -124,11 +134,12 @@ def deliver(
         msg["From"] = env["SMTP_FROM"]
         with smtp_session(
             smtplib.SMTP(env["SMTP_HOST"], int(env["SMTP_PORT"]), timeout=5),
-            delivery_key,
         ) as smtp:
             send_smtp(smtp, msg, delivery_key)
         return
-    if not local and backend == "gmail":
+    if backend == "gmail" and (not local or local_gmail_enabled()):
+        if local and email.lower().endswith(".test"):
+            raise RuntimeError("Test addresses require Mailpit")
         credentials = gmail_credentials()
         if credentials is None:
             raise RuntimeError("gmail configuration")
@@ -138,7 +149,6 @@ def deliver(
             smtplib.SMTP_SSL(
                 "smtp.gmail.com", 465, context=ssl.create_default_context(), timeout=6
             ),
-            delivery_key,
         ) as smtp:
             smtp.login(sender, password)
             send_smtp(smtp, msg, delivery_key, from_addr=sender, to_addrs=[email])

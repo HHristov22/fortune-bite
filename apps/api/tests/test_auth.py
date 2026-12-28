@@ -51,6 +51,7 @@ def check_letter(message, avatar_id):
 def start_signup(c, email):
     response = c.post(base + "/auth/register/start", json={**names, "email": email})
     assert response.status_code == 202 and "set-cookie" not in response.headers
+    assert response.json()["test_mail"] is True
     messages = httpx.get(
         "http://127.0.0.1:8025/api/v1/messages?limit=100", trust_env=False
     ).json()["messages"]

@@ -60,7 +60,7 @@ uv run python -m catalog
 uv run uvicorn main:app --no-access-log --port 8000
 ```
 
-В нов терминал от корена изпълни `cd apps/web && npm run dev`. Отвори [FortuneBite](http://localhost:5189), регистрирай адрес от example.test и при „Забравена парола?“ вземи кода от [Mailpit](http://127.0.0.1:8025). [OpenAPI](http://127.0.0.1:8000/api/docs) е достъпен локално. За проверка изпълни от корена
+В нов терминал от корена изпълни `cd apps/web && npm run dev`. Отвори [FortuneBite](http://localhost:5189), регистрирай адрес от example.test и вземи кода от [Mailpit](http://127.0.0.1:8025). Там пристигат и писмата за възстановяване на парола. [Реално изпращане през Gmail](docs/FEEDBACK.md#локално-изпращане-през-gmail) се включва изрично. [OpenAPI](http://127.0.0.1:8000/api/docs) е достъпен локално. За проверка изпълни от корена
 
 ```bash
 scripts/client.sh

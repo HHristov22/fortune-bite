@@ -2247,6 +2247,26 @@ export interface components {
             /** Last Name */
             last_name: string;
         };
+        /** SignupChallenge */
+        SignupChallenge: {
+            /**
+             * Challenge Id
+             * Format: uuid
+             */
+            challenge_id: string;
+            /**
+             * Expires In
+             * @default 600
+             */
+            expires_in: number;
+            /**
+             * Retry After
+             * @default 60
+             */
+            retry_after: number;
+            /** Test Mail */
+            test_mail: boolean;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -2614,7 +2634,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Challenge"];
+                    "application/json": components["schemas"]["SignupChallenge"];
                 };
             };
             /** @description Validation Error */

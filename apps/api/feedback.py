@@ -69,16 +69,16 @@ def owner_address():
         sender = env["MAIL_FROM"]
     try:
         owner = validate_email(
-            env.get("FEEDBACK_TO_EMAIL", "").strip(),
+            env.get("FEEDBACK_TO_EMAIL", sender if backend == "gmail" else "").strip(),
             check_deliverability=False,
             allow_smtputf8=False,
-            test_environment=local,
+            test_environment=local and backend == "mailpit",
         ).normalized
         source = validate_email(
             parseaddr(sender)[1],
             check_deliverability=False,
             allow_smtputf8=False,
-            test_environment=local,
+            test_environment=local and backend == "mailpit",
         ).normalized
     except EmailNotValidError:
         return None
@@ -149,7 +149,7 @@ def submit(
             )
             for audience, email, content in [
                 ("owner", owner, payload),
-                ("sender", user["email"], {"kind": data.kind}),
+                ("sender", user["email"], {}),
             ]
         ],
     )
@@ -195,7 +195,7 @@ def send(job):
     letter = (
         owner_notice(payload, ref, job["created_at"])
         if job["audience"] == "owner"
-        else confirmation(payload["kind"], ref)
+        else confirmation(ref)
     )
     try:
         mail_delivery.deliver(

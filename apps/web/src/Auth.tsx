@@ -39,6 +39,7 @@ const emailInput = (value?: string) => {
   return trimmed.indexOf("@") > 0 ? trimmed : "";
 };
 type Challenge = components["schemas"]["Challenge"];
+type SignupChallenge = components["schemas"]["SignupChallenge"];
 export function Auth({
   signup,
   onCreated,
@@ -53,7 +54,7 @@ export function Auth({
     getValues,
   } = useForm<z.infer<typeof schema>>({ resolver: zodResolver(schema) });
   const [error, setError] = useState<Error>();
-  const [pending, setPending] = useState<Challenge>();
+  const [pending, setPending] = useState<SignupChallenge>();
   const [conflict, setConflict] = useState("");
   const [released, setReleased] = useState(false);
   const [recover, setRecover] = useState<"email" | "legacy">();
@@ -119,7 +120,7 @@ export function Auth({
       if (signup) {
         const { password: _password, ...details } = data;
         setPending(
-          await api<Challenge>(
+          await api<SignupChallenge>(
             "/auth/register/start",
             "POST",
             { ...details, avatar_id: avatarId },
@@ -366,7 +367,7 @@ function RegistrationCode({
   resendError,
 }: {
   email: string;
-  challenge: Challenge;
+  challenge: SignupChallenge;
   verify: (code: string) => Promise<void>;
   back: () => void;
   resend: () => Promise<void>;
@@ -402,9 +403,33 @@ function RegistrationCode({
       }}
     >
       <p>
-        Изпратихме шестцифрен код на <strong>{email}</strong>. Въведи го до{" "}
-        {Math.ceil(challenge.expires_in / 60)} минути, за да завършиш
-        регистрацията.
+        {challenge.test_mail ? (
+          <>
+            Кодът за <strong>{email}</strong> е само в локалната тестова поща
+            {import.meta.env.DEV ? (
+              <>
+                {" "}
+                <a
+                  className="link"
+                  href="http://localhost:8025"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Mailpit
+                </a>
+              </>
+            ) : (
+              " Mailpit"
+            )}
+            .
+          </>
+        ) : (
+          <>
+            Изпратихме шестцифрен код на <strong>{email}</strong>.
+          </>
+        )}{" "}
+        Въведи го до {Math.ceil(challenge.expires_in / 60)} минути, за да
+        завършиш регистрацията.
       </p>
       <label key={challenge.challenge_id}>
         Код от имейла

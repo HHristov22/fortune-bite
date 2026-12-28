@@ -94,6 +94,15 @@ def test_pair(account, payload, subject, word):
     notice, thanks = first.args[1], second.args[1]
     assert notice.subject == f"[FortuneBite] {subject} · {ref}"
     assert word in notice.text and word in notice.html
+    assert thanks.subject == "FortuneBite · Получихме обратната ти връзка"
+    assert "Благодарим ти за обратната връзка!" in thanks.html
+    assert "#ac152b" not in thanks.html
+    if payload.get("kind") == "problem":
+        assert "Сигнал за проблем" in notice.html
+        assert notice.html.count("color:#ac152b") == 2
+        assert "color:#ac152b;font-weight:bold" in notice.html
+    else:
+        assert "#ac152b" not in notice.html
     if "<script>" in payload.get("message", ""):
         assert "&lt;script&gt;" in notice.html and "Страхотно\n<script>" in notice.text
     for letter in (notice, thanks):

@@ -203,7 +203,7 @@ test("verified feedback reaches both Mailpit recipients only once after lost res
     )!.ID,
   );
   expect(owner.Subject).toBe("[FortuneBite] Ново мнение · 5/5 · " + ref);
-  expect(sender.Subject).toBe("FortuneBite · Получихме мнението ти");
+  expect(sender.Subject).toBe("FortuneBite · Получихме обратната ти връзка");
   expect(owner.To.map((x: { Address: string }) => x.Address)).toEqual([
     "feedback@example.test",
   ]);
@@ -224,7 +224,7 @@ test("verified feedback reaches both Mailpit recipients only once after lost res
   expect(JSON.stringify(sender)).not.toContain("feedback@example.test");
   for (const body of [sender.HTML, sender.Text]) {
     expect(body).not.toContain("Обичам");
-    expect(body).toContain("Благодарим ти за мнението!");
+    expect(body).toContain("Благодарим ти за обратната връзка!");
   }
   console.log("Mailpit", ref, "owner and sender, HTML + text verified");
 });
@@ -232,6 +232,7 @@ test("verified feedback reaches both Mailpit recipients only once after lost res
 test("ideas and problems send only the active fields", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await account(page, ["Мария", "Петрова", "Христова"]);
+  const email = (await (await page.request.get("/api/v1/me")).json()).email;
   await menu(page);
   const entry = button(page, "Обратна връзка");
   await entry.click();
@@ -260,6 +261,29 @@ test("ideas and problems send only the active fields", async ({ page }) => {
     await button(page, send).click();
     const res = await response;
     expect(res.status()).toBe(202);
+    const ref = (await res.json()).reference;
+    const topic = kind === "idea" ? "Нова идея" : "Сигнал за проблем";
+    await expect
+      .poll(async () => {
+        const all = await messages(page);
+        const owner = all.find((m) => m.Subject.includes(ref));
+        if (!owner) return false;
+        const notice = await read(page, owner.ID);
+        expect(notice.Subject).toBe("[FortuneBite] " + topic + " · " + ref);
+        expect(notice.HTML.includes("color:#ac152b;font-weight:bold")).toBe(
+          kind === "problem",
+        );
+        for (const m of all.filter(
+          (m) =>
+            m.To[0].Address === email &&
+            m.Subject === "FortuneBite · Получихме обратната ти връзка",
+        )) {
+          const letter = await read(page, m.ID);
+          if (letter.Text.includes(ref)) return letter.HTML.includes(ref);
+        }
+        return false;
+      })
+      .toBe(true);
     expect(Object.keys(res.request().postDataJSON()).sort()).toEqual([
       ...(kind === "problem" ? ["area"] : []),
       "kind",

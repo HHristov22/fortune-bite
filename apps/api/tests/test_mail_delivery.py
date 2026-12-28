@@ -1,3 +1,4 @@
+import re
 import smtplib
 import ssl
 from base64 import b64decode
@@ -128,7 +129,7 @@ def test_cloud_preview_allowlist(gmail, monkeypatch, backend):
                 assert b64decode(image["content"]).startswith(b"\x89PNG")
 
 
-def test_local_environment_never_uses_cloud(gmail):
+def test_local_environment_does_not_inherit_cloud_settings(gmail):
     with pytest.raises(RuntimeError):
         deliver("member@example.test", code_letter("123456", PERSON), local=True)
     gmail.assert_not_called()
@@ -194,7 +195,7 @@ def test_feedback_accepted_before_failed_quit(gmail):
     gmail.return_value.__exit__.side_effect = smtplib.SMTPResponseException(421, b"bye")
     deliver(
         "member@example.test",
-        confirmation("idea", "FB-TEST"),
+        confirmation("FB-TEST"),
         local=False,
         delivery_key="FB-TEST-sender",
     )
@@ -215,7 +216,7 @@ def test_feedback_resend_idempotency(gmail, monkeypatch):
         for _ in range(2):
             deliver(
                 "member@example.test",
-                confirmation("idea", "FB-TEST"),
+                confirmation("FB-TEST"),
                 local=False,
                 delivery_key="FB-TEST-sender",
             )
@@ -239,3 +240,90 @@ def test_registration_letter():
     for body in [letter.text, letter.html]:
         assert "Христо" in body and "019823" in body and "10 минути" in body
         assert "Моят профил" not in body and "регистрацията" in body
+
+
+def test_local_signup_uses_explicit_gmail_sender(monkeypatch):
+    from uuid import uuid4
+
+    from test_auth import base, client, names, password, remove_fixture
+
+    import feedback
+
+    sender = "pilot.sender@gmail.com"
+    recipient = f"{uuid4().hex}@example.com"
+    monkeypatch.setenv("MAIL_BACKEND", "gmail")
+    monkeypatch.setenv("GMAIL_USER", sender)
+    monkeypatch.setenv("GMAIL_APP_PASSWORD", "aaaa bbbb cccc dddd")
+    monkeypatch.delenv("FEEDBACK_TO_EMAIL")
+    monkeypatch.setenv("LOCAL_GMAIL_ENABLED", "0")
+    assert core.local and not core.configured()
+    with (
+        patch("mail_delivery.smtplib.SMTP_SSL") as connect,
+        patch("mail_delivery.smtplib.SMTP") as mailpit,
+    ):
+        monkeypatch.setenv("LOCAL_GMAIL_ENABLED", "1")
+        assert core.configured() and main.status()["mail"] == "configured"
+        assert feedback.owner_address() == sender
+        c = client()
+        res = c.post(base + "/auth/register/start", json={**names, "email": recipient})
+        assert res.status_code == 202
+        assert res.json()["test_mail"] is False
+        assert c.get(base + "/me").status_code == 401
+        smtp = connect.return_value.__enter__.return_value
+        smtp.login.assert_called_once_with(sender, "aaaabbbbccccdddd")
+        smtp.send_message.assert_called_once()
+        msg = smtp.send_message.call_args.args[0]
+        assert msg["From"] == f"FortuneBite <{sender}>"
+        assert msg["To"] == recipient and "регистрация" in msg["Subject"]
+        assert smtp.send_message.call_args.kwargs == {
+            "from_addr": sender,
+            "to_addrs": [recipient],
+        }
+        signup = {
+            **names,
+            "email": recipient,
+            "password": password,
+            "challenge_id": res.json()["challenge_id"],
+            "code": re.search(r"\b[0-9]{6}\b", msg.get_body(("plain",)).get_content())[
+                0
+            ],
+        }
+        assert c.post(base + "/auth/register", json=signup).status_code == 201
+        c.headers["X-CSRF-Token"] = c.cookies["csrf"]
+        me = c.get(base + "/me").json()
+        try:
+            request = {
+                "kind": "problem",
+                "message": "Сигнал",
+                "request_id": str(uuid4()),
+            }
+            monkeypatch.setenv("FEEDBACK_TO_EMAIL", "feedback@example.test")
+            assert c.post(base + "/feedback", json=request).status_code == 503
+            monkeypatch.delenv("FEEDBACK_TO_EMAIL")
+            assert c.post(base + "/feedback", json=request).status_code == 202
+            notice, receipt = smtp.send_message.call_args_list[1:]
+            for call, address in [(notice, sender), (receipt, recipient)]:
+                assert call.args[0]["From"] == f"FortuneBite <{sender}>"
+                assert call.args[0]["To"] == address
+                assert call.kwargs == {"from_addr": sender, "to_addrs": [address]}
+            assert "Сигнал за проблем" in notice.args[0]["Subject"]
+            assert "Получихме обратната ти връзка" in receipt.args[0]["Subject"]
+        finally:
+            remove_fixture(me)
+        mailpit.assert_not_called()
+        connect.reset_mock()
+        monkeypatch.setenv("FB_ISOLATED_BROWSER", "1")
+        assert not core.configured()
+        with pytest.raises(RuntimeError):
+            deliver(recipient, code_letter("012345", PERSON), local=True)
+        connect.assert_not_called()
+
+
+def test_registration_not_revoked_when_quit_fails_after_acceptance(gmail):
+    gmail.return_value.__exit__.side_effect = smtplib.SMTPResponseException(421, b"bye")
+    deliver(
+        "member@example.test",
+        code_letter("012345", PERSON, purpose="register"),
+        local=False,
+    )
+    gmail.return_value.__enter__.return_value.send_message.assert_called_once()

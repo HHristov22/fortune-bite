@@ -175,7 +175,7 @@ def status():
             if not configured()
             else (
                 "test"
-                if local
+                if env.get("MAIL_BACKEND") == "mailpit"
                 or (
                     env.get("MAIL_BACKEND") == "resend"
                     and "onboarding@resend.dev" in env.get("MAIL_FROM", "")
