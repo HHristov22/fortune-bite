@@ -5,10 +5,10 @@ import json
 root = Path(__file__).resolve().parents[1]
 dist = root / "apps/web/dist"
 assert (dist / "index.html").is_file()
-protected = {b"postgresql://", b"postgresql+psycopg://", b"RESEND_API_KEY", b"GMAIL_APP_PASSWORD", b"GMAIL_USER", b"OTP_PEPPER", b"GLASLAB_URL"}
+protected = {b"postgresql://", b"postgresql+psycopg://", b"RESEND_API_KEY", b"GMAIL_APP_PASSWORD", b"GMAIL_USER", b"OTP_PEPPER", b"GLASLAB_URL", b"FEEDBACK_TO_EMAIL"}
 for line in (root / ".env").read_text().splitlines():
     key, _, value = line.partition("=")
-    if key.endswith(("PASSWORD","PEPPER","API_KEY","SECRET_ACCESS_KEY")) and value:
+    if (key.endswith(("PASSWORD","PEPPER","API_KEY","SECRET_ACCESS_KEY")) or key == "FEEDBACK_TO_EMAIL") and value:
         protected.add(value.encode())
 catalog = json.loads((root / "reference/builtin.bg.json").read_text())
 for path in dist.rglob("*"):

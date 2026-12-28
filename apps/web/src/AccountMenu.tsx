@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import {
   History,
+  MessageCircleHeart,
   Mail,
   Menu,
   UserRound,
@@ -10,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { InvitationNotice, useInbox } from "./InvitationNotice";
+import { FeedbackDialog } from "./FeedbackDialog";
 import { Logo } from "./Logo";
 import { Avatar } from "./Avatar";
 import { Feedback } from "./ui";
@@ -27,9 +29,17 @@ export function AccountMenu({ me, signOut, busy, error }: Props) {
   const invitations = useInbox();
   const count = invitations?.length;
   const [open, setOpen] = useState(false);
+  const [feedback, setFeedback] = useState(false);
+  const mobile = useRef(false);
+  const restore = useRef(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const desktop = useRef<HTMLButtonElement>(null);
   const ref = useRef<HTMLDialogElement>(null);
   const location = useLocation();
-  useEffect(() => setOpen(false), [location]);
+  useEffect(() => {
+    setOpen(false);
+    setFeedback(false);
+  }, [location]);
   useEffect(() => {
     const dialog = ref.current!;
     if (!open) return;
@@ -42,7 +52,23 @@ export function AccountMenu({ me, signOut, busy, error }: Props) {
       dialog.close();
     };
   }, [open]);
-  const links = (
+  useEffect(() => {
+    if (!restore.current || feedback) return;
+    restore.current = false;
+    const entry = open
+      ? ref.current?.querySelector<HTMLButtonElement>(".fb-entry")
+      : desktop.current;
+    (entry?.getClientRects().length ? entry : trigger.current)?.focus({
+      preventScroll: true,
+    });
+  }, [feedback, open]);
+  function closeFeedback() {
+    restore.current = true;
+    setFeedback(false);
+    if (mobile.current && !matchMedia("(min-width: 64rem)").matches)
+      setOpen(true);
+  }
+  const links = (drawer: boolean) => (
     <nav className="account-nav" aria-label="Меню">
       <div className="account-summary">
         <Avatar id={me.avatar_id} />
@@ -70,6 +96,22 @@ export function AccountMenu({ me, signOut, busy, error }: Props) {
         <UserRound />
         Моят профил
       </NavLink>
+      <button
+        type="button"
+        className="fb-entry"
+        ref={drawer ? undefined : desktop}
+        aria-haspopup="dialog"
+        aria-controls="fb-feedback-dialog"
+        onClick={() => {
+          mobile.current = drawer;
+          setOpen(false);
+          setFeedback(true);
+        }}
+      >
+        <MessageCircleHeart aria-hidden="true" />
+        Обратна връзка
+      </button>
+      <hr />
       <button type="button" className="quiet" disabled={busy} onClick={signOut}>
         <LogOut />
         Изход
@@ -87,6 +129,7 @@ export function AccountMenu({ me, signOut, busy, error }: Props) {
           </Link>
           <button
             type="button"
+            ref={trigger}
             className="menu-trigger"
             aria-label="Меню"
             aria-haspopup="dialog"
@@ -98,7 +141,7 @@ export function AccountMenu({ me, signOut, busy, error }: Props) {
           </button>
         </div>
       </header>
-      <aside className="menu-rail">{links}</aside>
+      <aside className="menu-rail">{links(false)}</aside>
       <dialog
         className="menu-sheet"
         ref={ref}
@@ -122,8 +165,14 @@ export function AccountMenu({ me, signOut, busy, error }: Props) {
             <X />
           </button>
         </div>
-        {open && links}
+        {open && links(true)}
       </dialog>
+      <FeedbackDialog
+        key={location.key}
+        open={feedback}
+        me={me}
+        close={closeFeedback}
+      />
     </>
   );
 }

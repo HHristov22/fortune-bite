@@ -39,7 +39,7 @@
 
 ## Работна среда
 
-Локалната версия и [Production](https://fortune-bite.vercel.app) използват схема 0023. [Стъпки за миграция](docs/DEPLOYMENT.md).
+Клонът за [обратна връзка](docs/FEEDBACK.md) изисква схема 0024. Последната потвърдена схема на [Production](https://fortune-bite.vercel.app) е 0023. [Стъпки за миграция](docs/DEPLOYMENT.md).
 
 Внедряването започва само от одобрен commit в `main`. Виж [настройките](docs/DEPLOYMENT.md) и [прегледа на 23-те таблици](docs/TABLE-REVIEW.md).
 
@@ -73,7 +73,7 @@ scripts/qa.sh browser --project=chromium
 
 ### Локално демо
 
-При наличен частен файл `private/local-accounts.dump` изпълни `scripts/local_demo.sh check` за пробно възстановяване в отделна временна база. При празна локална база изпълни `scripts/local_demo.sh restore` от корена. След възстановяването изпълни `uv run alembic upgrade head` и `uv run alembic current` от `apps/api`. Стартирай API само при версия `0023`. Архивът съдържа схема 0023 и 20 готови късмета. Записите са отделно в частната директория, зададена от `AUDIO_DIR`. При стартиране от `apps/api` текущото демо използва `../../private/audio21`. За проверка на всички варианти без нов синтез изпълни от корена `QA_CATALOG_DIR="$PWD/private/audio21" scripts/qa.sh -q tests/test_audio.py::test_full_catalog_playback_without_synthesis`. Скриптът отказва да презапише съществуващи таблици. Архивът съдържа двата начални профила и каталозите. При спиране на контейнера следващите промени се губят. Файлът с паролите е само за локален вход и не се споделя.
+При наличен частен файл `private/local-accounts.dump` изпълни `scripts/local_demo.sh check` за пробно възстановяване в отделна временна база. При празна локална база изпълни `scripts/local_demo.sh restore` от корена. След възстановяването изпълни `uv run alembic upgrade head` и `uv run alembic current` от `apps/api`. Стартирай API само при версия `0024`. Архивът съдържа схема 0023 и 20 готови късмета. Записите са отделно в частната директория, зададена от `AUDIO_DIR`. При стартиране от `apps/api` текущото демо използва `../../private/audio21`. За проверка на всички варианти без нов синтез изпълни от корена `QA_CATALOG_DIR="$PWD/private/audio21" scripts/qa.sh -q tests/test_audio.py::test_full_catalog_playback_without_synthesis`. Скриптът отказва да презапише съществуващи таблици. Архивът съдържа двата начални профила и каталозите. При спиране на контейнера следващите промени се губят. Файлът с паролите е само за локален вход и не се споделя.
 
 ## Карта на проекта
 

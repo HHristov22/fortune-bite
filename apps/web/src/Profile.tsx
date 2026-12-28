@@ -362,7 +362,7 @@ function Details({
   );
 }
 
-function VerifyEmail({ me, close }: { me: Profile; close: () => void }) {
+export function VerifyEmail({ me, close }: { me: Profile; close: () => void }) {
   const [challenge, setChallenge] =
     useState<components["schemas"]["Challenge"]>();
   const [remaining, setRemaining] = useState(0);

@@ -345,6 +345,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit */
+        post: operations["submit_api_v1_feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/groups": {
         parameters: {
             query?: never;
@@ -1454,6 +1471,28 @@ export interface components {
             /** Is Owner */
             is_owner: boolean;
         };
+        /** FeedbackInput */
+        FeedbackInput: {
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "opinion" | "idea" | "problem";
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /** Rating */
+            rating?: number | null;
+            /** Area */
+            area?: ("login" | "table" | "invite" | "add" | "draw" | "voice" | "profile" | "other") | null;
+        };
         /** Fill */
         Fill: {
             /** Expected Version */
@@ -2040,6 +2079,11 @@ export interface components {
              * @constant
              */
             mode: "now";
+        };
+        /** Receipt */
+        Receipt: {
+            /** Reference */
+            reference: string;
         };
         /** Recipient */
         Recipient: {
@@ -2809,6 +2853,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    submit_api_v1_feedback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Receipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

@@ -186,3 +186,40 @@ def test_name_escaped_in_email():
     letter = code_letter("012345", Recipient(name, 1))
     assert name in letter.text and name not in letter.html
     assert "O&#x27;Neil &lt;b&gt; &amp;" in letter.html
+
+
+def test_feedback_accepted_before_failed_quit(gmail):
+    from feedback_mail import confirmation
+
+    gmail.return_value.__exit__.side_effect = smtplib.SMTPResponseException(421, b"bye")
+    deliver(
+        "member@example.test",
+        confirmation("idea", "FB-TEST"),
+        local=False,
+        delivery_key="FB-TEST-sender",
+    )
+    smtp = gmail.return_value.__enter__.return_value
+    smtp.send_message.assert_called_once()
+    assert (
+        smtp.send_message.call_args.args[0]["Message-ID"]
+        == "<FB-TEST-sender@fortune-bite.vercel.app>"
+    )
+
+
+def test_feedback_resend_idempotency(gmail, monkeypatch):
+    from feedback_mail import confirmation
+
+    monkeypatch.setenv("MAIL_BACKEND", "resend")
+    monkeypatch.setenv("RESEND_API_KEY", "example")
+    with patch("mail_delivery.httpx.post") as send:
+        for _ in range(2):
+            deliver(
+                "member@example.test",
+                confirmation("idea", "FB-TEST"),
+                local=False,
+                delivery_key="FB-TEST-sender",
+            )
+        assert send.call_count == 2
+        for request in send.call_args_list:
+            assert request.kwargs["headers"]["Idempotency-Key"] == "FB-TEST-sender"
+            assert request.kwargs["json"]["to"] == ["member@example.test"]

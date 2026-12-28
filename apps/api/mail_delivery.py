@@ -4,6 +4,7 @@ import os
 import smtplib
 import ssl
 from base64 import b64encode
+from contextlib import contextmanager
 from email.message import EmailMessage
 from typing import TYPE_CHECKING
 
@@ -36,7 +37,38 @@ def cloud_mail_ready():
     )
 
 
-def deliver(email: str, letter: "Letter", *, local: bool):
+class DeliveryUnknown(Exception):
+    """The SMTP server may already have accepted DATA."""
+
+
+@contextmanager
+def smtp_session(connection, delivery_key):
+    accepted = False
+    try:
+        with connection as smtp:
+            yield smtp
+            accepted = True
+    except OSError:
+        # A failed QUIT cannot undo acceptance of DATA. Retrying here would
+        # duplicate feedback. Keep the existing behavior for login codes.
+        if not (delivery_key and accepted):
+            raise
+
+
+def send_smtp(smtp, msg, delivery_key, **kwargs):
+    try:
+        smtp.send_message(msg, **kwargs)
+    except (smtplib.SMTPResponseException, smtplib.SMTPRecipientsRefused):
+        raise
+    except OSError as exc:
+        if delivery_key:
+            raise DeliveryUnknown from exc
+        raise
+
+
+def deliver(
+    email: str, letter: "Letter", *, local: bool, delivery_key: str | None = None
+):
     env = os.environ
     backend = env.get("MAIL_BACKEND")
     if (
@@ -44,11 +76,16 @@ def deliver(email: str, letter: "Letter", *, local: bool):
         and env.get("APP_ENV") != "production"
         and email not in env.get("PREVIEW_RECIPIENTS", "").split(",")
     ):
+        if delivery_key:
+            raise RuntimeError("Recipient outside preview allowlist")
         return
     if not local and backend == "resend":
         httpx.post(
             "https://api.resend.com/emails",
-            headers={"Authorization": "Bearer " + env["RESEND_API_KEY"]},
+            headers={
+                "Authorization": "Bearer " + env["RESEND_API_KEY"],
+                **({"Idempotency-Key": delivery_key} if delivery_key else {}),
+            },
             json={
                 "from": env["MAIL_FROM"],
                 "to": [email],
@@ -70,6 +107,8 @@ def deliver(email: str, letter: "Letter", *, local: bool):
 
     msg = EmailMessage()
     msg["To"], msg["Subject"] = email, letter.subject
+    if delivery_key:
+        msg["Message-ID"] = f"<{delivery_key}@fortune-bite.vercel.app>"
     msg.set_content(letter.text)
     msg.add_alternative(letter.html, subtype="html")
     html = msg.get_body(preferencelist=("html",))
@@ -83,8 +122,11 @@ def deliver(email: str, letter: "Letter", *, local: bool):
         )
     if local and backend == "mailpit":
         msg["From"] = env["SMTP_FROM"]
-        with smtplib.SMTP(env["SMTP_HOST"], int(env["SMTP_PORT"]), timeout=5) as smtp:
-            smtp.send_message(msg)
+        with smtp_session(
+            smtplib.SMTP(env["SMTP_HOST"], int(env["SMTP_PORT"]), timeout=5),
+            delivery_key,
+        ) as smtp:
+            send_smtp(smtp, msg, delivery_key)
         return
     if not local and backend == "gmail":
         credentials = gmail_credentials()
@@ -92,10 +134,13 @@ def deliver(email: str, letter: "Letter", *, local: bool):
             raise RuntimeError("gmail configuration")
         sender, password = credentials
         msg["From"] = f"FortuneBite <{sender}>"
-        with smtplib.SMTP_SSL(
-            "smtp.gmail.com", 465, context=ssl.create_default_context(), timeout=6
+        with smtp_session(
+            smtplib.SMTP_SSL(
+                "smtp.gmail.com", 465, context=ssl.create_default_context(), timeout=6
+            ),
+            delivery_key,
         ) as smtp:
             smtp.login(sender, password)
-            smtp.send_message(msg, from_addr=sender, to_addrs=[email])
+            send_smtp(smtp, msg, delivery_key, from_addr=sender, to_addrs=[email])
         return
     raise RuntimeError("mail backend")

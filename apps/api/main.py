@@ -17,6 +17,7 @@ import audio_lifecycle
 import auth
 import draws
 import events
+import feedback
 import groups
 import housekeeping
 from core import (
@@ -32,7 +33,7 @@ from core import (
     local,
 )
 
-SUPPORTED_REVISIONS = {"0023"}
+SUPPORTED_REVISIONS = {"0024"}
 
 app = FastAPI(
     title="FortuneBite",
@@ -55,6 +56,15 @@ def error(request, status, code, message, headers=None):
 @app.middleware("http")
 async def observe(request, call_next):
     request.state.rid = uuid4().hex
+    if request.url.path.rstrip("/") == "/api/v1/feedback" and request.method == "POST":
+        size = request.headers.get("content-length", "")
+        if (
+            not size.isdecimal()
+            or len(size) > 5
+            or int(size) > 16384
+            or "transfer-encoding" in request.headers
+        ):
+            return error(request, 413, "feedback_size", "Отзивът е твърде дълъг.")
     start = time.monotonic()
     try:
         response = await call_next(request)
@@ -200,6 +210,7 @@ def remove_expired_audio(request: Request):
 def audio_tick(request: Request):
     check_cron(request, "AUDIO_TICK_SECRET")
     result = housekeeping.audio_tick()
+    feedback.drain()
     return JSONResponse(result, status_code=503 if result.get("failed") else 200)
 
 
@@ -221,6 +232,7 @@ def process_audio(e: UUID, db: DB, user: User):
 
 
 api.include_router(auth.router)
+api.include_router(feedback.router)
 api.include_router(groups.router)
 api.include_router(events.router)
 api.include_router(draws.router)

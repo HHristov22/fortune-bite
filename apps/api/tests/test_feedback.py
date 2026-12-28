@@ -1,0 +1,312 @@
+import re
+import smtplib
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import text
+from test_auth import client, register_account, remove_fixture
+
+import feedback
+import mail_delivery
+from core import engine, local
+
+path = "/api/v1/feedback"
+owner = "feedback@example.test"
+
+
+@pytest.fixture
+def account(monkeypatch):
+    assert local
+    monkeypatch.setenv("FEEDBACK_TO_EMAIL", owner)
+    c, me = register_account(legacy=True)
+    try:
+        yield c, me
+    finally:
+        remove_fixture(me)
+
+
+def data(**changes):
+    return {"kind": "opinion", "request_id": str(uuid4()), **changes}
+
+
+def jobs(ref):
+    with engine.connect() as conn:
+        return (
+            conn.execute(
+                text(
+                    "select * from feedback_outbox where reference=:r order by audience"
+                ),
+                {"r": ref},
+            )
+            .mappings()
+            .all()
+        )
+
+
+def ready(ref):
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "update feedback_outbox set due_at=now() where reference=:r and due_at is not null"
+            ),
+            {"r": ref},
+        )
+
+
+@pytest.mark.parametrize(
+    ("payload", "subject", "word"),
+    [
+        ({"rating": 1}, "Ново мнение · 1/5", "Загоря баницата!"),
+        ({"message": "Похвала"}, "Ново мнение", "Похвала"),
+        (
+            {"rating": 5, "message": "  Страхотно\n<script>  "},
+            "Ново мнение · 5/5",
+            "Искам още едно парче!",
+        ),
+        ({"kind": "idea", "message": "я" * 800}, "Нова идея", "я" * 800),
+        (
+            {"kind": "problem", "message": "Грешка", "area": "draw"},
+            "Сигнал за проблем",
+            "Теглене на късмет",
+        ),
+        (
+            {"kind": "problem", "message": "Втори проблем"},
+            "Сигнал за проблем",
+            "Втори проблем",
+        ),
+    ],
+)
+def test_pair(account, payload, subject, word):
+    c, me = account
+    request = data(**payload)
+    with patch("mail_delivery.deliver") as deliver:
+        res = c.post(path, json=request)
+        assert res.status_code == 202, res.text
+        ref = res.json()["reference"]
+        assert re.fullmatch("FB-[A-F0-9]{12}", ref)
+        assert c.post(path, json=request).json() == res.json()
+        assert c.post(path, json=request | {"message": "друго"}).status_code == 409
+        first, second = deliver.call_args_list
+    assert first.kwargs["delivery_key"] != second.kwargs["delivery_key"]
+    assert first.args[0] == owner and second.args[0] == me["email"]
+    notice, thanks = first.args[1], second.args[1]
+    assert notice.subject == f"[FortuneBite] {subject} · {ref}"
+    assert word in notice.text and word in notice.html
+    if "<script>" in payload.get("message", ""):
+        assert "&lt;script&gt;" in notice.html and "Страхотно\n<script>" in notice.text
+    for letter in (notice, thanks):
+        assert not letter.images and ref in letter.html and ref in letter.text
+        assert "<script>" not in letter.html + letter.subject
+        for field in (letter.html, letter.subject, letter.text):
+            assert all(
+                s not in field
+                for s in [
+                    owner,
+                    me["email"],
+                    me["username"],
+                    me["first_name"],
+                ]
+            )
+    assert word not in thanks.html + thanks.text
+    if "message" in payload:
+        assert (
+            payload["message"].strip() not in thanks.html + thanks.text + thanks.subject
+        )
+    assert all(
+        r["state"] == "sent" and r["recipient"] is None and r["payload"] is None
+        for r in jobs(ref)
+    )
+
+
+def test_invalid(account, monkeypatch):
+    c, _ = account
+    valid = data(rating=3)
+    assert client().post(path, json=valid).status_code == 401
+    assert (
+        c.post(path, json=valid, headers={"X-CSRF-Token": "wrong"}).status_code == 403
+    )
+    assert c.post(path, json=data(message="x" * 17000)).status_code == 413
+    for payload in [
+        {},
+        {"message": "  "},
+        {"kind": "problem", "message": " "},
+        {"kind": "idea"},
+        {"message": "я" * 801},
+        {"rating": 0},
+        {"rating": 6},
+        {"rating": True},
+        {"rating": "2"},
+        {"rating": 2.5},
+        {"kind": "idea", "message": "abc", "rating": 1},
+        {"kind": "problem", "message": "abc", "area": "admin"},
+        {"message": "abc", "area": "other"},
+        {"kind": "other", "message": "abc"},
+        *[
+            {field: "spoof", "rating": 4}
+            for field in [
+                "to",
+                "email",
+                "user_id",
+                "html",
+                "subject",
+                "recipient",
+                "from",
+                "owner",
+            ]
+        ],
+    ]:
+        assert c.post(path, json=data(**payload)).status_code == 422
+    with patch("mail_delivery.deliver") as deliver:
+        for bad in ["", "bad", feedback.env["SMTP_FROM"]]:
+            monkeypatch.setenv("FEEDBACK_TO_EMAIL", bad)
+            assert c.post(path, json=valid).status_code == 503
+        monkeypatch.setenv("FEEDBACK_TO_EMAIL", owner)
+        monkeypatch.delenv("SMTP_HOST")
+        assert c.post(path, json=valid).status_code == 503
+        deliver.assert_not_called()
+    other, profile = register_account()
+    try:
+        assert other.post(path, json=valid).status_code == 403
+    finally:
+        remove_fixture(profile)
+
+
+@pytest.mark.parametrize("target", ["owner", "sender"])
+def test_retry_one(account, target):
+    c, _ = account
+    accepted = []
+    failed = []
+
+    def transient(email, letter, *, delivery_key, local):
+        if delivery_key.endswith(target) and not failed:
+            failed.append(delivery_key)
+            raise smtplib.SMTPDataError(451, b"later")
+        accepted.append(delivery_key)
+
+    with patch("mail_delivery.deliver", side_effect=transient):
+        ref = c.post(path, json=data(message="текст")).json()["reference"]
+        assert sorted(j["state"] for j in jobs(ref)) == ["pending", "sent"]
+        ready(ref)
+        feedback.drain()
+        feedback.drain()
+        assert sorted(accepted) == [ref + "-owner", ref + "-sender"]
+        assert failed[0] == accepted[-1]
+        assert all(j["recipient"] is None and j["payload"] is None for j in jobs(ref))
+
+
+def test_crash_and_concurrent_retry(account):
+    c, _ = account
+    body = data(rating=4)
+    with patch("feedback.drain"), ThreadPoolExecutor(2) as pool:
+        a, b = pool.map(lambda _: c.post(path, json=body), range(2))
+    assert a.status_code == b.status_code == 202 and a.json() == b.json()
+    ref = a.json()["reference"]
+    assert len(jobs(ref)) == 2
+    with patch("mail_delivery.deliver") as deliver, ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda _: feedback.drain(), range(2)))
+        assert deliver.call_count == 2
+        assert c.post(path, json=body).json() == a.json()
+        assert deliver.call_count == 2
+        for _ in range(4):
+            assert c.post(path, json=data(rating=5)).status_code == 202
+        assert c.post(path, json=data(rating=5)).status_code == 429
+        assert c.post(path, json=body).json() == a.json()
+
+
+def test_timeout_and_permanent_refusal(account, caplog):
+    c, me = account
+    smtp = Mock()
+    smtp.send_message.side_effect = TimeoutError()
+
+    def unknown(*args, **kwargs):
+        if kwargs["delivery_key"].endswith("owner"):
+            mail_delivery.send_smtp(smtp, Mock(), kwargs["delivery_key"])
+        raise smtplib.SMTPRecipientsRefused({me["email"]: (550, b"no")})
+
+    with patch("mail_delivery.deliver", side_effect=unknown) as send:
+        ref = c.post(path, json=data(message="тайно съобщение")).json()["reference"]
+        feedback.drain()
+        assert send.call_count == 2
+        assert [j["state"] for j in jobs(ref)] == ["unknown", "failed"]
+        assert all(j["recipient"] is None and j["payload"] is None for j in jobs(ref))
+    assert all(
+        s not in caplog.text for s in [me["email"], ref, owner, "тайно съобщение"]
+    )
+
+
+def test_bounded_retries_and_purge(account):
+    c, _ = account
+    with patch("mail_delivery.deliver", side_effect=ConnectionRefusedError) as send:
+        ref = c.post(path, json=data(rating=2)).json()["reference"]
+        for _ in range(6):
+            ready(ref)
+            feedback.drain()
+        assert send.call_count == 10
+        assert all(
+            j["state"] == "failed" and j["payload"] is None and j["recipient"] is None
+            for j in jobs(ref)
+        )
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "update feedback_outbox set created_at=now()-interval '49 hours' where reference=:r"
+            ),
+            {"r": ref},
+        )
+    feedback.drain()
+    assert not jobs(ref)
+
+
+def test_same_inbox_distinct_audiences(account, monkeypatch):
+    c, me = account
+    monkeypatch.setenv("FEEDBACK_TO_EMAIL", me["email"])
+    with patch("mail_delivery.deliver") as deliver:
+        res = c.post(path, json=data(kind="idea", message="картичка"))
+        assert res.status_code == 202
+        notice, receipt = deliver.call_args_list
+        assert notice.args[0] == receipt.args[0] == me["email"]
+        assert notice.kwargs["delivery_key"] != receipt.kwargs["delivery_key"]
+        assert (
+            "картичка" in notice.args[1].html and "картичка" not in receipt.args[1].html
+        )
+
+
+def test_scheduled_recovery_uses_protected_route(account, monkeypatch):
+    c, _ = account
+    with patch("feedback.drain"):
+        ref = c.post(path, json=data(message="оценка")).json()["reference"]
+    assert len(jobs(ref)) == 2
+    key = uuid4().hex
+    monkeypatch.setenv("AUDIO_TICK_SECRET", key)
+    with (
+        patch("housekeeping.audio_tick", return_value={"failed": []}),
+        patch("mail_delivery.deliver") as deliver,
+    ):
+        assert c.get("/api/v1/maintenance/audio-tick").status_code == 403
+        deliver.assert_not_called()
+        assert (
+            c.get(
+                "/api/v1/maintenance/audio-tick",
+                headers={"Authorization": "Bearer " + key},
+            ).status_code
+            == 200
+        )
+        assert deliver.call_count == 2
+        assert all(j["state"] == "sent" for j in jobs(ref))
+
+
+def test_account_scoping(account):
+    c, _ = account
+    other, profile = register_account(legacy=True)
+    try:
+        body = data(rating=2)
+        with patch("mail_delivery.deliver") as mail:
+            assert (
+                c.post(path, json=body).json()["reference"]
+                != other.post(path, json=body).json()["reference"]
+            )
+            assert mail.call_count == 4
+    finally:
+        remove_fixture(profile)
