@@ -32,8 +32,18 @@ def repository(request: Request, db: DB):
     return request.app.state.events(db)
 
 
-Lifecycle = Annotated[ports.EventLifecycle, Depends(repository)]
-Reader = Annotated[ports.EventReader, Depends(repository)]
+EventList = Annotated[ports.EventList, Depends(repository)]
+ManagementReader = Annotated[ports.ManagementReader, Depends(repository)]
+ContributionsReader = Annotated[ports.ContributionsReader, Depends(repository)]
+CatalogReader = Annotated[ports.CatalogReader, Depends(repository)]
+WriterPolicy = Annotated[ports.WriterPolicy, Depends(repository)]
+SettingsEditor = Annotated[ports.SettingsEditor, Depends(repository)]
+EventCollection = Annotated[ports.EventCollection, Depends(repository)]
+EventPreparation = Annotated[ports.EventPreparation, Depends(repository)]
+TextOnlySwitch = Annotated[ports.TextOnlySwitch, Depends(repository)]
+EventPublication = Annotated[ports.EventPublication, Depends(repository)]
+EventClosure = Annotated[ports.EventClosure, Depends(repository)]
+DraftDiscard = Annotated[ports.DraftDiscard, Depends(repository)]
 ManualSubmission = Annotated[ports.ManualSubmission, Depends(repository)]
 ProposalApproval = Annotated[ports.ProposalApproval, Depends(repository)]
 ProposalRejection = Annotated[ports.ProposalRejection, Depends(repository)]
@@ -46,7 +56,7 @@ CatalogSubmission = Annotated[ports.CatalogSubmission, Depends(repository)]
 @router.get("/groups/{g}/events", response_model=list[Event] | ArchivePage)
 def list_events(
     g: UUID,
-    repo: Reader,
+    repo: EventList,
     user: User,
     view: Literal["current", "past"] | None = None,
     before: UUID | None = None,
@@ -55,27 +65,27 @@ def list_events(
 
 
 @router.get("/events/{e}/manage", response_model=Management)
-def management(e: UUID, repo: Reader, user: User):
+def management(e: UUID, repo: ManagementReader, user: User):
     return events.management(repo, e, user["id"])
 
 
 @router.put("/events/{e}/writers", response_model=Event)
-def change_writers(e: UUID, data: SetWriters, repo: Lifecycle, user: User):
+def change_writers(e: UUID, data: SetWriters, repo: WriterPolicy, user: User):
     return events.change_writers(repo, e, user["id"], data.to_domain())
 
 
 @router.patch("/events/{e}", response_model=Event)
-def edit(e: UUID, data: Edit, repo: Lifecycle, user: User):
+def edit(e: UUID, data: Edit, repo: SettingsEditor, user: User):
     return events.edit(repo, e, user["id"], data.to_domain())
 
 
 @router.post("/events/{e}/collect", response_model=Event)
-def collect(e: UUID, data: Collect, repo: Lifecycle, user: User):
+def collect(e: UUID, data: Collect, repo: EventCollection, user: User):
     return events.collect(repo, e, user["id"], data.to_domain())
 
 
 @router.get("/events/{e}/contributions/me", response_model=Contributions)
-def contributions(e: UUID, repo: Reader, user: User):
+def contributions(e: UUID, repo: ContributionsReader, user: User):
     return events.contributions(repo, e, user["id"])
 
 
@@ -115,8 +125,8 @@ def remove_fortune(
     return fortunes.remove_fortune(repo, e, user["id"], f, int(if_match.strip('"')))
 
 
-@router.get("/events/{e}/catalog")
-def catalog(e: UUID, repo: Reader, user: User) -> list[CatalogItem]:
+@router.get("/events/{e}/catalog", response_model=list[CatalogItem])
+def catalog(e: UUID, repo: CatalogReader, user: User):
     return events.catalog(repo, e, user["id"])
 
 
@@ -128,7 +138,9 @@ def fill(e: UUID, data: Fill, repo: CatalogSubmission, user: User):
 @router.post(
     "/events/{e}/prepare", response_model=Event, responses={202: {"model": Event}}
 )
-def prepare(e: UUID, data: Action, repo: Lifecycle, user: User, response: Response):
+def prepare(
+    e: UUID, data: Action, repo: EventPreparation, user: User, response: Response
+):
     result = events.prepare(repo, e, user["id"], data.to_domain())
     if result["status"] == "preparing":
         response.status_code = 202
@@ -136,12 +148,12 @@ def prepare(e: UUID, data: Action, repo: Lifecycle, user: User, response: Respon
 
 
 @router.post("/events/{e}/text-only", response_model=Event)
-def text_only(e: UUID, data: Action, repo: Lifecycle, user: User):
+def text_only(e: UUID, data: Action, repo: TextOnlySwitch, user: User):
     return events.text_only(repo, e, user["id"], data.to_domain())
 
 
 @router.post("/events/{e}/publish", response_model=Event)
-def publish(e: UUID, data: Publish, repo: Lifecycle, user: User):
+def publish(e: UUID, data: Publish, repo: EventPublication, user: User):
     return events.publish(repo, e, user["id"], data.to_domain())
 
 
@@ -149,7 +161,7 @@ def publish(e: UUID, data: Publish, repo: Lifecycle, user: User):
 def close(
     e: UUID,
     data: Action,
-    repo: Lifecycle,
+    repo: EventClosure,
     user: User,
     background: BackgroundTasks,
     request: Request,
@@ -163,7 +175,7 @@ def close(
 @router.delete("/events/{e}/draft", status_code=204)
 def discard_draft(
     e: UUID,
-    repo: Lifecycle,
+    repo: DraftDiscard,
     user: User,
     if_match: Annotated[str, Header(pattern=r'^(?:[0-9]{1,19}|"[0-9]{1,19}")$')],
 ):

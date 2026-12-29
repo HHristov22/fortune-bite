@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 from botocore.exceptions import ClientError
@@ -14,12 +15,35 @@ from data.audio import formats
 from data.audio import storage as store
 from data.audio.lifecycle import expire_recordings, flush_retired
 from data.database.runtime import engine
-from data.repositories.recordings import WORKABLE, claim, finish
+from data.repositories.recordings import (
+    WORKABLE,
+    claim,
+    finish,
+    pause_provider,
+    provider_delay,
+)
 from domain.policies.recordings import RecordingFailure
 
 
 def log(action, **fields):
     print(json.dumps({"action": action, **fields}), flush=True)
+
+
+@contextmanager
+def provider_request(adapter: formats.RecordingFormat, *, queued: bool = False):
+    """Check immediately before I/O, after any cache hit. Release the DB first."""
+    with engine.connect() as conn:
+        delay = provider_delay(conn, adapter.BACKOFF_KEY)
+    if delay > 0:
+        raise RecordingFailure("provider_paused", delay=delay)
+    try:
+        yield
+    except RecordingFailure as exc:
+        # Leased jobs persist this in finish(), together with the retry.
+        if exc.shared_backoff and not queued:
+            with engine.begin() as conn:
+                pause_provider(conn, adapter.BACKOFF_KEY, exc.delay)
+        raise
 
 
 def _catalog_key(row, adapter: formats.RecordingFormat) -> str:
@@ -67,7 +91,8 @@ def catalog_recording(row):
     try:
         if ms := cached_duration(key, adapter):
             return key, ms, False
-        data, ms = adapter.synthesize(row)
+        with provider_request(adapter, queued="asset_id" in row):
+            data, ms = adapter.synthesize(row)
         store.put(key, data)
         return key, ms, True
     finally:
@@ -117,7 +142,9 @@ def prewarm(limit, voices=None):
 
 
 def sync_voices():
-    voices = formats.registry.current.fetch_voices()
+    adapter = formats.registry.current
+    with provider_request(adapter):
+        voices = adapter.fetch_voices()
     with engine.begin() as conn:
         conn.execute(
             text("update voices set active=false where active and not(id=any(:ids))"),
@@ -140,7 +167,8 @@ def samples(*, scheduled=False):
     for voice in voices:
         start = time.monotonic()
         key = formats.registry.sample_key(voice)
-        data, ms = adapter.sample_audio(voice, scheduled=scheduled)
+        with provider_request(adapter):
+            data, ms = adapter.sample_audio(voice, scheduled=scheduled)
         store.put(key, data)
         log("sample", voice=voice, ms=ms, seconds=round(time.monotonic() - start, 3))
 
@@ -161,7 +189,8 @@ def once():
         else:
             adapter = formats.registry.for_job(job)
             key = f"{job['asset_id']}-{job['token']}{adapter.EXTENSION}"
-            data, ms = adapter.synthesize(job)
+            with provider_request(adapter, queued=True):
+                data, ms = adapter.synthesize(job)
             store.put(key, data)
     except RecordingFailure as exc:
         error = exc
@@ -279,12 +308,15 @@ def queue_metrics():
             conn.execute(
                 text(f"""
             WITH active AS (
-                SELECT j.status,j.run_after,j.lease_until,j.created_at,j.updated_at FROM jobs j
+                SELECT j.status,j.run_after,j.lease_until,j.created_at,j.updated_at,e.model_revision FROM jobs j
                 JOIN audio_assets a ON a.id=j.asset_id
                 JOIN events e ON e.id=a.event_id JOIN groups g ON g.id=e.group_id
                 WHERE {WORKABLE} AND a.status<>'obsolete'
             ), deadlines AS (
-                SELECT CASE WHEN status='queued' THEN run_after ELSE lease_until END AS due_at
+                SELECT CASE WHEN status='queued' THEN run_after ELSE lease_until END AS due_at,
+                    EXISTS (SELECT FROM worker_leases
+                            WHERE task=(CAST(:backoffs AS jsonb)->>active.model_revision)
+                              AND expires_at>now()) AS paused
                 FROM active WHERE status IN ('queued','running')
             )
             SELECT count(*) FILTER(WHERE status='queued') AS queued,
@@ -292,7 +324,7 @@ def queue_metrics():
               count(*) FILTER(WHERE status='running') AS running,
               coalesce(extract(epoch FROM now()-(min(created_at) FILTER(WHERE status='queued'))),0)::int AS oldest_seconds,
               (SELECT count(*) FROM deadlines WHERE due_at<=now()) AS due,
-              (SELECT greatest(0,extract(epoch FROM now()-min(due_at)))::int FROM deadlines) AS overdue_seconds,
+              (SELECT greatest(0,extract(epoch FROM now()-min(due_at)))::int FROM deadlines WHERE NOT paused) AS overdue_seconds,
               coalesce(round(avg(extract(epoch FROM updated_at-created_at)) FILTER(WHERE status='succeeded'),2),0)::float AS mean_ready_seconds,
               (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()
                 AND application_name='fortunebite-inbox') AS inbox_connections,
@@ -300,10 +332,11 @@ def queue_metrics():
               (SELECT count(*) FROM retired_objects WHERE attempts>0) AS deletion_retries,
               (SELECT greatest(0,extract(epoch FROM now()-min(queued_at)))::int FROM retired_objects) AS oldest_deletion_seconds,
               (SELECT greatest(0,extract(epoch FROM max(expires_at)-now()))::int FROM worker_leases
-                WHERE task='glaslab-backoff') AS backoff_seconds,
+                WHERE task IN (SELECT value FROM jsonb_each_text(CAST(:backoffs AS jsonb)))) AS backoff_seconds,
               EXISTS(SELECT FROM maintenance_runs WHERE task='storage-scan' AND scan_cursor IS NOT NULL) AS scan_pending
             FROM active
-        """)
+        """),
+                {"backoffs": json.dumps(formats.registry.backoffs)},
             )
             .mappings()
             .one()

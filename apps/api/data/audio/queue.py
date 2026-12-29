@@ -175,5 +175,5 @@ def enqueue(db, e):
     return not pending and ready(db, e)
 
 
-def sample_key(voice):
+def sample_key(voice: str) -> str:
     return formats.registry.sample_key(voice)

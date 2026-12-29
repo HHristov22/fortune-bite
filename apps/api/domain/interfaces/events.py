@@ -1,6 +1,7 @@
 """Transaction-scoped capabilities used by event queries and commands."""
 
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
@@ -11,51 +12,117 @@ from domain.occasion import AudioMode, WriterMode
 Row = Mapping[str, Any]
 
 
-class EventView(Protocol):
+class EventMembership(Protocol):
     def membership(self, g: UUID, u: UUID, *, host: bool = False) -> str: ...
-    def summary(self, e: UUID, u: UUID) -> Row: ...
 
 
-class EventReader(EventView, Protocol):
+class EventList(EventMembership, Protocol):
     def list_events(
         self, g: UUID, u: UUID, view: str | None, before: UUID | None
     ) -> Sequence[Row] | Row: ...
+
+
+class EventSummary(Protocol):
+    def summary(self, e: UUID, u: UUID) -> Row: ...
+
+
+class EventDetails(EventMembership, EventSummary, Protocol):
     def readable(self, e: UUID) -> Row | None: ...
-    def member_counts(self, e: UUID, group_id: UUID) -> Row: ...
     def proposals(self, e: UUID, u: UUID, owner: bool) -> Sequence[Row]: ...
+
+
+class ManagementReader(EventDetails, Protocol):
+    def member_counts(self, e: UUID, group_id: UUID) -> Row: ...
     def fortunes(self, e: UUID, u: UUID, owner: bool) -> Sequence[Row]: ...
+
+
+class ContributionsReader(EventDetails, Protocol):
     def by_author(self, e: UUID, u: UUID) -> Sequence[Row]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogEvent:
+    group_id: UUID
+    status: str
+    ends_at: datetime | None
+
+
+class CatalogReader(EventMembership, Protocol):
+    def catalog_event(self, e: UUID) -> CatalogEvent | None: ...
+    def now(self) -> datetime: ...
     def catalog(self, e: UUID, u: UUID, owner: bool) -> Sequence[Row]: ...
 
 
-class EventAccess(EventView, Protocol):
+class EventLock(EventMembership, Protocol):
     def lock(self, e: UUID) -> EventState | None: ...
     def now(self) -> datetime: ...
+
+
+class EventChange(EventSummary, Protocol):
     def advance(self, event: EventState, status: str | None) -> UUID | None: ...
 
 
-class AuditedEvent(EventAccess, Protocol):
+class EventAccess(EventLock, EventChange, Protocol):
+    """Lock a versioned event, apply the change and return its new summary."""
+
+
+class EventAudit(Protocol):
     def audit(self, g: UUID, u: UUID, action: str, e: UUID) -> None: ...
 
 
-class EventStock(AuditedEvent, Protocol):
-    def sync_size(self, event: EventState) -> None: ...
+class AuditedEvent(EventAccess, EventAudit, Protocol):
+    pass
+
+
+class EventValidation(Protocol):
     def has_fortunes(self, e: UUID) -> bool: ...
+    def now(self) -> datetime: ...
 
 
-class EventLifecycle(EventStock, Protocol):
+class EventStock(AuditedEvent, EventValidation, Protocol):
+    def sync_size(self, event: EventState) -> None: ...
+
+
+class WriterChange(EventAudit, Protocol):
     def write_mode(self, event: EventState, mode: WriterMode) -> None: ...
+
+
+class WriterPolicy(EventAccess, WriterChange, Protocol):
+    pass
+
+
+class SettingsEditor(WriterPolicy, EventValidation, Protocol):
     def has_private_text(self, e: UUID) -> int | None: ...
     def save_settings(self, e: UUID, values: Row) -> None: ...
     def check_voice(self, voice: str, mode: AudioMode) -> None: ...
+
+
+class EventCollection(EventAccess, Protocol):
     def invalidate(self, e: UUID) -> None: ...
+
+
+class TextOnlySwitch(EventCollection, Protocol):
+    def text_only(self, e: UUID) -> None: ...
+
+
+class EventPreparation(EventAccess, EventValidation, Protocol):
+    def check_voice(self, voice: str, mode: AudioMode) -> None: ...
     def spoken(self, event: EventState) -> Iterable[str]: ...
+    def sync_size(self, event: EventState) -> None: ...
     def prepare(self, e: UUID) -> None: ...
     def enqueue(self, e: UUID) -> bool: ...
-    def text_only(self, e: UUID) -> None: ...
+
+
+class EventPublication(EventAccess, EventValidation, Protocol):
     def ready(self, e: UUID) -> bool: ...
     def start(self, e: UUID, now: datetime) -> None: ...
+
+
+class EventClosure(AuditedEvent, Protocol):
     def close(self, e: UUID, when: datetime) -> None: ...
+
+
+class DraftDiscard(EventLock, EventAudit, Protocol):
     def discard(self, e: UUID) -> None: ...
 
 

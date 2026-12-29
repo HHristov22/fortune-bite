@@ -188,7 +188,7 @@ def audio_tick():
         result["remaining"] = remaining
         if remaining["oldest_deletion_seconds"] > 86400:
             failed.append("deletion_overdue")
-        if remaining["overdue_seconds"] > 900 and not remaining["backoff_seconds"]:
+        if remaining["overdue_seconds"] > 900:
             failed.append("synthesis_overdue")
         if acquired:
             _record("audio-tick", result)

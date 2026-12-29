@@ -1,8 +1,8 @@
-import { read, write } from "../../shared/api/endpoints";
+import { read, streamUrl, write } from "../../shared/api/endpoints";
 import type { Refresh } from "../changes";
 
 export function openInboxStream() {
-  return new EventSource("/api/v1" + read("/invitations/stream").path);
+  return new EventSource(streamUrl("/invitations/stream"));
 }
 export const incoming = read("/invitations");
 export const outgoing = (g: string) =>

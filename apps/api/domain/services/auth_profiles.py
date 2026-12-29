@@ -35,10 +35,8 @@ class ProfileService:
     def confirm(self, uid: UUID, cid: UUID, code: str) -> Account:
         self.limit(f"confirm-code:{uid}", 15, 600)
         account = self.codes.consume(cid, code, confirm_for=uid)
-        account.recovery_key_digest = None
         self.codes.revoke(account.id)
-        account.email_verified = True
-        return account
+        return self.profiles.confirm_email(account.id)
 
     def edit(self, uid: UUID, password: str, email: str, gender: str) -> Account:
         account = self.credentials.check_owner(uid, password)
@@ -48,13 +46,10 @@ class ProfileService:
                     ErrorKind.CONFLICT, "verified_email", "Този имейл вече е потвърден."
                 )
             self.codes.revoke(account.id)
-            account.email = email
-        account.gender = gender
         try:
-            self.profiles.save()
+            return self.profiles.save_profile(account.id, email=email, gender=gender)
         except EmailTaken:
             email_taken()
-        return account
 
     def recovery_key(self, uid: UUID, password: str) -> str:
         self.limit(f"key-issue:{uid}", 5, 600)
@@ -66,7 +61,7 @@ class ProfileService:
                 "Можеш да смениш паролата си чрез потвърдения си имейл.",
             )
         key = secrets.token_urlsafe(32)
-        account.recovery_key_digest = digest(key)
+        self.profiles.set_recovery_key(account.id, digest(key))
         return key
 
     def avatar(self, uid: UUID, avatar: int) -> Mapping:

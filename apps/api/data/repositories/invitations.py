@@ -1,6 +1,7 @@
 """Hashed codes, pending invitations and activation under the table lock."""
 
 import hmac
+from collections.abc import Sequence
 from uuid import UUID
 
 from sqlalchemy import text
@@ -15,6 +16,7 @@ from data.repositories.group_access import (
     rows,
 )
 from domain.entities.groups import InvitationCode, Recipient
+from domain.interfaces.groups import Row
 from domain.policies.invitations import INVITATION_HOURS
 
 
@@ -50,7 +52,7 @@ class PostgresInvitationRepository(PostgresGroupAccess):
             hours=INVITATION_HOURS,
         ).id
 
-    def codes(self, g: UUID):
+    def codes(self, g: UUID) -> Sequence[Row]:
         return rows(
             self.db,
             """SELECT i.id, u.username AS created_by, i.expires_at
@@ -129,7 +131,7 @@ class PostgresInvitationRepository(PostgresGroupAccess):
         )
         return Recipient(**target) if target else None
 
-    def send(self, g: UUID, u: UUID, target: UUID):
+    def send(self, g: UUID, u: UUID, target: UUID) -> Row | None:
         self.db.execute(
             text("""UPDATE personal_invites SET status='expired' WHERE group_id=:g AND user_id=:t
             AND status='pending' AND expires_at<=clock_timestamp()"""),
@@ -146,10 +148,10 @@ class PostgresInvitationRepository(PostgresGroupAccess):
             u=u,
         )
 
-    def incoming(self, u: UUID):
+    def incoming(self, u: UUID) -> Sequence[Row]:
         return rows(self.db, INBOX + " ORDER BY p.created_at DESC", u=u)
 
-    def outgoing(self, g: UUID, u: UUID):
+    def outgoing(self, g: UUID, u: UUID) -> Sequence[Row]:
         return rows(
             self.db,
             """SELECT p.id,u.username,p.expires_at FROM personal_invites p JOIN users u ON u.id=p.user_id

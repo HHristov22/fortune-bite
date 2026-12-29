@@ -21,6 +21,7 @@ from domain.policies.recordings import RecordingFailure
 
 EXTENSION = ".mp3"
 MEDIA_TYPE = "audio/mpeg"
+BACKOFF_KEY = "glaslab-backoff"
 
 
 def validate_audio(data: bytes) -> tuple[bytes, int]:
@@ -122,7 +123,9 @@ def sample_audio(voice: str, *, scheduled: bool) -> tuple[bytes, int]:
         try:
             return fetch_mp3(path)
         except (RecordingFailure, httpx.TransportError) as error:
-            if isinstance(error, RecordingFailure) and error.permanent:
+            if isinstance(error, RecordingFailure) and (
+                error.permanent or error.shared_backoff
+            ):
                 raise
             time.sleep(max(pause, getattr(error, "delay", 0)))
     return fetch_mp3(path)
@@ -130,6 +133,8 @@ def sample_audio(voice: str, *, scheduled: bool) -> tuple[bytes, int]:
 
 def fetch_voices() -> dict[str, str]:
     response = httpx.get(glaslab_url() + "/v1/voices", timeout=20, trust_env=False)
+    if response.status_code == 429:
+        raise response_failure(429, response.headers.get("retry-after", ""))
     response.raise_for_status()
     rows = response.json()
     if not isinstance(rows, list) or not 1 <= len(rows) <= 64:

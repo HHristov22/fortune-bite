@@ -7,17 +7,31 @@ from uuid import uuid4
 
 import pytest
 
-from domain.entities.events import EventState, Fill, Revise, Write
+from domain.entities.events import (
+    Action,
+    Edit,
+    EventState,
+    Fill,
+    Revise,
+    SetWriters,
+    Write,
+)
 from domain.errors import DomainError, ErrorKind
 from domain.interfaces.events import (
+    CatalogEvent,
+    CatalogReader,
     CatalogSubmission,
-    EventReader,
+    DraftDiscard,
+    EventClosure,
     FortuneEditor,
     FortuneRemoval,
+    ManagementReader,
     ManualSubmission,
     ProposalApproval,
     ProposalRejection,
     ProposalWithdrawal,
+    SettingsEditor,
+    WriterPolicy,
 )
 from domain.services import events, fortunes
 
@@ -52,7 +66,7 @@ def repo():
 
 
 def test_read_only_guest_can_use_a_reader_without_write_operations():
-    repo = create_autospec(EventReader, instance=True, spec_set=True)
+    repo = create_autospec(ManagementReader, instance=True, spec_set=True)
     event, group, user = uuid4(), uuid4(), uuid4()
     repo.readable.return_value = {"group_id": group, "has_legacy": False}
     repo.summary.return_value = {
@@ -67,6 +81,81 @@ def test_read_only_guest_can_use_a_reader_without_write_operations():
     repo.membership.assert_called_once_with(group, user)
     repo.proposals.assert_not_called()
     repo.fortunes.assert_called_once_with(event, user, False)
+
+
+@pytest.mark.parametrize("role", ["member", "owner"])
+def test_catalog_reader_has_no_access_to_proposals_or_stock(role):
+    repo = create_autospec(CatalogReader, instance=True, spec_set=True)
+    event, group, user = uuid4(), uuid4(), uuid4()
+    now = datetime(2026, 12, 29, tzinfo=UTC)
+    repo.catalog_event.return_value = CatalogEvent(
+        group, "open", now + timedelta(hours=1)
+    )
+    repo.now.return_value = now
+    repo.membership.return_value = role
+    repo.catalog.return_value = [{"id": uuid4(), "added": False}]
+    assert events.catalog(repo, event, user) == repo.catalog.return_value
+    repo.membership.assert_called_once_with(group, user)
+    repo.catalog.assert_called_once_with(event, user, role == "owner")
+    assert not hasattr(repo, "proposals") and not hasattr(repo, "summary")
+
+
+def test_catalog_checks_deadline_after_waiting_for_membership():
+    repo = create_autospec(CatalogReader, instance=True, spec_set=True)
+    deadline = datetime(2026, 12, 29, tzinfo=UTC)
+    repo.catalog_event.return_value = CatalogEvent(uuid4(), "open", deadline)
+    repo.now.return_value = deadline - timedelta(seconds=1)
+
+    def reached_deadline(group, actor):
+        repo.now.return_value = deadline
+        return "member"
+
+    repo.membership.side_effect = reached_deadline
+    with pytest.raises(DomainError, match="invalid_state"):
+        events.catalog(repo, uuid4(), uuid4())
+    repo.catalog.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "port,operation,command",
+    [
+        (WriterPolicy, events.change_writers, SetWriters),
+        (SettingsEditor, events.edit, Edit),
+    ],
+)
+def test_writer_changes_hold_owner_membership_once(port, operation, command):
+    repo = command_repo(port, role="owner")
+    event = repo.lock.return_value
+    owner = uuid4()
+    operation(repo, event.id, owner, command(expected_version=1, writer_mode="all"))
+    repo.membership.assert_called_once_with(event.group_id, owner, host=True)
+    repo.write_mode.assert_called_once_with(event, "all")
+    repo.audit.assert_called_once_with(event.group_id, owner, "event.writers", event.id)
+
+
+def test_discard_needs_only_lock_membership_clock_audit_and_discard():
+    repo = create_autospec(DraftDiscard, instance=True, spec_set=True)
+    user = uuid4()
+    event = EventState(uuid4(), uuid4(), 1, None, "draft", "required", "lora", "all")
+    repo.lock.return_value = event
+    events.discard_draft(repo, event.id, user, 1)
+    repo.membership.assert_called_once_with(event.group_id, user, host=True)
+    repo.audit.assert_called_once_with(event.group_id, user, "draft.discard", event.id)
+    repo.discard.assert_called_once_with(event.id)
+    assert not hasattr(repo, "summary") and not hasattr(repo, "enqueue")
+
+
+@pytest.mark.parametrize("status", ["open", "scheduled"])
+def test_legacy_close_uses_repository_clock_without_assigning_a_deadline(status):
+    repo = command_repo(EventClosure, role="owner")
+    event = replace(repo.lock.return_value, status=status, ends_at=None)
+    repo.lock.return_value = event
+    owner = uuid4()
+    result = events.close_event(repo, event.id, owner, Action(expected_version=1))
+    repo.close.assert_called_once_with(event.id, repo.now.return_value)
+    repo.audit.assert_called_once_with(event.group_id, owner, "event.close", event.id)
+    assert result == {"version": 2}
+    assert not hasattr(repo, "discard") and not hasattr(repo, "save_settings")
 
 
 def test_review_does_not_consume_a_piece_or_start_audio(repo):

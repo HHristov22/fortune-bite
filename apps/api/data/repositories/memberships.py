@@ -1,15 +1,17 @@
 """Membership mutations preserve historical draws and revoke access."""
 
+from collections.abc import Sequence
 from uuid import UUID
 
 from sqlalchemy import text
 
 from data.repositories.group_access import ROLE_LABEL_SQL, PostgresGroupAccess, rows
 from data.repositories.ownership import pass_ownership
+from domain.interfaces.groups import Row
 
 
 class PostgresMembershipRepository(PostgresGroupAccess):
-    def members(self, g: UUID):
+    def members(self, g: UUID) -> Sequence[Row]:
         return rows(
             self.db,
             f"""SELECT u.id,u.username,u.first_name,u.last_name,u.avatar_id,m.role,{ROLE_LABEL_SQL}

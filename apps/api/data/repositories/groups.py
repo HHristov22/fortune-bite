@@ -1,5 +1,6 @@
 """Table projections, locks and atomic writes for the primary occasion."""
 
+from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID
 
@@ -8,6 +9,7 @@ from sqlalchemy import text
 from data.database.runtime import limit
 from data.repositories.group_access import (
     OCCASION_ORDER,
+    RETAINED,
     ROLE_LABEL_SQL,
     VISIBLE_OCCASION,
     PostgresGroupAccess,
@@ -15,9 +17,10 @@ from data.repositories.group_access import (
     require_enabled_user,
     rows,
 )
-from data.repositories.stock import STOCK_SQL
+from data.repositories.stock import RECORDINGS, STOCK_SQL, recording_counts, with_stock
 from data.repositories.voices import check_voice
 from domain.entities.groups import TableSettings
+from domain.interfaces.groups import Row
 from domain.occasion import AudioMode
 from domain.voice_selection import Voice
 
@@ -26,7 +29,7 @@ MY_GROUPS = f"""SELECT g.id,g.name,g.kind,
     CASE WHEN b.ends_at<=now() THEN 'closed' ELSE b.status END AS occasion_status,
     EXISTS(SELECT FROM events x WHERE x.group_id=g.id AND x.legacy_extra) AS has_legacy,
     (SELECT json_build_object('id',e.id,'title',e.title,'starts_at',e.starts_at,
-        'total',s.total,'remaining',s.remaining,'pending',s.pending,'failed',s.failed,
+        'total',s.total,'remaining',s.remaining,'_recordings',s._recordings,
         'status',CASE WHEN e.starts_at<=now() THEN 'open' ELSE 'scheduled' END)
      FROM events e
      CROSS JOIN LATERAL ({STOCK_SQL}) s
@@ -36,15 +39,23 @@ MY_GROUPS = f"""SELECT g.id,g.name,g.kind,
     ) AS nearest_event
     FROM groups g JOIN memberships m ON m.group_id=g.id JOIN users u ON u.id=m.user_id
     LEFT JOIN events b ON b.group_id=g.id AND NOT b.legacy_extra
-      AND (b.status NOT IN ('closed','scheduled','open') OR coalesce(b.purge_after,b.ends_at+interval '2160 hours')>now())
+      AND {RETAINED.format(event="b")}
     WHERE m.user_id=:u AND m.status='active' AND u.disabled_at IS NULL AND g.archived_at IS NULL"""
 
 
-class PostgresGroupRepository(PostgresGroupAccess):
-    def groups(self, u: UUID):
-        return rows(self.db, MY_GROUPS + " ORDER BY g.created_at DESC", u=u)
+def _with_nearest_event(row):
+    event = row["nearest_event"]
+    return {**row, "nearest_event": with_stock(event) if event else None}
 
-    def archived(self, u: UUID):
+
+class PostgresGroupRepository(PostgresGroupAccess):
+    def groups(self, u: UUID) -> Sequence[Row]:
+        return [
+            _with_nearest_event(row)
+            for row in rows(self.db, MY_GROUPS + " ORDER BY g.created_at DESC", u=u)
+        ]
+
+    def archived(self, u: UUID) -> Sequence[Row]:
         return rows(
             self.db,
             """SELECT g.id,g.name,g.archived_at FROM groups g JOIN memberships m ON m.group_id=g.id
@@ -54,8 +65,9 @@ class PostgresGroupRepository(PostgresGroupAccess):
             u=u,
         )
 
-    def group(self, g: UUID, u: UUID):
-        return one(self.db, MY_GROUPS + " AND g.id=:g", g=g, u=u)
+    def group(self, g: UUID, u: UUID) -> Row | None:
+        row = one(self.db, MY_GROUPS + " AND g.id=:g", g=g, u=u)
+        return _with_nearest_event(row) if row else None
 
     def deletion_role(self, g: UUID, u: UUID, *, lock: bool) -> str | None:
         # Include previously archived tables, which regular membership lookup hides.
@@ -104,7 +116,7 @@ class PostgresGroupRepository(PostgresGroupAccess):
         )
         return occasion.id if occasion else None
 
-    def counts(self, g: UUID, event: UUID | None):
+    def counts(self, g: UUID, event: UUID | None) -> Sequence[Row]:
         return rows(
             self.db,
             f"""SELECT u.username,u.first_name,u.last_name,u.avatar_id,m.role,{ROLE_LABEL_SQL},
@@ -191,15 +203,17 @@ class PostgresGroupRepository(PostgresGroupAccess):
             params,
         )
 
-    def audio_overview(self, g: UUID):
-        return one(
+    def audio_overview(self, g: UUID) -> Row:
+        result = one(
             self.db,
-            """select count(*) filter(where a.status='ready') ready,
-        count(*) filter(where a.status='pending') pending,
-        count(*) filter(where a.status='failed') failed,
-        (select count(*) from voices where active) voices,
-        (select max(last_seen_at) from voices where active) synced
-        from events e join audio_assets a on a.event_id=e.id where e.group_id=:g and e.status<>'closed'
-        and (e.ends_at is null or e.ends_at>now())""",
+            f"""SELECT json_agg({RECORDINGS}) AS _recordings,
+                   (SELECT count(*) FROM voices WHERE active) AS voices,
+                   (SELECT max(last_seen_at) FROM voices WHERE active) AS synced
+               FROM events e JOIN fortunes f ON f.event_id=e.id
+               WHERE e.group_id=:g AND e.status<>'closed' AND e.audio_mode='required'
+                 AND (e.ends_at IS NULL OR e.ends_at>now())
+                 AND EXISTS (SELECT FROM audio_assets a WHERE a.event_id=e.id
+                     AND a.fortune_id=f.id AND a.status<>'obsolete')""",
             g=g,
         )
+        return recording_counts(result)

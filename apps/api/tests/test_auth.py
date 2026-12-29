@@ -987,6 +987,9 @@ def test_update_gender_and_correct_email_requires_password():
         assert login(client(), change["email"]).status_code == 200
         assert login(client(), profile["email"]).status_code == 401
         with engine.connect() as conn:
+            assert conn.execute(
+                text("SELECT email,gender FROM users WHERE id=:id"), profile
+            ).one() == (change["email"], change["gender"])
             assert conn.scalar(
                 text(
                     "SELECT revoked_at IS NOT NULL FROM otp_challenges WHERE reset_user_id=:id"

@@ -10,19 +10,40 @@ type Limit = Callable[[str, int, int], None]
 
 
 class Account(Protocol):
-    """An active account held under its row lock until the operation completes."""
+    """Read-only view of an active, locked account. Changes require a store call."""
 
-    id: UUID
-    username: str
-    first_name: str
-    middle_name: str
-    last_name: str
-    avatar_id: int
-    email: str | None
-    email_verified: bool
-    gender: str | None
-    password_hash: str | None
-    recovery_key_digest: bytes | None
+    @property
+    def id(self) -> UUID: ...
+
+    @property
+    def username(self) -> str: ...
+
+    @property
+    def first_name(self) -> str: ...
+
+    @property
+    def middle_name(self) -> str: ...
+
+    @property
+    def last_name(self) -> str: ...
+
+    @property
+    def avatar_id(self) -> int: ...
+
+    @property
+    def email(self) -> str | None: ...
+
+    @property
+    def email_verified(self) -> bool: ...
+
+    @property
+    def gender(self) -> str | None: ...
+
+    @property
+    def password_hash(self) -> str | None: ...
+
+    @property
+    def recovery_key_digest(self) -> bytes | None: ...
 
     @property
     def has_recovery_key(self) -> bool: ...
@@ -31,7 +52,19 @@ class Account(Protocol):
 class AccountLookup(Protocol):
     def by_id(self, uid: UUID) -> Account | None: ...
     def by_email(self, address: str, *, unverified: bool = False) -> Account | None: ...
+
+
+class ChallengeAccounts(AccountLookup, Protocol):
+    def release_email(self, uid: UUID) -> None: ...
+
+
+class CredentialStore(AccountLookup, Protocol):
     def by_username(self, username: str) -> Account | None: ...
+    def reset_password(
+        self, uid: UUID, password_hash: str, *, email_verified: bool
+    ) -> None:
+        """Replace the password and invalidate the recovery key atomically."""
+        ...
 
 
 class UsernameLookup(Protocol):
@@ -47,7 +80,12 @@ class RegistrationStore(Protocol):
 
 
 class ProfileStore(Protocol):
-    def save(self) -> None: ...
+    def save_profile(self, uid: UUID, *, email: str, gender: str) -> Account: ...
+    def confirm_email(self, uid: UUID) -> Account:
+        """Confirm the locked address and invalidate the recovery key."""
+        ...
+
+    def set_recovery_key(self, uid: UUID, key_digest: bytes) -> None: ...
     def avatar(self, uid: UUID, avatar: int) -> Mapping | None: ...
     def lock_memberships(self, uid: UUID) -> set[UUID]: ...
     def active_memberships(self, uid: UUID) -> Sequence[Membership]: ...

@@ -1,10 +1,12 @@
 """Account persistence and locking order for identity changes."""
 
+from collections.abc import Mapping
 from dataclasses import asdict
 from typing import NoReturn
+from uuid import UUID
 
 from psycopg.errors import UniqueViolation
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -27,30 +29,32 @@ class AccountRepository:
     def __init__(self, db: Session):
         self.db = db
 
-    def _active(self, *criteria):
+    def _active(self, *criteria) -> Account | None:
         return self.db.scalar(
             select(Account)
             .where(*criteria, Account.disabled_at.is_(None))
             .with_for_update()
         )
 
-    def by_id(self, uid):
+    def by_id(self, uid: UUID) -> Account | None:
         return self._active(Account.id == uid)
 
-    def by_email(self, address, *, unverified=False):
+    def by_email(self, address: str, *, unverified: bool = False) -> Account | None:
         if unverified:
             return self._active(
                 Account.email == address, Account.email_verified.is_(False)
             )
         return self._active(Account.email == address)
 
-    def by_username(self, username):
+    def by_username(self, username: str) -> Account | None:
         return self._active(Account.username == username)
 
     def username_for_email(self, email: str) -> str | None:
         return self.db.scalar(select(Account.username).where(Account.email == email))
 
-    def insert(self, details: SignupDetails, password_hash, username):
+    def insert(
+        self, details: SignupDetails, password_hash: str, username: str
+    ) -> UUID | None:
         try:
             return self.db.scalar(
                 insert(Account)
@@ -66,13 +70,42 @@ class AccountRepository:
         except IntegrityError as exc:
             _account_conflict(exc)
 
-    def save(self):
+    def _update(self, uid: UUID, **changes) -> Account:
+        """The caller holds the row lock. Return the persisted values even with an identity map."""
+        return self.db.scalars(
+            update(Account)
+            .where(Account.id == uid, Account.disabled_at.is_(None))
+            .values(**changes)
+            .returning(Account)
+            .execution_options(populate_existing=True)
+        ).one()
+
+    def save_profile(self, uid: UUID, *, email: str, gender: str) -> Account:
         try:
-            self.db.flush()
+            return self._update(uid, email=email, gender=gender)
         except IntegrityError as exc:
             _account_conflict(exc)
 
-    def avatar(self, uid, avatar):
+    def confirm_email(self, uid: UUID) -> Account:
+        return self._update(uid, email_verified=True, recovery_key_digest=None)
+
+    def release_email(self, uid: UUID) -> None:
+        self._update(uid, email=None)
+
+    def set_recovery_key(self, uid: UUID, key_digest: bytes) -> None:
+        self._update(uid, recovery_key_digest=key_digest)
+
+    def reset_password(
+        self, uid: UUID, password_hash: str, *, email_verified: bool
+    ) -> None:
+        self._update(
+            uid,
+            password_hash=password_hash,
+            recovery_key_digest=None,
+            email_verified=email_verified,
+        )
+
+    def avatar(self, uid: UUID, avatar: int) -> Mapping | None:
         return (
             self.db.execute(
                 text("""UPDATE users SET avatar_id=:avatar WHERE id=:u AND disabled_at IS NULL
@@ -84,7 +117,7 @@ class AccountRepository:
             .one_or_none()
         )
 
-    def lock_memberships(self, uid):
+    def lock_memberships(self, uid: UUID) -> set[UUID]:
         # Lock tables in stable order, then memberships, then the account. A transfer
         # waiting on another departure must see its newly assigned role.
         params = {"u": uid}
@@ -102,7 +135,7 @@ class AccountRepository:
         ).all()
         return locked
 
-    def active_memberships(self, uid):
+    def active_memberships(self, uid: UUID) -> list[Membership]:
         active = self.db.execute(
             text("""SELECT g.id,g.archived_at,m.role FROM memberships m JOIN groups g ON g.id=m.group_id
             WHERE m.user_id=:u AND m.status='active' ORDER BY g.id"""),
@@ -113,10 +146,10 @@ class AccountRepository:
             for row in active
         ]
 
-    def transfer(self, table, uid, *, archived):
+    def transfer(self, table: UUID, uid: UUID, *, archived: bool) -> None:
         pass_ownership(self.db, table, uid, archived=archived)
 
-    def anonymize(self, uid):
+    def anonymize(self, uid: UUID) -> None:
         params = {"u": uid}
         self.db.execute(text("DELETE FROM fortune_proposals WHERE user_id=:u"), params)
         self.db.execute(

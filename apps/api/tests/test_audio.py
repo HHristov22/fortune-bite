@@ -4,7 +4,7 @@ import os
 import subprocess
 from pathlib import Path
 from unittest.mock import Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -121,11 +121,11 @@ def test_sample_retry_budget(monkeypatch, scheduled):
 
     def fetch(path):
         attempts.append(path)
-        raise glaslab.response_failure(429, "10")
+        raise glaslab.response_failure(503, "10")
 
     monkeypatch.setattr(glaslab, "fetch_mp3", fetch)
     monkeypatch.setattr(glaslab.time, "sleep", pauses.append)
-    with pytest.raises(RecordingFailure, match="glaslab_429"):
+    with pytest.raises(RecordingFailure, match="glaslab_503"):
         glaslab.sample_audio("lora", scheduled=scheduled)
     assert attempts == ["/v1/voices/lora/sample"] * (1 if scheduled else 4)
     assert pauses == ([] if scheduled else [10, 10, 30])
@@ -241,7 +241,10 @@ def test_worker_leaves_unknown_revisions_for_a_compatible_worker(queue):
 def test_prepare_and_reopen_keep_the_existing_recording_revision(queue, monkeypatch):
     engine, event, client = queue
     current = Mock(
-        MODEL_REVISION="another-v2", EXTENSION=".ogg", MEDIA_TYPE="audio/ogg"
+        MODEL_REVISION="another-v2",
+        EXTENSION=".ogg",
+        MEDIA_TYPE="audio/ogg",
+        BACKOFF_KEY="another-backoff",
     )
     monkeypatch.setattr(formats, "registry", formats.RecordingFormats(current, glaslab))
     with engine.begin() as conn:
@@ -269,10 +272,24 @@ def test_prepare_and_reopen_keep_the_existing_recording_revision(queue, monkeypa
 def test_two_revisions_share_a_queue_and_retain_ready_audio(queue, monkeypatch):
     engine, original, client = queue
     current = Mock(
-        MODEL_REVISION="another-v2", EXTENSION=".ogg", MEDIA_TYPE="audio/ogg"
+        MODEL_REVISION="another-v2",
+        EXTENSION=".ogg",
+        MEDIA_TYPE="audio/ogg",
+        BACKOFF_KEY="another-backoff",
     )
     current.fingerprint.return_value = "e" * 64
-    current.matches_fingerprint.side_effect = lambda row: row["fingerprint"] == "e" * 64
+
+    def compatible(row):
+        # The draw projection must preserve the types and decimal precision
+        # that the adapter saw while recording, even through SQL JSON aggregates.
+        return (
+            row["fingerprint"] == "e" * 64
+            and isinstance(row["event_id"], UUID)
+            and isinstance(row["fortune_id"], UUID)
+            and str(row["speed"]) == str(row["melody"]) == "1.00"
+        )
+
+    current.matches_fingerprint.side_effect = compatible
     current.synthesize.return_value = (b"new-format", 100)
     previous = Mock(return_value=(b"earlier-format", 100))
     monkeypatch.setattr(glaslab, "synthesize", previous)
@@ -295,7 +312,17 @@ def test_two_revisions_share_a_queue_and_retain_ready_audio(queue, monkeypatch):
         )
     added = client.post(f"/events/{new}/fortunes", json={"display_text": "Празник!"})
     assert added.status_code == 201, added.text
-    assert worker.once() and worker.once() and not worker.once()
+    with engine.begin() as conn:
+        recordings.pause_provider(conn, glaslab.BACKOFF_KEY, 60)
+        conn.exec_driver_sql("UPDATE jobs SET run_after=now()-interval '16 minutes'")
+    assert worker.queue_metrics()["overdue_seconds"] >= 960
+    assert worker.once() and not worker.once()
+    assert worker.queue_metrics()["overdue_seconds"] == 0
+    previous.assert_not_called()
+    current.synthesize.assert_called_once()
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM worker_leases WHERE task='glaslab-backoff'")
+    assert worker.once() and not worker.once()
     previous.assert_called_once()
     current.synthesize.assert_called_once()
     assert previous.call_args.args[0]["event_id"] == original
@@ -315,6 +342,7 @@ def test_two_revisions_share_a_queue_and_retain_ready_audio(queue, monkeypatch):
         (original, b"earlier-format", "audio/mpeg"),
         (new, b"new-format", "audio/ogg"),
     ):
+        assert client.get(f"/events/{event}/me").json()["remaining"] == 1
         result = client.post(f"/events/{event}/draw", json={})
         assert result.status_code == 201, result.text
         audio = client.get(result.json()["audio_url"].removeprefix("/api/v1"))
@@ -1357,3 +1385,119 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
                 received.add(response.content)
             assert not expected
     assert len(received) == 40
+
+
+@pytest.mark.parametrize("cached", [True, False])
+def test_paused_provider_reuses_catalog_and_preserves_attempts(
+    queue, monkeypatch, cached
+):
+    engine, event, _ = queue
+    mp3 = glaslab.validate_audio(recording(b"\x00\x40\x00\xc0" * 1200))
+    with engine.begin() as conn:
+        conn.exec_driver_sql("""
+            DELETE FROM fortunes;
+            INSERT INTO builtin_fortunes(display_text,spoken_text,normalized_key)
+              VALUES ('Радост!', 'Радост!',repeat('a',64));
+            INSERT INTO fortunes(event_id,group_id,builtin_id,display_text,spoken_text,normalized_key)
+              SELECT e.id,e.group_id,b.id,b.display_text,b.spoken_text,b.normalized_key
+              FROM events e CROSS JOIN builtin_fortunes b;
+        """)
+        builtin_id = conn.scalar(text("select id from builtin_fortunes"))
+        assert not audio_queue.enqueue(conn, event)
+        recordings.pause_provider(conn, glaslab.BACKOFF_KEY, 60)
+    key = worker.catalog_key(
+        dict(
+            builtin_id=builtin_id,
+            spoken_text="Радост!",
+            voice_id="lora",
+            model_revision=glaslab.MODEL_REVISION,
+            speed=1,
+            melody=1,
+        )
+    )
+    if cached:
+        store.put(key, mp3[0])
+    synth = Mock(return_value=mp3)
+    monkeypatch.setattr(glaslab, "synthesize", synth)
+    assert worker.once() and not worker.once()
+    synth.assert_not_called()
+    with engine.begin() as conn:
+        assert audio_queue.ready(conn, event) is cached
+        if not cached:
+            assert conn.execute(
+                text("SELECT status,attempts,run_after>now() FROM jobs")
+            ).one() == ("queued", 0, True)
+            conn.exec_driver_sql(
+                "DELETE FROM worker_leases WHERE task='glaslab-backoff'; UPDATE jobs SET run_after=now()"
+            )
+    if not cached:
+        assert worker.once()
+        synth.assert_called_once()
+
+
+def test_pause_restores_exact_budget_on_reclaimed_last_lease(queue):
+    engine, _, _ = queue
+    with engine.begin() as conn:
+        assert recordings.claim(conn)
+        conn.exec_driver_sql(
+            "UPDATE jobs SET attempts=max_attempts,lease_until=now()-interval '1 second'"
+        )
+        job = recordings.claim(conn)
+        assert job["attempts"] == job["max_attempts"]
+        recordings.finish(
+            conn, job, error=RecordingFailure("provider_paused", delay=40)
+        )
+        assert conn.execute(
+            text("SELECT status,attempts=max_attempts,run_after>now() FROM jobs")
+        ).one() == ("queued", True, True)
+
+
+@pytest.mark.parametrize("scheduled", [True, False])
+def test_first_sample_429_pauses_voice_and_private_requests(
+    queue, monkeypatch, scheduled
+):
+    engine, _, _ = queue
+    fetch = Mock(side_effect=glaslab.response_failure(429, "40"))
+    voices = Mock()
+    monkeypatch.setattr(glaslab, "fetch_mp3", fetch)
+    monkeypatch.setattr(glaslab, "fetch_voices", voices)
+    monkeypatch.setattr(
+        glaslab.time, "sleep", lambda _: pytest.fail("unexpected local retry")
+    )
+    with pytest.raises(RecordingFailure, match="glaslab_429"):
+        worker.samples(scheduled=scheduled)
+    with pytest.raises(RecordingFailure, match="provider_paused"):
+        worker.samples(scheduled=scheduled)
+    with pytest.raises(RecordingFailure, match="provider_paused"):
+        worker.sync_voices()
+    fetch.assert_called_once()
+    voices.assert_not_called()
+    with engine.begin() as conn:
+        assert recordings.claim(conn) is None
+        assert conn.scalar(text("select attempts from jobs")) == 0
+
+
+@pytest.mark.parametrize("lost", ["occasion", "lease"])
+def test_quota_survives_cancellation_during_synthesis(queue, monkeypatch, lost):
+    engine, _, _ = queue
+
+    def synthesize(row):
+        with engine.begin() as conn:
+            if lost == "occasion":
+                conn.exec_driver_sql(
+                    "UPDATE events SET status='closed',closed_at=now()"
+                )
+            else:
+                conn.exec_driver_sql(
+                    "UPDATE jobs SET lease_until=now()-interval '1 second'"
+                )
+        raise glaslab.response_failure(429, "60")
+
+    monkeypatch.setattr(glaslab, "synthesize", synthesize)
+    assert worker.once()
+    with engine.begin() as conn:
+        assert recordings.provider_delay(conn, glaslab.BACKOFF_KEY) > 0
+        assert conn.scalar(text("SELECT status FROM jobs")) == (
+            None if lost == "occasion" else "running"
+        )
+        assert recordings.claim(conn) is None

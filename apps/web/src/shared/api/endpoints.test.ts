@@ -1,8 +1,45 @@
 import { afterEach, expect, expectTypeOf, test, vi } from "vitest";
 import type { components } from "../../api/generated/types";
-import { read, write } from "./endpoints";
+import { read, streamUrl, write } from "./endpoints";
 
 afterEach(() => vi.unstubAllGlobals());
+
+test("the browser receives typed stream and audio URLs without a JSON loader", () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  expect(streamUrl("/invitations/stream")).toBe("/api/v1/invitations/stream");
+  expect(streamUrl("/voices/{v}/sample", { path: { v: "a/b" } })).toBe(
+    "/api/v1/voices/a%2Fb/sample",
+  );
+  expect(
+    streamUrl("/events/{e}/fortunes/{f}/preview", { path: { e: "e", f: "f" } }),
+  ).toBe("/api/v1/events/e/fortunes/f/preview");
+  expect(
+    streamUrl("/events/{e}/me/audio", {
+      path: { e: "e" },
+      query: { draw_id: "a+b" },
+    }),
+  ).toBe("/api/v1/events/e/me/audio?draw_id=a%2Bb");
+  expect(fetch).not.toHaveBeenCalled();
+
+  const invalid = () => {
+    // @ts-expect-error SSE is an unbounded stream.
+    read("/invitations/stream");
+    // @ts-expect-error Audio samples are binary.
+    read("/voices/{v}/sample", { path: { v: "lora" } });
+    // @ts-expect-error Audio previews are binary.
+    read("/events/{e}/fortunes/{f}/preview", { path: { e: "e", f: "f" } });
+    // @ts-expect-error Personal recordings are binary.
+    read("/events/{e}/me/audio", { path: { e: "e" } });
+    // @ts-expect-error Both identifiers are required.
+    streamUrl("/events/{e}/fortunes/{f}/preview", { path: { e: "e" } });
+    // @ts-expect-error JSON resources should be loaded with read().
+    streamUrl("/voices");
+    // @ts-expect-error A stream URL has no load method.
+    streamUrl("/invitations/stream").load();
+  };
+  expectTypeOf(invalid).returns.toBeVoid();
+});
 
 test("a read shares its encoded path with the cache and passes through cancellation", async () => {
   const fetch = vi.fn(async () => Response.json([]));

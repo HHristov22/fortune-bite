@@ -7,7 +7,8 @@ import { Heading } from "./EventHeading";
 import { PastEvent } from "./PastEvent";
 import { TableContent } from "./TableBanitsa";
 import { Plate } from "./Plate";
-import { EventSettings } from "./EventSettings";
+import { CloseEvent, EventSettings } from "./EventSettings";
+import { requiresManualClose } from "./legacy";
 import { Writings } from "../fortunes/Writings";
 
 export function Manage({ userId }: { userId: string }) {
@@ -18,6 +19,13 @@ export function Manage({ userId }: { userId: string }) {
   if (!e) return <Feedback busy={!error} error={error} />;
   if (!e.is_owner) return <Navigate to={"/groups/" + e.group_id} replace />;
   if (e.read_only) return <PastEvent event={e} />;
+  if (requiresManualClose(e))
+    return (
+      <>
+        <Heading event={e} />
+        <CloseEvent event={e} />
+      </>
+    );
   return (
     <>
       <Feedback error={error} />

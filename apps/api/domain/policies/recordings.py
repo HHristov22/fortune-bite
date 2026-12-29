@@ -56,6 +56,8 @@ def retry_decision(
     error: RecordingFailure, attempts: int, maximum: int, *, jitter: float
 ) -> RetryDecision:
     """The attempt count excludes the current lease."""
+    if error.code == "provider_paused":
+        return RetryDecision(False, max(1, error.delay), refund_attempt=True)
     if error.code == "catalog_busy":
         return RetryDecision(False, 5, refund_attempt=True)
     failed = error.permanent or attempts + 1 >= maximum

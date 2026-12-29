@@ -28,6 +28,7 @@ _LATIN = {
 }
 _SEPARATORS = " -'’‐‑"
 _MAX_ATTEMPTS = 16
+MAX_NAME_LENGTH = 100
 
 
 class UsernameUnavailable(RuntimeError):

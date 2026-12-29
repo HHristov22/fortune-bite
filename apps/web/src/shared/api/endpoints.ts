@@ -1,15 +1,28 @@
 import type { paths } from "../../api/generated/types";
-import { ApiError, request } from "./http";
+import { API_BASE, ApiError, request } from "./http";
 
 type Routes = {
   [
-    Path in keyof paths as Path extends `/api/v1${infer Route}` ? Route : never
+    Path in keyof paths as Path extends `${typeof API_BASE}${infer Route}`
+      ? Route
+      : never
   ]: paths[Path];
 };
 type Method = "post" | "patch" | "put" | "delete";
 type RouteFor<M extends Method | "get"> = {
   [R in keyof Routes]: Routes[R][M] extends { responses: unknown } ? R : never;
 }[keyof Routes];
+type ReadFor<Media extends string> = {
+  [R in RouteFor<"get">]: Routes[R]["get"] extends {
+    responses: { 200: { content: infer Content } };
+  }
+    ? Extract<keyof Content, Media> extends never
+      ? never
+      : R
+    : never;
+}[RouteFor<"get">];
+type JsonRead = ReadFor<"application/json">;
+type StreamRead = ReadFor<"text/event-stream" | `audio/${string}`>;
 
 type Json<T> = T extends { content: { "application/json": infer Data } }
   ? Data
@@ -39,6 +52,7 @@ type Version<Operation> = Operation extends {
 
 type ReadParams<Operation> = Params<Operation> &
   Version<Operation> & { anonymous?: boolean };
+type ArgumentsFor<P> = {} extends P ? [P?] : [P];
 
 type Options = {
   path?: Record<string, string>;
@@ -77,12 +91,18 @@ async function execute<T>(path: string, method: string, options: Options) {
   }
 }
 
-// The same resolved URL identifies a read in the cache and on the wire.
-export function read<R extends RouteFor<"get">>(
+// EventSource and media elements consume a URL directly, without a JSON loader.
+export function streamUrl<R extends StreamRead>(
   route: R,
-  ...args: {} extends ReadParams<Routes[R]["get"]>
-    ? [ReadParams<Routes[R]["get"]>?]
-    : [ReadParams<Routes[R]["get"]>]
+  ...args: ArgumentsFor<Params<Routes[R]["get"]>>
+) {
+  return API_BASE + url(route, args[0] ?? {});
+}
+
+// The same resolved URL identifies a read in the cache and on the wire.
+export function read<R extends JsonRead>(
+  route: R,
+  ...args: ArgumentsFor<ReadParams<Routes[R]["get"]>>
 ) {
   const path = url(route, args[0] ?? {});
   return {

@@ -1,4 +1,5 @@
 import { test, expect, type Request } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import {
   account,
   button,
@@ -7,6 +8,111 @@ import {
   chooseFortunes,
   catalogFortunes,
 } from "./helpers";
+
+test("the owner can reach only closure on a published occasion without a deadline", async ({
+  page,
+}) => {
+  await account(page, ["Мария", "Иванова", "Колева"]);
+  await page.route("**/api/v1/events/*/manage", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        status: "open",
+        starts_at: new Date().toISOString(),
+        ends_at: null,
+        can_write: false,
+      },
+    });
+  });
+  await link(page, "Сложи трапеза").click();
+  await page.getByLabel("Име на трапезата").fill("Стар празник");
+  await button(page, "Сложи трапеза").click();
+  await link(page, "Управление").click();
+  await expect(button(page, "Прибери баницата")).toBeVisible();
+  await expect(button(page, "Запази настройките")).toHaveCount(0);
+  await expect(button(page, "Нов късмет")).toHaveCount(0);
+  await expect(page.getByLabel("Кога ще вдигнем трапезата?")).toHaveCount(0);
+  await expect(page.locator("textarea")).toHaveCount(0);
+  await page.unrouteAll({ behavior: "wait" });
+});
+
+test("ready recordings added and removed elsewhere follow the table poll", async ({
+  page,
+}) => {
+  await account(page, ["Мария", "Иванова", "Колева"]);
+  const fortunes = ["Радост!", "Здраве!"].map((display_text) => ({
+    id: randomUUID(),
+    display_text,
+    author_name: null,
+    source: "builtin",
+    author_id: null,
+    content_version: 1,
+    drawn: false,
+  }));
+  const started = new Date().toISOString();
+  let visible = fortunes.slice(0, 1);
+  let version = 2;
+  // The second contribution is already recorded before the next /manage poll.
+  await page.route("**/api/v1/events/*/manage", async (route) => {
+    const response = await route.fetch();
+    const count = visible.length;
+    await route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        status: "open",
+        starts_at: started,
+        version,
+        target_count: count,
+        count,
+        remaining: count,
+        total: count,
+        failed: 0,
+        pending: 0,
+        fortunes: visible,
+      },
+    });
+  });
+  await page.route("**/api/v1/events/*/preparation", async (route) => {
+    await route.fulfill({
+      json: {
+        version,
+        status: "open",
+        ready: visible.length,
+        total: visible.length,
+        failed: 0,
+        items: visible.map((f) => ({
+          fortune_id: f.id,
+          status: "ready",
+          error_code: null,
+          preview_url: `/api/v1/events/test/fortunes/${f.id}/preview`,
+        })),
+      },
+    });
+  });
+  await link(page, "Сложи трапеза").click();
+  await page.getByLabel("Име на трапезата").fill("Два записа");
+  await page.getByLabel("Как да поднесем късметите?").selectOption("required");
+  await button(page, "Сложи трапеза").click();
+  const listen = button(page, "Чуй записа");
+  await expect(listen).toHaveCount(1);
+  visible = fortunes;
+  version++;
+  await expect(page.getByText("Готови 2 от 2 записа")).toBeVisible({
+    timeout: 12000,
+  });
+  await expect(listen).toHaveCount(2);
+  visible = fortunes.slice(1);
+  version++;
+  await expect(page.getByText("Записът е готов", { exact: true })).toBeVisible({
+    timeout: 12000,
+  });
+  await expect(listen).toHaveCount(1);
+  await expect(page.locator(".fortune-sheet")).toContainText("Здраве!");
+  await page.unrouteAll({ behavior: "wait" });
+});
 
 test("a new table starts empty and supports catalog, manual and edited fortunes", async ({
   page,

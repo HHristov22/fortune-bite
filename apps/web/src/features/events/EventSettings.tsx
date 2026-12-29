@@ -44,7 +44,7 @@ export function EventSettings({ event: e }: { event: Management }) {
   const resume = useChange((_, refresh) =>
     resumeDraft(e.id, e.version, refresh),
   );
-  const close = useChange((_, refresh) => closeEvent(e.id, e.version, refresh));
+
   return (
     <section className="card stack">
       <h2>Настройки на баницата</h2>
@@ -83,6 +83,15 @@ export function EventSettings({ event: e }: { event: Management }) {
       <p>
         Опитаха баницата · {e.drawn_count} от {e.member_count}
       </p>
+      <CloseEvent event={e} />
+    </section>
+  );
+}
+
+export function CloseEvent({ event: e }: { event: Management }) {
+  const close = useChange((_, refresh) => closeEvent(e.id, e.version, refresh));
+  return (
+    <>
       <Feedback error={close.error} />
       {(e.status === "open" || e.status === "scheduled") && (
         <button
@@ -100,6 +109,6 @@ export function EventSettings({ event: e }: { event: Management }) {
           Прибери баницата
         </button>
       )}
-    </section>
+    </>
   );
 }

@@ -10,6 +10,7 @@ import { labels, Schedule } from "./EventHeading";
 import { PastEvent } from "./PastEvent";
 import { Plate } from "./Plate";
 import { WriterPolicy } from "./EventSettings";
+import { requiresManualClose } from "./legacy";
 import { Writings } from "../fortunes/Writings";
 
 export function TableBanitsa({
@@ -57,14 +58,16 @@ export function TableContent({
           </Link>
         )}
       </div>
-      <div className="banitsa-layout">
-        <Plate event={e} userId={userId} />
-        <div className="stack">
-          <Writings event={e} userId={userId} />
-          <Proposals event={e} />
-          {e.is_owner && <WriterPolicy event={e} />}
+      {!requiresManualClose(e) && (
+        <div className="banitsa-layout">
+          <Plate event={e} userId={userId} />
+          <div className="stack">
+            <Writings event={e} userId={userId} />
+            <Proposals event={e} />
+            {e.is_owner && <WriterPolicy event={e} />}
+          </div>
         </div>
-      </div>
+      )}
       {counts}
     </>
   );

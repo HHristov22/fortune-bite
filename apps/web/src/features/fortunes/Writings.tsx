@@ -28,11 +28,7 @@ export function Writings({
   userId: string;
 }) {
   const eventId = e.id;
-  const recordings = usePreparation(
-    eventId,
-    e.audio_mode === "required" && e.count > 0 && !e.read_only,
-    e.pending > 0 || e.status === "preparing",
-  );
+  const recordings = usePreparation(e);
   const byFortune = new Map(
     recordings.data?.items.map((item) => [item.fortune_id, item]),
   );
@@ -45,17 +41,20 @@ export function Writings({
       <h2>{e.is_owner ? "Всички късмети" : "Моите текстове"}</h2>
       <Counter event={e} />
       <Feedback error={remove.error || recordings.error} />
-      {e.audio_mode === "required" && e.count > 0 && recordings.data && (
-        <p role="status">
-          {recordings.data.total === 1
-            ? recordings.data.ready === 1
-              ? "Записът е готов"
-              : "Записът още не е готов"
-            : `Готови ${recordings.data.ready} от ${recordings.data.total} записа`}
-          {recordings.data.failed > 0 &&
-            ` · Неуспешни записи ${recordings.data.failed}`}
-        </p>
-      )}
+      {e.audio_mode === "required" &&
+        e.count > 0 &&
+        !recordings.isPlaceholderData &&
+        recordings.data && (
+          <p role="status">
+            {recordings.data.total === 1
+              ? recordings.data.ready === 1
+                ? "Записът е готов"
+                : "Записът още не е готов"
+              : `Готови ${recordings.data.ready} от ${recordings.data.total} записа`}
+            {recordings.data.failed > 0 &&
+              ` · Неуспешни записи ${recordings.data.failed}`}
+          </p>
+        )}
       {!e.fortunes.length && (
         <p>
           {e.is_owner
@@ -79,7 +78,11 @@ export function Writings({
                 <p>{f.display_text}</p>
                 <strong>{authorLabel(f)}</strong>
                 {e.audio_mode === "required" && recording && (
-                  <Recording item={recording} eventId={eventId} />
+                  <Recording
+                    key={f.content_version}
+                    item={recording}
+                    eventId={eventId}
+                  />
                 )}
                 {!f.drawn && e.can_write && (e.is_owner || canEdit) && (
                   <div className="row sheet-actions">

@@ -1,4 +1,5 @@
 import type { components } from "../../api/generated/types";
+import { MAX_NAME_LENGTH } from "../../api/generated/limits";
 import { z } from "zod";
 
 export const fields = [
@@ -6,7 +7,15 @@ export const fields = [
   ["middle_name", "Бащино име", "additional-name"],
   ["last_name", "Фамилия", "family-name"],
 ] as const;
-const name = z.string().trim().min(1, "Въведи име.").max(80, "До 80 знака.");
+// Match the API's Unicode code point count. HTML maxlength counts UTF-16 units.
+const name = z
+  .string()
+  .trim()
+  .min(1, "Въведи име.")
+  .refine(
+    (value) => Array.from(value).length <= MAX_NAME_LENGTH,
+    `До ${MAX_NAME_LENGTH} знака.`,
+  );
 export const schema = z.object({
   first_name: name.optional(),
   middle_name: name.optional(),

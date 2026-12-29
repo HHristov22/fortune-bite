@@ -1,4 +1,5 @@
 import { historyPage, pageSize } from "./api";
+import { historyPollInterval } from "./queries";
 import { Link, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Back, Feedback } from "../../shared/components/ui";
@@ -18,10 +19,7 @@ export function History() {
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) =>
       historyPage(event, draw, pageParam, signal),
-    refetchInterval: (q) =>
-      q.state.data?.pages.some((page) => page.some((r) => r.audio_url))
-        ? 15000
-        : false,
+    refetchInterval: (q) => historyPollInterval(q.state.data?.pages),
     getNextPageParam: (last) =>
       last.length === pageSize ? last[last.length - 1].draw_id : undefined,
   });

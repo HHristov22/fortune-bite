@@ -37,7 +37,10 @@ CATALOG = "catalog-e238024ab114860e10a372511d16a06d6fcf9094808a921e87bef8cf8fe3c
 @pytest.fixture
 def alternate(monkeypatch):
     adapter = Mock(
-        MODEL_REVISION="another-v2", EXTENSION=".ogg", MEDIA_TYPE="audio/ogg"
+        MODEL_REVISION="another-v2",
+        EXTENSION=".ogg",
+        MEDIA_TYPE="audio/ogg",
+        BACKOFF_KEY="another-backoff",
     )
     adapter.fingerprint.return_value = "new-key"
     adapter.matches_fingerprint.side_effect = lambda row: (

@@ -1537,6 +1537,57 @@ def test_pending_catalog_proposal_survives_catalog_refresh(party):
             )
 
 
+@pytest.mark.parametrize("status", ["open", "scheduled"])
+def test_close_legacy_event_without_deadline_keeps_deadline_unset(party, status):
+    clients, _, group, path = party
+    with core.engine.begin() as conn:
+        legacy = conn.scalar(
+            text("""
+            INSERT INTO events(group_id,created_by,title,target_count,voice_id,model_revision,
+                               status,starts_at,ends_at,legacy_extra,audio_mode)
+            SELECT group_id,created_by,'Стар празник',1,voice_id,'unprepared',:status,
+                   CASE WHEN :status='open' THEN now()-interval '1 hour' ELSE now()+interval '1 day' END,
+                   NULL,true,'text_only'
+            FROM events WHERE id=:primary_id RETURNING id
+            """),
+            {"status": status, "primary_id": path.rsplit("/", 1)[1]},
+        )
+        before = conn.scalar(text("SELECT clock_timestamp()"))
+    url = f"/events/{legacy}/close"
+    owner = clients["maria"]
+    visible = check(owner.get(group + "/events?view=current"))
+    assert str(legacy) in {event["id"] for event in visible}
+    details = check(owner.get(f"/events/{legacy}/manage"))
+    assert details["is_owner"] and not details["read_only"]
+    assert not details["can_write"] and details["ends_at"] is None
+    check(owner.post(f"/events/{legacy}/draw", json={}), 409)
+    check(write(owner, f"/events/{legacy}", "Не може"), 409)
+    check(clients["guest"].post(url, json={"expected_version": 1}), 403)
+    check(owner.post(url, json={"expected_version": 2}), 409)
+    closed = check(owner.post(url, json={"expected_version": 1}))
+    assert closed["status"] == "closed" and closed["version"] == 2
+    assert closed["ends_at"] is None
+    with core.engine.connect() as conn:
+        row = conn.execute(
+            text("""SELECT ends_at,closed_at,purge_after,clock_timestamp() AS checked_at
+                    FROM events WHERE id=:e"""),
+            {"e": legacy},
+        ).one()
+    assert row.ends_at is None and before <= row.closed_at <= row.checked_at
+    assert row.purge_after - row.closed_at == timedelta(hours=2160)
+    check(owner.post(url, json={"expected_version": 2}), 409)
+
+
+def test_catalog_refuses_former_member_and_closed_event(party):
+    owner = start(party)
+    clients, _, _, path = party
+    remove_member(party, "guest")
+    check(clients["guest"].get(path + "/catalog"), 404)
+    check(write(owner, path, "Успех!"), 201)
+    check(action(owner, path, "close"))
+    assert check(owner.get(path + "/catalog"), 409)["detail"]["code"] == "invalid_state"
+
+
 def test_deadline_is_fixed_from_creation_including_early_close(party):
     clients, _, _, _ = party
     owner = clients["maria"]

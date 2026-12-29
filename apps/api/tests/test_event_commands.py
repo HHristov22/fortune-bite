@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from domain.entities import events as commands
 from domain.errors import DomainError
-from domain.interfaces.events import EventLifecycle
+from domain.interfaces.events import SettingsEditor
 from domain.services import events
 from presentation.schemas import event_commands as http
 
@@ -44,7 +44,7 @@ def test_settings_are_translated_without_http_objects():
 
 @pytest.mark.parametrize("name", ["voice_id", "audio_mode"])
 def test_clear_setting_cannot_bypass_version_or_validation(name):
-    repo = create_autospec(EventLifecycle, instance=True, spec_set=True)
+    repo = create_autospec(SettingsEditor, instance=True, spec_set=True)
     event = commands.EventState(
         uuid4(), uuid4(), 2, None, "draft", "required", "lora", "all"
     )

@@ -2,6 +2,8 @@ import type { components } from "../../api/generated/types";
 
 type ErrorPayload = components["schemas"]["ErrorResponse"];
 
+export const API_BASE = "/api/v1";
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -36,7 +38,7 @@ export async function request<T = void>(
   if (version !== undefined) headers.set("If-Match", String(version));
   let res: Response;
   try {
-    res = await fetch("/api/v1" + path, {
+    res = await fetch(API_BASE + path, {
       method,
       headers,
       body: JSON.stringify(body),

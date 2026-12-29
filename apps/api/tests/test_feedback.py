@@ -334,6 +334,85 @@ def test_interrupted_smtp_delivery_is_unknown_even_at_retry_limits(account):
     assert all(j["due_at"] is j["recipient"] is j["payload"] is None for j in pair)
 
 
+@pytest.mark.parametrize("unavailable", ["different_provider", "missing_settings"])
+def test_unavailable_transport_preserves_every_attempt_and_both_deliveries(
+    account, monkeypatch, unavailable
+):
+    c, _ = account
+    with patch("data.jobs.feedback.drain"):
+        ref = c.post(path, json=data(rating=5)).json()["reference"]
+    original = jobs(ref)
+    key = original[0]["submission"]
+    with patch("data.mail.delivery.deliver") as transport:
+        with monkeypatch.context() as settings:
+            if unavailable == "different_provider":
+                settings.setenv("MAIL_BACKEND", "resend")
+                settings.setattr(feedback, "configured", lambda: True)
+            else:
+                settings.delenv("SMTP_HOST")
+            for _ in range(6):
+                feedback.drain(key)
+            assert jobs(ref) == original
+            transport.assert_not_called()
+        feedback.drain(key)
+        assert transport.call_count == 2
+        assert all(j["state"] == "sent" and j["attempts"] == 1 for j in jobs(ref))
+
+
+def test_unavailable_provider_does_not_block_another_or_extend_retention(account):
+    c, _ = account
+    with patch("data.jobs.feedback.drain"):
+        ref = c.post(path, json=data(rating=5)).json()["reference"]
+    with engine.begin() as conn:
+        conn.execute(
+            text("""UPDATE feedback_outbox SET backend='gmail',due_at=now()-interval '1 minute'
+               WHERE reference=:ref AND audience='owner'"""),
+            {"ref": ref},
+        )
+    with patch("data.mail.delivery.deliver") as transport:
+        feedback.drain()
+        owner_job, sender_job = jobs(ref)
+        assert owner_job["state"] == "pending" and owner_job["attempts"] == 0
+        assert sender_job["state"] == "sent" and sender_job["attempts"] == 1
+        with engine.begin() as conn:
+            conn.execute(
+                text("""UPDATE feedback_outbox SET created_at=now()-interval '21 hours'
+                    WHERE reference=:ref AND audience='owner'"""),
+                {"ref": ref},
+            )
+        feedback.drain()
+        transport.assert_called_once()
+    expired = jobs(ref)[0]
+    assert expired["state"] == "failed" and expired["attempts"] == 0
+    assert expired["due_at"] is expired["payload"] is expired["recipient"] is None
+
+
+def test_original_transport_controls_replay_during_backend_switch(account, monkeypatch):
+    c, _ = account
+    with patch("data.jobs.feedback.drain"):
+        ref = c.post(path, json=data(rating=4)).json()["reference"]
+    with engine.begin() as conn:
+        conn.execute(
+            text("""UPDATE feedback_outbox SET state='sending',attempts=1,due_at=now(),
+                  backend=CASE WHEN audience='owner' THEN 'gmail' ELSE 'resend' END
+                WHERE reference=:ref"""),
+            {"ref": ref},
+        )
+    with patch("data.mail.delivery.deliver") as transport:
+        feedback.drain()
+        transport.assert_not_called()
+        smtp, resend = jobs(ref)
+        assert smtp["state"] == "unknown" and smtp["attempts"] == 1
+        assert smtp["recipient"] is smtp["payload"] is None
+        assert resend["state"] == "sending" and resend["attempts"] == 1
+        monkeypatch.setenv("MAIL_BACKEND", "resend")
+        monkeypatch.setattr(feedback, "configured", lambda: True)
+        feedback.drain()
+        transport.assert_called_once()
+        assert transport.call_args.kwargs["delivery_key"] == ref + "-sender"
+        assert jobs(ref)[1]["state"] == "sent" and jobs(ref)[1]["attempts"] == 2
+
+
 def test_timeout_and_permanent_refusal(account, caplog):
     c, me = account
     smtp = Mock()

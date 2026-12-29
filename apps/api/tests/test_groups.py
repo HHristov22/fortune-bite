@@ -15,6 +15,7 @@ from sqlalchemy import text
 
 from bootstrap import configure
 from config.settings import local
+from data.audio import formats, queue
 from data.database import runtime
 from data.inbox_stream import subscribe
 from domain.policies.invitations import (
@@ -395,11 +396,15 @@ def test_delete_preserves_only_received_text_and_retires_audio(family):
         e=group["event_id"],
         host=users["maria"]["id"],
         guest=users["guest"]["id"],
-        key=str(uuid4()),
+        key=f"{uuid4()}{formats.registry.current.EXTENSION}",
+        revision=formats.registry.current.MODEL_REVISION,
     )
     with runtime.engine.begin() as conn:
         conn.execute(
-            text("UPDATE events SET status='open',starts_at=now() WHERE id=:e"), params
+            text(
+                "UPDATE events SET status='open',starts_at=now(),model_revision=:revision WHERE id=:e"
+            ),
+            params,
         )
         params["f"] = conn.scalar(
             text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
@@ -410,9 +415,12 @@ def test_delete_preserves_only_received_text_and_retires_audio(family):
             text("INSERT INTO draws(event_id,user_id,fortune_id) VALUES(:e,:guest,:f)"),
             params,
         )
+        params["fingerprint"] = queue.fingerprint(
+            queue.versions(conn, params["e"], params["f"])[0]
+        )
         params["asset"] = conn.scalar(
             text("""INSERT INTO audio_assets(event_id,fortune_id,fingerprint,status,object_key,duration_ms)
-                    VALUES(:e,:f,:key,'ready',:key,100) RETURNING id"""),
+                    VALUES(:e,:f,:fingerprint,'ready',:key,100) RETURNING id"""),
             params,
         )
         conn.execute(

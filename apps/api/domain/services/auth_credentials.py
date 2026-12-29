@@ -10,7 +10,7 @@ from domain.errors import ErrorKind, fail
 from domain.identity import SessionGrant
 from domain.interfaces.auth import (
     Account,
-    AccountLookup,
+    CredentialStore,
     Limit,
     Passwords,
     UsernameLookup,
@@ -22,7 +22,7 @@ from domain.services.auth_sessions import SessionService
 
 @dataclass(frozen=True)
 class CredentialService:
-    accounts: AccountLookup
+    accounts: CredentialStore
     passwords: Passwords
     codes: CodeService
     sessions: SessionService
@@ -104,7 +104,7 @@ class CredentialService:
                 "invalid_recovery",
                 "Провери потребителското име и ключа за възстановяване.",
             )
-        return self._reset(account, password, previous)
+        return self._reset(account, password, previous, email_verified=False)
 
     def reset(
         self, cid: UUID, code: str, password: str, ip: str, previous: UUID | None
@@ -112,13 +112,18 @@ class CredentialService:
         self.limit("verify:" + ip, 120, 600)
         account = self.codes.consume(cid, code)
         # Only a consumed reset challenge proves mailbox access.
-        account.email_verified = True
-        return self._reset(account, password, previous)
+        return self._reset(account, password, previous, email_verified=True)
 
     def _reset(
-        self, account: Account, password: str, previous: UUID | None
+        self,
+        account: Account,
+        password: str,
+        previous: UUID | None,
+        *,
+        email_verified: bool,
     ) -> SessionGrant:
-        account.recovery_key_digest = None
-        account.password_hash = self.passwords.hash(password)
+        self.accounts.reset_password(
+            account.id, self.passwords.hash(password), email_verified=email_verified
+        )
         self.codes.revoke(account.id)
         return self.sessions.replace_all(account.id, account.username, previous)

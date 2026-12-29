@@ -14,6 +14,8 @@ class RecordingFormat(Protocol):
     MODEL_REVISION: str
     EXTENSION: str
     MEDIA_TYPE: str
+    # Versions using the same upstream quota must share the same key.
+    BACKOFF_KEY: str
 
     def fingerprint(self, row: Row) -> str: ...
     def matches_fingerprint(self, row: Row) -> bool: ...
@@ -52,11 +54,20 @@ class RecordingFormats:
                 != adapter.MEDIA_TYPE
             ):
                 raise ValueError("Conflicting recording media types")
+            if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*-backoff", adapter.BACKOFF_KEY):
+                raise ValueError("Invalid provider backoff key")
             self._by_revision[revision] = adapter
 
     @property
     def revisions(self) -> KeysView[str]:
         return self._by_revision.keys()
+
+    @property
+    def backoffs(self) -> dict[str, str]:
+        return {
+            revision: adapter.BACKOFF_KEY
+            for revision, adapter in self._by_revision.items()
+        }
 
     def for_revision(self, revision: str) -> RecordingFormat:
         try:
@@ -76,6 +87,7 @@ class RecordingFormats:
         key = row.get("object_key")
         return (
             adapter is not None
+            and (row.get("status") != "ready" or bool(key))
             and (not key or key.endswith(adapter.EXTENSION))
             and adapter.matches_fingerprint(row)
         )

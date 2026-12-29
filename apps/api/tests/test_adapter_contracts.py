@@ -30,9 +30,55 @@ from domain.services.audio import AudioService
 from domain.services.invitations import InvitationService
 
 if TYPE_CHECKING:
+    from datetime import datetime
+    from typing import assert_type
+    from uuid import UUID
+
+    from domain.entities.events import EventState
+    from domain.services.event_access import locked
+
+    def _check_event_lock(repo: events.EventLock, event: UUID, user: UUID) -> None:
+        snapshot, role = locked(repo, event, user, {"open"})
+        assert_type(snapshot, EventState)
+        assert_type(snapshot.ends_at, datetime | None)
+        assert_type(role, str)
+
     # FastAPI resolves the dependency at runtime. Check each declared port in mypy too.
-    _reader: type[events.EventReader] = PostgresEventRepository
-    _lifecycle: type[events.EventLifecycle] = PostgresEventRepository
+    _challenges: type[auth.ChallengeAccounts] = AccountRepository
+    _credentials: type[auth.CredentialStore] = AccountRepository
+    _profiles: type[auth.ProfileStore] = AccountRepository
+    _registration: type[auth.RegistrationStore] = AccountRepository
+    _lookup: type[auth.UsernameLookup] = AuthTransactions
+    _sessions: type[auth.SessionStore] = SessionRepository
+    _codes: type[auth.ChallengeStore] = ChallengeRepository
+    _passwords: auth.Passwords = auth_credentials
+    _signatures: auth.Signatures = auth_credentials
+    _audio: type[audio.AudioRepository] = PostgresAudioRepository
+    _playback: audio.RecordingReader = playback
+    _read_draws: type[draws.DrawReader] = PostgresDrawRepository
+    _write_draws: type[draws.DrawWriter] = PostgresDrawRepository
+    _read_groups: type[groups.GroupReader] = PostgresGroupRepository
+    _write_groups: type[groups.GroupWriter] = PostgresGroupRepository
+    _issuer: type[groups.InvitationIssuer] = InvitationService
+    _read_invites: type[groups.InvitationReader] = PostgresInvitationRepository
+    _write_invites: type[groups.InvitationRepository] = PostgresInvitationRepository
+    _read_members: type[groups.MembershipReader] = PostgresMembershipRepository
+    _write_members: type[groups.MembershipRepository] = PostgresMembershipRepository
+    _outbox: type[feedback.FeedbackOutbox] = PostgresFeedbackOutbox
+    _transaction: type[UnitOfWork] = Session
+
+    _list_events: type[events.EventList] = PostgresEventRepository
+    _management: type[events.ManagementReader] = PostgresEventRepository
+    _contributions: type[events.ContributionsReader] = PostgresEventRepository
+    _catalog_reader: type[events.CatalogReader] = PostgresEventRepository
+    _change_writers: type[events.WriterPolicy] = PostgresEventRepository
+    _edit: type[events.SettingsEditor] = PostgresEventRepository
+    _collect: type[events.EventCollection] = PostgresEventRepository
+    _prepare: type[events.EventPreparation] = PostgresEventRepository
+    _text_only: type[events.TextOnlySwitch] = PostgresEventRepository
+    _publish: type[events.EventPublication] = PostgresEventRepository
+    _close: type[events.EventClosure] = PostgresEventRepository
+    _discard_draft: type[events.DraftDiscard] = PostgresEventRepository
     _manual: type[events.ManualSubmission] = PostgresEventRepository
     _catalog: type[events.CatalogSubmission] = PostgresEventRepository
     _approval: type[events.ProposalApproval] = PostgresEventRepository
@@ -42,7 +88,8 @@ if TYPE_CHECKING:
     _removal: type[events.FortuneRemoval] = PostgresEventRepository
 
 ADAPTERS: dict[type, type | ModuleType] = {
-    auth.AccountLookup: AccountRepository,
+    auth.ChallengeAccounts: AccountRepository,
+    auth.CredentialStore: AccountRepository,
     auth.ProfileStore: AccountRepository,
     auth.RegistrationStore: AccountRepository,
     auth.UsernameLookup: AuthTransactions,
@@ -61,8 +108,18 @@ ADAPTERS: dict[type, type | ModuleType] = {
     groups.InvitationRepository: PostgresInvitationRepository,
     groups.MembershipReader: PostgresMembershipRepository,
     groups.MembershipRepository: PostgresMembershipRepository,
-    events.EventReader: PostgresEventRepository,
-    events.EventLifecycle: PostgresEventRepository,
+    events.EventList: PostgresEventRepository,
+    events.ManagementReader: PostgresEventRepository,
+    events.ContributionsReader: PostgresEventRepository,
+    events.CatalogReader: PostgresEventRepository,
+    events.WriterPolicy: PostgresEventRepository,
+    events.SettingsEditor: PostgresEventRepository,
+    events.EventCollection: PostgresEventRepository,
+    events.EventPreparation: PostgresEventRepository,
+    events.TextOnlySwitch: PostgresEventRepository,
+    events.EventPublication: PostgresEventRepository,
+    events.EventClosure: PostgresEventRepository,
+    events.DraftDiscard: PostgresEventRepository,
     events.ManualSubmission: PostgresEventRepository,
     events.CatalogSubmission: PostgresEventRepository,
     events.ProposalApproval: PostgresEventRepository,
@@ -82,6 +139,12 @@ def test_adapter_accepts_protocol_calls(port):
         if name.startswith("_"):
             continue
         target = inspect.signature(getattr(adapter, name))
+        assert target.return_annotation is not inspect.Signature.empty, name
+        assert all(
+            param.annotation is not inspect.Parameter.empty
+            for param in target.parameters.values()
+            if param.name != "self"
+        ), name
         params = list(inspect.signature(method).parameters.values())[1:]
         for named, omit_defaults in [(True, False), (True, True), (False, False)]:
             args = [None] if inspect.isclass(adapter) else []

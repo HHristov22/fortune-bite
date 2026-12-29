@@ -1,5 +1,6 @@
 """Claim and settle leased recording work under row locks."""
 
+import json
 import random
 
 from sqlalchemy import text
@@ -13,20 +14,44 @@ WORKABLE = """g.archived_at IS NULL AND e.audio_mode='required'
  AND (e.ends_at IS NULL OR e.ends_at>clock_timestamp())"""
 
 
+def provider_delay(db, key: str) -> int:
+    return (
+        db.scalar(
+            text("""SELECT ceil(extract(epoch FROM expires_at-clock_timestamp()))::int
+                 FROM worker_leases WHERE task=:key AND expires_at>clock_timestamp()"""),
+            {"key": key},
+        )
+        or 0
+    )
+
+
+def pause_provider(db, key: str, delay: float) -> None:
+    db.execute(
+        text("""INSERT INTO worker_leases(task,token,expires_at)
+              VALUES (:key,gen_random_uuid(),now()+:delay*interval '1 second')
+              ON CONFLICT(task) DO UPDATE SET expires_at=greatest(worker_leases.expires_at,excluded.expires_at)"""),
+        {"key": key, "delay": delay},
+    )
+
+
 def claim(db):
+    # A built-in may already be cached. Only private jobs always need synthesis.
     job = (
         db.execute(
             text(f"""
         select j.id,j.asset_id,a.event_id,a.fortune_id,j.attempts,j.max_attempts,a.fingerprint
         from jobs j join audio_assets a on a.id=j.asset_id
         join events e on e.id=a.event_id join groups g on g.id=e.group_id
-        where {WORKABLE} and e.model_revision=ANY(CAST(:revisions AS text[]))
+        join fortunes f on f.event_id=e.id and f.id=a.fortune_id
+        join jsonb_each_text(cast(:backoffs as jsonb)) quota on quota.key=e.model_revision
+        where {WORKABLE}
         and a.status='pending' and ((j.status='queued' and j.run_after<=now())
             or (j.status='running' and j.lease_until<=now()))
-        and not exists (select from worker_leases where task='glaslab-backoff' and expires_at>now())
+        and (f.builtin_id is not null or not exists
+             (select from worker_leases where task=quota.value and expires_at>now()))
         order by j.run_after,j.id limit 1 for update of j skip locked
     """),
-            {"revisions": list(formats.registry.revisions)},
+            {"backoffs": json.dumps(formats.registry.backoffs)},
         )
         .mappings()
         .first()
@@ -53,6 +78,16 @@ def claim(db):
 
 
 def finish(db, job, key=None, ms=None, error=None):
+    # A provider's quota applies even if the event closed or the lease expired
+    # during I/O. Only the job-specific updates below require a current lease.
+    retry = None
+    if error:
+        retry = retry_decision(
+            error, job["attempts"], job["max_attempts"], jitter=random.random()
+        )
+        if retry.shared_backoff:
+            adapter = formats.registry.for_revision(job["model_revision"])
+            pause_provider(db, adapter.BACKOFF_KEY, retry.delay)
     e = job["event_id"]
     event = db.execute(
         text(f"""select e.id,e.status from events e join groups g on g.id=e.group_id
@@ -91,13 +126,12 @@ def finish(db, job, key=None, ms=None, error=None):
             job,
         )
         return False
-    if error:
-        retry = retry_decision(
-            error, job["attempts"], job["max_attempts"], jitter=random.random()
-        )
+    if retry:
         if retry.refund_attempt:
+            # claim() caps the increment at max_attempts, so decrementing the
+            # stored counter would grant an extra try on a reclaimed last lease.
             db.execute(
-                text("""UPDATE jobs SET status='queued',attempts=attempts-1,
+                text("""UPDATE jobs SET status='queued',attempts=:attempts,
                       run_after=now()+:delay*interval '1 second',lease_token=null,
                       lease_until=null,updated_at=now() WHERE id=:id"""),
                 dict(job, delay=retry.delay),
@@ -113,16 +147,6 @@ def finish(db, job, key=None, ms=None, error=None):
                 code=error.code,
             ),
         )
-        if retry.shared_backoff:
-            # Other instances and later ticks must respect the same Retry-After.
-            db.execute(
-                text("""
-              INSERT INTO worker_leases(task,token,expires_at)
-              VALUES ('glaslab-backoff',gen_random_uuid(),now()+:delay*interval '1 second')
-              ON CONFLICT(task) DO UPDATE SET expires_at=greatest(worker_leases.expires_at,excluded.expires_at)
-            """),
-                dict(delay=retry.delay),
-            )
         if retry.failed:
             db.execute(
                 text("update audio_assets set status='failed' where id=:asset_id"), job

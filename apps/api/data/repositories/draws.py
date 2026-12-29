@@ -1,23 +1,32 @@
 """PostgreSQL projections and serialized allocation writes for a single transaction."""
 
+from collections.abc import Sequence
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from data.repositories.stock import AVAILABLE, stock
-from domain.interfaces.draws import DrawEvent, Stock
+from data.repositories.stock import DRAWN, RECORDINGS, recording_state, stock
+from domain.interfaces.draws import DrawEvent, Row, Stock
 
-RESULT_SQL = """
+_AUDIO = """e.audio_mode='required' AND e.status IN ('open','scheduled') AND e.ends_at>clock_timestamp()"""
+RESULT_SQL = f"""
 SELECT d.request_id,d.id AS draw_id,d.event_id,f.display_text,a.first_name || ' ' || a.last_name AS author_name,d.drawn_at,
 CASE WHEN f.builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source,
-(e.audio_mode='required' AND e.status IN ('open','scheduled') AND e.ends_at>clock_timestamp()) AS audio_available
+CASE WHEN {_AUDIO} THEN {RECORDINGS} END AS _recordings
 FROM draws d JOIN fortunes f ON f.event_id=d.event_id AND f.id=d.fortune_id
 LEFT JOIN users a ON a.id=f.author_id AND a.disabled_at IS NULL
 JOIN events e ON e.id=d.event_id JOIN groups g ON e.group_id=g.id
 JOIN memberships m ON m.group_id=g.id AND m.user_id=d.user_id
 WHERE d.user_id=:u AND d.hidden_at IS NULL AND m.status='active' AND g.archived_at IS NULL
 """
+
+
+def _result(row):
+    item = dict(row)
+    item["audio_available"] = recording_state(item.pop("_recordings")) == "ready"
+    return item
 
 
 class PostgresDrawRepository:
@@ -41,20 +50,17 @@ class PostgresDrawRepository:
             )
         )
 
-    def archive(self, e: UUID):
+    def archive(self, e: UUID) -> Sequence[Row]:
         # Do not join draws. The same list includes both claimed and unclaimed texts.
-        return (
-            self.db.execute(
-                text("""SELECT f.display_text, u.first_name || ' ' || u.last_name AS author_name,
+        rows = self.db.execute(
+            text("""SELECT f.display_text, u.first_name || ' ' || u.last_name AS author_name,
               CASE WHEN f.builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source,
               NULL::text AS audio_url
               FROM fortunes f LEFT JOIN users u ON u.id=f.author_id AND u.disabled_at IS NULL
               WHERE f.event_id=:e ORDER BY f.id"""),
-                {"e": e},
-            )
-            .mappings()
-            .all()
+            {"e": e},
         )
+        return [dict(row) for row in rows.mappings()]
 
     def history(
         self,
@@ -64,23 +70,22 @@ class PostgresDrawRepository:
         before: UUID | None,
         draw: UUID | None,
         limit: int,
-    ):
+    ) -> Sequence[Row]:
         # Live and archived titles are shared, not snapshots from the day of a draw.
         # Both may contain a rename that happened after the recipient left.
-        return (
+        page = (
             self.db.execute(
-                text("""
+                text(f"""
         SELECT p.draw_id,p.event_id,coalesce(f.display_text,p.archived_text) AS display_text,
           p.source,p.drawn_at,a.first_name || ' ' || a.last_name AS author_name,
           CASE WHEN m.user_id IS NOT NULL THEN coalesce(e.title,o.title) ELSE 'Трапеза' END AS title,
           CASE WHEN m.user_id IS NOT NULL THEN g.name ELSE 'Трапеза' END AS group_name,
           (m.user_id IS NOT NULL AND d.id IS NOT NULL
            AND coalesce(e.purge_after,e.ends_at+interval '2160 hours','infinity')>clock_timestamp()) AS accessible,
-          (m.user_id IS NOT NULL AND d.id IS NOT NULL
-            AND e.audio_mode='required' AND e.status IN ('open','scheduled') AND e.ends_at>clock_timestamp()
-            ) AS audio_available,
-          CASE WHEN e.status IN ('open','scheduled') AND e.audio_mode='required' AND e.ends_at>clock_timestamp()
-            AND m.user_id IS NOT NULL THEN e.ends_at END AS available_until
+          CASE WHEN m.user_id IS NOT NULL AND d.id IS NOT NULL AND {_AUDIO}
+            THEN {RECORDINGS} END AS _recordings,
+          CASE WHEN m.user_id IS NOT NULL AND d.id IS NOT NULL AND {_AUDIO}
+            THEN e.ends_at END AS available_until
         FROM personal_fortunes p
         LEFT JOIN fortunes f ON f.event_id=p.event_id AND f.id=p.fortune_id
         LEFT JOIN archived_occasions o ON o.id=p.archive_id
@@ -100,6 +105,7 @@ class PostgresDrawRepository:
             .mappings()
             .all()
         )
+        return [_result(row) for row in page]
 
     def event(self, e: UUID, u: UUID, *, lock: bool) -> DrawEvent | None:
         # Keep the allocation lock before membership locks, as for table deletion.
@@ -126,10 +132,10 @@ class PostgresDrawRepository:
             return None
         return DrawEvent(**record)
 
-    def now(self):
+    def now(self) -> datetime:
         return self.db.scalar(text("SELECT clock_timestamp()"))
 
-    def transition(self, e: UUID, status: str):
+    def transition(self, e: UUID, status: str) -> None:
         if status == "closed":
             sql = """UPDATE events SET status='closed',closed_at=ends_at,
             purge_after=ends_at+interval '2160 hours',version=version+1 WHERE id=:e"""
@@ -139,8 +145,8 @@ class PostgresDrawRepository:
             raise ValueError("Invalid draw transition")
         self.db.execute(text(sql), {"e": e})
 
-    def results(self, e: UUID, u: UUID):
-        return (
+    def results(self, e: UUID, u: UUID) -> Sequence[Row]:
+        results = (
             self.db.execute(
                 text(RESULT_SQL + " AND d.event_id=:e ORDER BY d.drawn_at DESC"),
                 {"e": e, "u": u},
@@ -148,12 +154,13 @@ class PostgresDrawRepository:
             .mappings()
             .all()
         )
+        return [_result(row) for row in results]
 
     def stock(self, e: UUID) -> Stock:
         return stock(self.db, e)
 
-    def existing(self, e: UUID, u: UUID, request_id: UUID):
-        return (
+    def existing(self, e: UUID, u: UUID, request_id: UUID) -> Row | None:
+        row = (
             self.db.execute(
                 text(RESULT_SQL + " AND d.event_id=:e AND d.request_id=:r"),
                 {"e": e, "u": u, "r": request_id},
@@ -161,6 +168,7 @@ class PostgresDrawRepository:
             .mappings()
             .first()
         )
+        return _result(row) if row else None
 
     def hidden(self, e: UUID, u: UUID, request_id: UUID) -> bool:
         return bool(
@@ -172,12 +180,19 @@ class PostgresDrawRepository:
             )
         )
 
-    def available(self, e: UUID):
-        return self.db.scalars(
-            text(f"""SELECT f.id FROM fortunes f JOIN events e ON e.id=f.event_id
-            WHERE f.event_id=:e AND {AVAILABLE}"""),
+    def available(self, e: UUID) -> list[UUID]:
+        candidates = self.db.execute(
+            text(f"""SELECT f.id, e.audio_mode,
+                     CASE WHEN e.audio_mode='required' THEN {RECORDINGS} END AS assets
+                 FROM fortunes f JOIN events e ON e.id=f.event_id
+                 WHERE f.event_id=:e AND NOT {DRAWN}"""),
             {"e": e},
-        ).all()
+        )
+        return [
+            row.id
+            for row in candidates
+            if row.audio_mode == "text_only" or recording_state(row.assets) == "ready"
+        ]
 
     def allocate(self, e: UUID, u: UUID, request_id: UUID, fortune: UUID) -> bool:
         # Recheck at write time in case a lock wait crossed the deadline.

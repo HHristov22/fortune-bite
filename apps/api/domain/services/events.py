@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -5,35 +7,50 @@ from domain.entities.events import (
     Action,
     Collect,
     Edit,
+    EventState,
     Omitted,
     SetWriters,
 )
 from domain.errors import ErrorKind, conflict, fail, stale
 from domain.inputs import validate_spoken
 from domain.interfaces.events import (
-    EventLifecycle,
-    EventReader,
+    CatalogReader,
+    ContributionsReader,
+    DraftDiscard,
+    EventClosure,
+    EventCollection,
+    EventDetails,
+    EventList,
+    EventPreparation,
+    EventPublication,
+    EventValidation,
+    ManagementReader,
+    Row,
+    SettingsEditor,
+    TextOnlySwitch,
+    WriterChange,
+    WriterPolicy,
 )
 from domain.occasion import WriterMode, initial_deadline
 from domain.policies.contributions import ADDING
 from domain.policies.group_access import missing
-from domain.services.event_access import changed, locked
+from domain.services.event_access import changed, locked, require_unexpired
 
 
 def list_events(
-    repo: EventReader,
+    repo: EventList,
     g: UUID,
     u: UUID,
     view: Literal["current", "past"] | None = None,
     before: UUID | None = None,
-):
+) -> Sequence[Row] | Row:
     repo.membership(g, u)
     if view != "past" and before is not None:
         fail(ErrorKind.INVALID_INPUT, "invalid_cursor", "Избери миналите празници.")
     return repo.list_events(g, u, view, before)
 
 
-def readable(repo: EventReader, e, u):
+def _details(repo: EventDetails, e: UUID, u: UUID) -> Row:
     found = repo.readable(e)
     if not found:
         missing()
@@ -49,8 +66,8 @@ def readable(repo: EventReader, e, u):
     }
 
 
-def management(repo: EventReader, e: UUID, u: UUID):
-    event = readable(repo, e, u)
+def management(repo: ManagementReader, e: UUID, u: UUID) -> Row:
+    event = _details(repo, e, u)
     counts = repo.member_counts(e, event["group_id"])
     return {
         **event,
@@ -59,16 +76,17 @@ def management(repo: EventReader, e: UUID, u: UUID):
     }
 
 
-def set_writers(repo: EventLifecycle, event, u, mode: WriterMode):
+def _set_writers(
+    repo: WriterChange, event: EventState, u: UUID, mode: WriterMode
+) -> None:
     if event.writer_mode == mode:
         return
-    repo.membership(event.group_id, u, host=True)
-    # Previously proposed texts still require an explicit decision.
+    # Both commands hold the owner membership lock. Old proposals still need a decision.
     repo.write_mode(event, mode)
     repo.audit(event.group_id, u, "event.writers", event.id)
 
 
-def change_writers(repo: EventLifecycle, e: UUID, u: UUID, data: SetWriters):
+def change_writers(repo: WriterPolicy, e: UUID, u: UUID, data: SetWriters) -> Row:
     event, _ = locked(
         repo,
         e,
@@ -77,11 +95,11 @@ def change_writers(repo: EventLifecycle, e: UUID, u: UUID, data: SetWriters):
         data,
         owner=True,
     )
-    set_writers(repo, event, u, data.writer_mode)
+    _set_writers(repo, event, u, data.writer_mode)
     return changed(repo, event, u)
 
 
-def edit(repo: EventLifecycle, e: UUID, u: UUID, data: Edit):
+def edit(repo: SettingsEditor, e: UUID, u: UUID, data: Edit) -> Row:
     event, _ = locked(repo, e, u, {"draft", "collecting", "open"}, data, owner=True)
     if data.ends_on is not None and (
         event.ends_at is not None or event.status != "draft"
@@ -116,7 +134,7 @@ def edit(repo: EventLifecycle, e: UUID, u: UUID, data: Edit):
     if audio_changed:
         repo.check_voice(values["voice_id"], values["audio_mode"])
     if data.writer_mode is not None:
-        set_writers(repo, event, u, data.writer_mode)
+        _set_writers(repo, event, u, data.writer_mode)
     if audio_changed or data.ends_on is not None:
         repo.save_settings(e, values)
     # Saving the deadline is the only activation step for a legacy draft.
@@ -124,7 +142,7 @@ def edit(repo: EventLifecycle, e: UUID, u: UUID, data: Edit):
     return changed(repo, event, u, status="collecting" if start else None)
 
 
-def collect(repo: EventLifecycle, e: UUID, u: UUID, data: Collect):
+def collect(repo: EventCollection, e: UUID, u: UUID, data: Collect) -> Row:
     event, _ = locked(
         repo, e, u, {"draft", "collecting", "preparing", "ready"}, data, owner=True
     )
@@ -140,29 +158,32 @@ def collect(repo: EventLifecycle, e: UUID, u: UUID, data: Collect):
     return changed(repo, event, u, status="draft" if data.draft else "collecting")
 
 
-def contributions(repo: EventReader, e: UUID, u: UUID):
-    event = readable(repo, e, u)
+def contributions(repo: ContributionsReader, e: UUID, u: UUID) -> Row:
+    event = _details(repo, e, u)
     return {
         **event,
         "fortunes": repo.by_author(e, u),
     }
 
 
-def catalog(repo: EventReader, e: UUID, u: UUID):
-    event = readable(repo, e, u)
-    if event["read_only"]:
-        conflict("Баницата вече е прибрана.")
-    return repo.catalog(e, u, event["is_owner"])
+def catalog(repo: CatalogReader, e: UUID, u: UUID) -> Sequence[Row]:
+    event = repo.catalog_event(e)
+    if event is None:
+        missing()
+    role = repo.membership(event.group_id, u)
+    require_unexpired(event, repo.now)
+    return repo.catalog(e, u, role == "owner")
 
 
-def validate_event(repo: EventLifecycle, event):
+def validate_event(repo: EventValidation, event: EventState) -> datetime:
     if not repo.has_fortunes(event.id):
         conflict("Добави поне един късмет.", "incomplete")
     if not event.ends_at or event.ends_at <= repo.now():
         conflict("Избери днешна или бъдеща дата.", "invalid_end")
+    return event.ends_at
 
 
-def prepare(repo: EventLifecycle, e: UUID, u: UUID, data: Action):
+def prepare(repo: EventPreparation, e: UUID, u: UUID, data: Action) -> Row:
     event, _ = locked(repo, e, u, {"collecting"}, data, owner=True)
     validate_event(repo, event)
     if event.audio_mode == "required":
@@ -179,37 +200,39 @@ def prepare(repo: EventLifecycle, e: UUID, u: UUID, data: Action):
     return changed(repo, event, u, status=status)
 
 
-def text_only(repo: EventLifecycle, e: UUID, u: UUID, data: Action):
+def text_only(repo: TextOnlySwitch, e: UUID, u: UUID, data: Action) -> Row:
     event, _ = locked(repo, e, u, {"preparing", "ready", "open"}, data, owner=True)
     repo.invalidate(e)
     repo.text_only(e)
     return changed(repo, event, u, status="open" if event.status == "open" else "ready")
 
 
-def publish(repo: EventLifecycle, e: UUID, u: UUID, data: Action):
+def publish(repo: EventPublication, e: UUID, u: UUID, data: Action) -> Row:
     event, _ = locked(repo, e, u, {"ready"}, data, owner=True)
-    validate_event(repo, event)
+    deadline = validate_event(repo, event)
     if event.audio_mode == "required":
         # A retired voice can still play a validated, already prepared recording.
         if not repo.ready(e):
             conflict("Изчакай да озвучим всички късмети.", "audio_pending")
     now = repo.now()
-    if now >= event.ends_at:
+    if now >= deadline:
         conflict("Баницата вече е прибрана.")
     repo.start(e, now)
     return changed(repo, event, u, status="open")
 
 
-def close_event(repo: EventLifecycle, e: UUID, u: UUID, data: Action):
+def close_event(repo: EventClosure, e: UUID, u: UUID, data: Action) -> Row:
     """Revoke access and queue private objects atomically via the close_audio trigger."""
     event, _ = locked(repo, e, u, {"scheduled", "open"}, data, owner=True)
-    when = min(event.ends_at, repo.now())
+    # Older open and scheduled occasions may never have received a deadline.
+    now = repo.now()
+    when = min(event.ends_at, now) if event.ends_at is not None else now
     repo.close(e, when)
     repo.audit(event.group_id, u, "event.close", event.id)
     return changed(repo, event, u)
 
 
-def discard_draft(repo: EventLifecycle, e: UUID, u: UUID, version: int):
+def discard_draft(repo: DraftDiscard, e: UUID, u: UUID, version: int) -> None:
     event = repo.lock(e)
     if not event:
         missing()

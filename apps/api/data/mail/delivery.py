@@ -47,9 +47,8 @@ def cloud_mail_ready():
     )
 
 
-def supports_idempotent_delivery(backend: str) -> bool:
-    """Resend honors the outbox key. SMTP Message-ID cannot prevent duplicates."""
-    return backend == "resend"
+# Resend honors the outbox key. SMTP Message-ID cannot prevent duplicates.
+IDEMPOTENT_BACKENDS = frozenset({"resend"})
 
 
 class DeliveryUnknown(Exception):

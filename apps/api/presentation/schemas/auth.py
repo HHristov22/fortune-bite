@@ -7,7 +7,7 @@ from email_validator import EmailNotValidError, validate_email
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from config.settings import local
-from domain.username import normalize_name
+from domain.username import MAX_NAME_LENGTH, normalize_name
 
 
 def normalize_email(value: str) -> str:
@@ -31,9 +31,9 @@ class Avatar(Input):
 
 
 class Names(Input):
-    first_name: str = Field(max_length=100)
-    middle_name: str = Field(max_length=100)
-    last_name: str = Field(max_length=100)
+    first_name: str = Field(max_length=MAX_NAME_LENGTH)
+    middle_name: str = Field(max_length=MAX_NAME_LENGTH)
+    last_name: str = Field(max_length=MAX_NAME_LENGTH)
 
     @field_validator("first_name", "middle_name", "last_name")
     @classmethod

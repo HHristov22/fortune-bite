@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from data.jobs import feedback
+from data.mail.delivery import IDEMPOTENT_BACKENDS
 from data.repositories.feedback import PostgresFeedbackOutbox
 from domain.entities.feedback import Feedback
 from domain.interfaces.feedback import FeedbackOutbox
@@ -66,27 +67,41 @@ def test_outbox_accepts_protocol_keywords(monkeypatch):
 
 @pytest.mark.parametrize(
     "backend,outcome",
-    [("mailpit", "unknown"), ("gmail", "unknown"), ("resend", "sent")],
+    [("mailpit", "unknown"), ("gmail", "unknown"), ("resend", None)],
 )
-def test_interrupted_delivery_requires_idempotent_transport(
-    monkeypatch, backend, outcome
-):
-    monkeypatch.setenv("MAIL_BACKEND", backend)
+def test_interrupted_delivery_requires_idempotent_transport(backend, outcome):
+    assert (
+        prior_outcome(
+            previous="sending",
+            expired=False,
+            attempts=2,
+            replay_safe=backend in IDEMPOTENT_BACKENDS,
+        )
+        == outcome
+    )
+
+
+@pytest.mark.parametrize("port", ["0", "65536", "²", "000001", ""])
+def test_invalid_local_port_never_claims_a_delivery(monkeypatch, port):
+    monkeypatch.setenv("MAIL_BACKEND", "mailpit")
     monkeypatch.setattr(feedback, "configured", lambda: True)
-    deliver = Mock(return_value="sent")
-    monkeypatch.setattr(feedback, "deliver_feedback", deliver)
-    job = dict(previous="sending", backend=backend, attempts=2, expired=False)
-    assert feedback.send(job) == outcome
-    assert deliver.call_count == int(outcome == "sent")
+    monkeypatch.setattr(feedback, "local", True)
+    monkeypatch.setenv("SMTP_HOST", "localhost")
+    monkeypatch.setenv("SMTP_FROM", "test@example.test")
+    monkeypatch.setenv("SMTP_PORT", port)
+    assert feedback.available_backend() is None
+    monkeypatch.setenv("SMTP_PORT", "1025")
+    assert feedback.available_backend() == "mailpit"
 
 
-def test_replay_safety_applies_to_original_transport(monkeypatch):
-    monkeypatch.setenv("MAIL_BACKEND", "resend")
-    job = dict(previous="sending", backend="gmail", attempts=2, expired=False)
-    assert feedback.send(job) == "unknown"
+def test_an_incomplete_local_transport_cannot_claim_mail(monkeypatch):
+    monkeypatch.setenv("MAIL_BACKEND", "mailpit")
+    monkeypatch.setattr(feedback, "configured", lambda: True)
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    assert feedback.available_backend() is None
 
 
-@pytest.mark.parametrize("expired,attempts", [(True, 1), (False, 6)])
+@pytest.mark.parametrize("expired,attempts", [(True, 1), (False, 5), (False, 6)])
 def test_interrupted_delivery_keeps_uncertainty_past_retry_limits(expired, attempts):
     args = dict(previous="sending", attempts=attempts, expired=expired)
     assert prior_outcome(**args, replay_safe=False) == "unknown"

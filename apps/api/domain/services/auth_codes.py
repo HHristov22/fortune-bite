@@ -10,7 +10,7 @@ from domain.errors import ErrorKind, fail
 from domain.identity import CodeMail, IssuedCode, SignupDetails
 from domain.interfaces.auth import (
     Account,
-    AccountLookup,
+    ChallengeAccounts,
     ChallengeStore,
     Limit,
     Signatures,
@@ -53,7 +53,7 @@ class CodeDelivery:
 @dataclass(frozen=True)
 class CodeService:
     store: ChallengeStore
-    accounts: AccountLookup
+    accounts: ChallengeAccounts
     signatures: Signatures
     limit: Limit
     configured: Callable[[], bool]
@@ -189,7 +189,7 @@ class CodeService:
             invalid_code()
         # Detach the address without authenticating the caller.
         self.store.revoke(account.id)
-        account.email = None
+        self.accounts.release_email(account.id)
 
     def revoke(self, uid: UUID) -> None:
         self.store.revoke(uid)

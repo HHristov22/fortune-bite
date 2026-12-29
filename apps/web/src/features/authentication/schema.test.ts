@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { signupDetails } from "./schema";
+import { MAX_NAME_LENGTH } from "../../api/generated/limits";
+import { fields, signupDetails } from "./schema";
 
 const details = {
   first_name: "Лора",
@@ -20,6 +21,31 @@ test("the first registration step sends no credentials or group code", () => {
   };
   expect(signupDetails.parse(input)).toEqual(details);
 });
+
+test.each(fields)(
+  "registration applies the API's name limit to %s",
+  (field) => {
+    for (const length of [80, 81, 100, 101]) {
+      const result = signupDetails.safeParse({
+        ...details,
+        [field]: "Я".repeat(length),
+      });
+      expect(result.success).toBe(length <= 100);
+      if (!result.success)
+        expect(result.error.issues[0].message).toBe(
+          `До ${MAX_NAME_LENGTH} знака.`,
+        );
+    }
+    // One non-BMP code point takes up two UTF-16 code units in a browser.
+    const value = "А".repeat(MAX_NAME_LENGTH - 1) + "𐞀";
+    expect(
+      signupDetails.safeParse({ ...details, [field]: value }).success,
+    ).toBe(true);
+    expect(
+      signupDetails.safeParse({ ...details, [field]: value + "А" }).success,
+    ).toBe(false);
+  },
+);
 
 test.each([0, 21, 1.5, undefined])(
   "registration requires an existing avatar, got %s",

@@ -5,7 +5,7 @@ from typing import NoReturn
 from uuid import UUID
 
 from domain.errors import ErrorKind, fail
-from domain.interfaces.groups import InvitationReader, InvitationRepository
+from domain.interfaces.groups import InvitationReader, InvitationRepository, Row
 from domain.policies.group_access import missing
 from domain.policies.invitations import INVITATION_ATTEMPTS, INVITATION_WINDOW_SECONDS
 
@@ -51,7 +51,7 @@ class InvitationService:
             f"invite:{actor}", INVITATION_ATTEMPTS, INVITATION_WINDOW_SECONDS
         )
 
-    def issue(self, g: UUID, actor: UUID):
+    def issue(self, g: UUID, actor: UUID) -> Row:
         """For a newly created or locked table, after charging the shared limit."""
         code = "".join(
             secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(10)

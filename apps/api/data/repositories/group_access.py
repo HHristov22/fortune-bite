@@ -14,8 +14,12 @@ OCCASION_ORDER = """CASE
     ELSE 2 END,
     abs(extract(epoch from coalesce(e.starts_at,e.created_at)-now())),e.id"""
 
-VISIBLE_OCCASION = """e.group_id=:g AND (e.status NOT IN ('closed','scheduled','open')
-        OR coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp())"""
+# Legacy open/scheduled occasions may have no deadline. They can still be
+# closed manually. A closed occasion must always have a finite retention date.
+RETAINED = """({event}.status NOT IN ('closed','scheduled','open')
+    OR ({event}.status IN ('open','scheduled') AND {event}.ends_at IS NULL AND {event}.purge_after IS NULL)
+    OR coalesce({event}.purge_after,{event}.ends_at+interval '2160 hours')>clock_timestamp())"""
+VISIBLE_OCCASION = "e.group_id=:g AND " + RETAINED.format(event="e")
 
 
 def one(db: Session, statement: str, **params):

@@ -1,5 +1,5 @@
 import re
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -18,6 +18,14 @@ from presentation.schemas.audio import (
 
 router = APIRouter()
 processing = APIRouter()
+
+_BINARY = {"audio/mpeg": {"schema": {"type": "string", "format": "binary"}}}
+_RANGE = {"Content-Range": {"schema": {"type": "string"}}}
+AUDIO_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {"description": "Complete recording", "content": _BINARY},
+    206: {"description": "Requested byte range", "headers": _RANGE, "content": _BINARY},
+    416: {"description": "Byte range not satisfiable", "headers": _RANGE},
+}
 
 
 def service(request: Request, db: DB):
@@ -88,7 +96,7 @@ def voices(audio: Audio, user: User) -> list[Voice]:
     ]
 
 
-@router.get("/voices/{v}/sample", response_class=Response)
+@router.get("/voices/{v}/sample", response_class=Response, responses=AUDIO_RESPONSES)
 def sample(v: str, request: Request, audio: Audio, user: User):
     return serve(request, audio.recordings, audio.sample(v))
 
@@ -110,7 +118,7 @@ def preparation(e: UUID, audio: Audio, user: User) -> Preparation:
         status=event["status"],
         total=len(items),
         ready=sum(i.status == "ready" for i in items),
-        failed=sum(i.status == "failed" for i in items),
+        failed=sum(i.status in ("failed", "missing") for i in items),
         items=items,
     )
 
@@ -121,12 +129,16 @@ def retry(e: UUID, f: UUID, audio: Audio, user: User, body: Retry) -> RetryResul
     return RetryResult(status="queued")
 
 
-@router.get("/events/{e}/fortunes/{f}/preview", response_class=Response)
+@router.get(
+    "/events/{e}/fortunes/{f}/preview",
+    response_class=Response,
+    responses=AUDIO_RESPONSES,
+)
 def preview(e: UUID, f: UUID, request: Request, audio: Audio, user: User):
     return serve(request, audio.recordings, *audio.preview(e, f, user["id"]))
 
 
-@router.get("/events/{e}/me/audio", response_class=Response)
+@router.get("/events/{e}/me/audio", response_class=Response, responses=AUDIO_RESPONSES)
 def mine(
     e: UUID, request: Request, audio: Audio, user: User, draw_id: UUID | None = None
 ):
