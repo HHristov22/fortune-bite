@@ -1,7 +1,7 @@
 # FortuneBite
 **One bite. One fortune.** · Хапка с късмет
 
-[Преглед на архитектурата и SOLID при схема 0025](docs/SOLID-REVIEW.md) · [Предишен преглед при схема 0019](docs/PROJECT-REVIEW.md)
+[Три слоя в бекенда и модули в React](docs/ARCHITECTURE.md#три-слоя-в-бекенда) · [Преглед на архитектурата и SOLID при схема 0025](docs/SOLID-REVIEW.md) · [Предишен преглед при схема 0019](docs/PROJECT-REVIEW.md)
 
 ## Вход и сесии
 

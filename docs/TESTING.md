@@ -14,6 +14,8 @@ python3 scripts/check_bundle.py
 python3 scripts/verify_routes.py http://localhost:5189
 ```
 
+За целенасочена проверка на архитектурата изпълни `scripts/qa.sh -q tests/test_architecture.py tests/test_auth_domain.py tests/test_table_services.py tests/test_event_domain.py`. В `apps/web` командата `npm test` проверява и зависимостите между функционалните модули. След промяна на API изпълни `scripts/client.sh` и прегледай разликата в `packages/api-client` и `apps/web/src/api/generated`.
+
 За [пълното аудио покритие](AUDIO.md) инсталирай FFmpeg на машината за тестовете. RustFS ползва временен контейнер на локален порт 19867.
 
 ```bash
