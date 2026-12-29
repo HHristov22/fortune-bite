@@ -1,5 +1,6 @@
 """Revoke recordings at close and drain the durable deletion queue after commit."""
 
+import logging
 import time
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -70,6 +71,17 @@ def flush_retired(*, strict=False, batch=500, seconds=10):
     if strict and error is not None:
         raise error
     return total
+
+
+def drain_after_close():
+    """Best effort only. The scheduled worker retries any unconfirmed deletions."""
+    try:
+        flush_retired(strict=True)
+    except Exception as exc:
+        # Storage errors can contain private object keys. Log only the failure type.
+        logging.getLogger("uvicorn.error").error(
+            "audio_deletion_deferred error=%s", type(exc).__name__
+        )
 
 
 def expire_recordings(*, strict=True, seconds=10):

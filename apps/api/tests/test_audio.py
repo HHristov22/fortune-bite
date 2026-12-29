@@ -14,8 +14,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy import event as sql_event
 from sqlalchemy.orm import Session
+from test_groups import household
 
 import audio
+import audio_queue
 import audio_store as store
 import audio_worker as worker
 import core
@@ -97,7 +99,7 @@ def test_glaslab_contract(monkeypatch, status, permanent, delay):
     with pytest.raises(worker.Failure) as exc:
         worker.synthesize(
             dict(
-                model_revision=audio.MODEL_REVISION,
+                model_revision=audio_queue.MODEL_REVISION,
                 voice_id="niki",
                 speed=1,
                 spoken_text="Успех!",
@@ -151,7 +153,7 @@ def queue(monkeypatch, tmp_path):
                 text("""insert into events(group_id,created_by,title,target_count,source_mode,voice_id,model_revision,status)
                 select group_id,user_id,'Празник',1,'manual','lora',:rev,'preparing'
                 from memberships where role='owner' returning id"""),
-                {"rev": audio.MODEL_REVISION},
+                {"rev": audio_queue.MODEL_REVISION},
             )
             conn.exec_driver_sql("""
                 insert into fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
@@ -172,7 +174,7 @@ def queue(monkeypatch, tmp_path):
                     audio_maintenance,
                 ):
                     step.upgrade()
-            assert not audio.enqueue(conn, event)
+            assert not audio_queue.enqueue(conn, event)
             users = dict(
                 conn.execute(text("select role,user_id from memberships")).all()
             )
@@ -218,21 +220,22 @@ def test_workers_and_crash(queue):
         worker.finish(conn, job, error=worker.Failure("glaslab_401", True))
         assert conn.scalar(text("select status from jobs")) == "failed"
     path = f"/events/{event}/fortunes/{job['fortune_id']}/retry"
-    assert client.post(path, json={}, headers={"actor": "member"}).status_code == 202
+    response = client.post(path, json={}, headers={"actor": "member"})
+    assert response.status_code == 202 and response.json() == {"status": "queued"}
     assert client.post(path, json={}).status_code == 409
     with engine.begin() as conn:
         old = worker.claim(conn)
-        audio.invalidate(conn, event)
+        audio_queue.invalidate(conn, event)
         conn.exec_driver_sql("update events set voice_id='yavor'")
-        assert not audio.enqueue(conn, event)
+        assert not audio_queue.enqueue(conn, event)
         new = worker.claim(conn)
         assert old["fingerprint"] != new["fingerprint"]
         conn.exec_driver_sql(
             "update fortunes set spoken_text='Усмивки!', content_version=content_version+1"
         )
         assert not worker.finish(conn, new, "stale.mp3", 100)
-        assert not audio.ready(conn, event)
-        assert not audio.enqueue(conn, event)
+        assert not audio_queue.ready(conn, event)
+        assert not audio_queue.enqueue(conn, event)
         assert worker.claim(conn)["fingerprint"] != new["fingerprint"]
 
 
@@ -277,7 +280,7 @@ def test_playback_and_recovery(queue, monkeypatch, real):
         (b"ID3", b"\xff")
     )
     with engine.begin() as conn:
-        assert audio.enqueue(conn, event)
+        assert audio_queue.enqueue(conn, event)
     published = client.post(
         f"/events/{event}/publish",
         json={"expected_version": detail["version"], "mode": "now"},
@@ -431,6 +434,104 @@ def test_manual_close_immediately_removes_recordings(queue, monkeypatch):
     assert client.get(f"/events/{event}/archive").json()[0]["display_text"] == "Радост!"
 
 
+@pytest.mark.parametrize("mode", ["text_only", "required"])
+def test_preparation_counts_actual_pieces_when_empty(mode):
+    with household(events.router, audio.router) as (clients, _):
+        host = clients["maria"]
+        group = host.post(
+            "/groups", json={"name": "Проверка", "audio_mode": mode}
+        ).json()
+        path = "/events/" + group["event_id"]
+
+        def pieces(count):
+            preparation = host.get(path + "/preparation").json()
+            assert preparation["total"] == len(preparation["items"]) == count
+            return preparation["items"]
+
+        pieces(0)
+        assert (
+            host.post(path + "/fortunes", json={"display_text": "Празник!"}).status_code
+            == 201
+        )
+        piece = pieces(1)[0]
+        assert host.delete(
+            path + "/fortunes/" + piece["fortune_id"], headers={"If-Match": "1"}
+        ).is_success
+        pieces(0)
+
+
+def test_append_after_collect_restores_ready_audio_and_requeues_cancelled_jobs(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("AUDIO_DIR", str(tmp_path))
+    monkeypatch.setenv("STORAGE_BACKEND", "local")
+    with household(events.router, audio.router) as (clients, _):
+        host = clients["maria"]
+        group = host.post(
+            "/groups", json={"name": "Проверка", "audio_mode": "required"}
+        ).json()
+        event = group["event_id"]
+        path = "/events/" + event
+
+        def append(phrase):
+            result = host.post(path + "/fortunes", json={"display_text": phrase})
+            assert result.status_code == 201, result.text
+            return result.json()["version"]
+
+        append("Радост!")
+        version = append("Празник!")
+        # Reproduce a legacy partially prepared event on the current schema.
+        store.put("ready.mp3", recording(b"\x00\x40\x00\xc0" * 1200))
+        with core.engine.begin() as conn:
+            conn.execute(
+                text("UPDATE events SET status='preparing',starts_at=NULL WHERE id=:e"),
+                {"e": event},
+            )
+            ready, pending = conn.scalars(
+                text("SELECT id FROM audio_assets WHERE event_id=:e ORDER BY id"),
+                {"e": event},
+            )
+            conn.execute(
+                text(
+                    "UPDATE audio_assets SET status='ready',object_key='ready.mp3',duration_ms=100 WHERE id=:a"
+                ),
+                {"a": ready},
+            )
+            conn.execute(
+                text("UPDATE jobs SET status='succeeded',attempts=1 WHERE asset_id=:a"),
+                {"a": ready},
+            )
+            conn.execute(
+                text("""UPDATE jobs SET status='running',attempts=2,lease_token=gen_random_uuid(),
+                     lease_until=now()+interval '2 minutes' WHERE asset_id=:a"""),
+                {"a": pending},
+            )
+        back = host.post(
+            path + "/collect", json={"expected_version": version, "confirm": True}
+        )
+        assert back.status_code == 200 and back.json()["status"] == "collecting"
+        append("И още един!")
+        with core.engine.connect() as conn:
+            rows = conn.execute(
+                text("""SELECT a.id,a.status,a.object_key,j.status AS job,j.attempts,
+                     j.lease_token,j.run_after<=now() AS due,a.obsolete_at
+                     FROM audio_assets a LEFT JOIN jobs j ON j.asset_id=a.id WHERE event_id=:e"""),
+                {"e": event},
+            ).all()
+        assert len(rows) == 3 and {ready, pending} <= {r.id for r in rows}
+        assert all(r.obsolete_at is None for r in rows)
+        for r in rows:
+            if r.id == ready:
+                assert (r.status, r.object_key, r.job) == (
+                    "ready",
+                    "ready.mp3",
+                    "succeeded",
+                )
+            else:
+                assert (r.status, r.job, r.attempts) == ("pending", "queued", 0)
+                assert r.due and r.lease_token is None
+
+
 def test_live_append_preserves_recordings_and_lease(queue, monkeypatch):
     engine, event, client = queue
 
@@ -471,7 +572,7 @@ def test_live_append_preserves_recordings_and_lease(queue, monkeypatch):
         assert claimed["spoken_text"] == "Успех!"
     append("Пътуване!")
     with engine.begin() as conn:
-        audio.enqueue_new(conn, event)
+        audio_queue.enqueue_new(conn, event)
         assert conn.scalar(text("select count(*) from jobs")) == 3
         assert (
             conn.scalar(text("select lease_token from jobs where status='running'"))
@@ -583,11 +684,11 @@ def test_retention_reactivation_retry_and_leases(queue, monkeypatch):
             "update audio_assets set obsolete_at=now()-interval '73 hours'"
         )
         store.put("old.mp3", b"old")
-        assert audio.enqueue(conn, event)
+        assert audio_queue.enqueue(conn, event)
     maintenance.prune()
     assert store.size("old.mp3") == 3
     with engine.begin() as conn:
-        audio.invalidate(conn, event)
+        audio_queue.invalidate(conn, event)
         assert not conn.scalar(
             text("select obsolete_at<now()-interval '72 hours' from audio_assets")
         )
@@ -605,7 +706,7 @@ def test_retention_reactivation_retry_and_leases(queue, monkeypatch):
     assert maintenance.report()["retired_objects"] == 1
     with engine.begin() as conn:
         conn.exec_driver_sql("update retired_objects set retry_after=now()")
-        assert not audio.enqueue(conn, event)
+        assert not audio_queue.enqueue(conn, event)
     maintenance.prune()
     maintenance.prune()
     assert maintenance.report()["retired_objects"] == 0
@@ -800,7 +901,7 @@ def test_bulk_enqueue_200_portions_has_bounded_queries(queue):
         """)
         sql_event.listen(conn, "before_cursor_execute", count)
         try:
-            assert not audio.enqueue(conn, event)
+            assert not audio_queue.enqueue(conn, event)
         finally:
             sql_event.remove(conn, "before_cursor_execute", count)
         assert len(statements) <= 9
@@ -850,8 +951,8 @@ def test_automatic_reading_in_background_preserves_display_and_old_assets(
             ),
             {"text": original},
         )
-        assert not audio.enqueue(conn, event)
-        current = audio.versions(conn, event)[0]
+        assert not audio_queue.enqueue(conn, event)
+        current = audio_queue.versions(conn, event)[0]
         old_key = original_fingerprint(current)
         assert current.fingerprint != old_key
         assert current.fingerprint == original_fingerprint(
@@ -869,7 +970,7 @@ def test_automatic_reading_in_background_preserves_display_and_old_assets(
     assert worker.once()
     assert sent == [prepared]
     with engine.begin() as conn:
-        assert audio.ready(conn, event)
+        assert audio_queue.ready(conn, event)
         assert conn.execute(
             text("SELECT display_text,spoken_text FROM fortunes")
         ).one() == (original, None)
@@ -877,8 +978,8 @@ def test_automatic_reading_in_background_preserves_display_and_old_assets(
             text("UPDATE audio_assets SET fingerprint=:fp WHERE status='ready'"),
             {"fp": old_key},
         )
-        assert audio.ready(conn, event)
-        audio.reset(conn, current.asset_id)
+        assert audio_queue.ready(conn, event)
+        audio_queue.reset(conn, current.asset_id)
     assert worker.once()
     assert sent == [prepared, original]
 
@@ -958,10 +1059,10 @@ def test_catalog_cache_is_shared_but_permissions_are_not(queue, monkeypatch):
             conn.scalar(text("select id from fortunes where event_id=:e"), dict(e=e))
             for e in (event, other)
         ]
-        assert not audio.enqueue(conn, event)
+        assert not audio_queue.enqueue(conn, event)
     assert worker.once()
     with engine.begin() as conn:
-        audio.enqueue_new(conn, other, b)
+        audio_queue.enqueue_new(conn, other, b)
     assert worker.once()
     assert not worker.once()
     assert len(calls) == 1
@@ -973,7 +1074,7 @@ def test_catalog_cache_is_shared_but_permissions_are_not(queue, monkeypatch):
         ).all()
         assert len(set(refs)) == 2
         assert {store.media_key(ref) for ref in refs} == {key}
-        assert audio.ready(conn, event) and audio.ready(conn, other)
+        assert audio_queue.ready(conn, event) and audio_queue.ready(conn, other)
     guest = {"actor": "member"}
     preview = f"/events/{event}/fortunes/{a}/preview"
     assert client.get(preview).content == mp3[0]
@@ -1017,7 +1118,7 @@ def test_catalog_version_and_busy_lease(queue, monkeypatch):
         builtin_id=uuid4(),
         spoken_text="Радост!",
         voice_id="lora",
-        model_revision=audio.MODEL_REVISION,
+        model_revision=audio_queue.MODEL_REVISION,
         speed=1,
         melody=1,
     )
@@ -1050,8 +1151,6 @@ def test_catalog_version_and_busy_lease(queue, monkeypatch):
 def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
     """Use a private copy of the complete catalog. No network or demo writes."""
     from shutil import copyfile
-
-    from test_groups import household
 
     assert core.local and core.engine.url.database.startswith("fb_qa_")
     for path in Path(os.environ["QA_CATALOG_DIR"]).glob("catalog-*.mp3"):
@@ -1093,7 +1192,7 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
                         builtin_id=item["id"],
                         spoken_text=readings[item["id"]],
                         voice_id=voice,
-                        model_revision=audio.MODEL_REVISION,
+                        model_revision=audio_queue.MODEL_REVISION,
                         speed=1,
                         melody=1,
                     )

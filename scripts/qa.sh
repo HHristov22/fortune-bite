@@ -25,6 +25,11 @@ trap cleanup EXIT
   uv run --locked python -c 'from core import local,engine,env; assert local and engine.url.database==env["POSTGRES_DB"] and engine.url.host=="127.0.0.1"'
   uv run --locked alembic upgrade head
   uv run --locked python -m catalog
+  if [ "${1:-}" = benchmark ]; then
+    container 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$1" -c "CREATE TABLE qa_benchmark_probe(id int)"'
+    uv run --locked python ../../scripts/benchmark.py --qa "$name"
+    exit
+  fi
   if [ "${1:-}" != browser ] && [ "${1:-}" != firefox ]; then
     uv run --locked pytest "$@"
     exit

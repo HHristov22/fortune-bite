@@ -165,7 +165,10 @@ def test_invalid(account, monkeypatch):
     assert (
         c.post(path, json=valid, headers={"X-CSRF-Token": "wrong"}).status_code == 403
     )
-    assert c.post(path, json=data(message="x" * 17000)).status_code == 413
+    too_large = c.post(path, json=data(message="x" * 17000))
+    assert too_large.status_code == 413
+    assert too_large.headers["X-Request-ID"] == too_large.json()["error"]["request_id"]
+    assert too_large.headers["Cache-Control"] == "private, no-store"
     for payload in [
         {},
         {"message": "  "},

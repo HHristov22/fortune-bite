@@ -2,15 +2,14 @@ import json
 import logging
 import secrets
 import time
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, FastAPI, Request
-from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.background import BackgroundTask
-from starlette.exceptions import HTTPException
 
 import audio
 import audio_lifecycle
@@ -20,18 +19,20 @@ import events
 import feedback
 import groups
 import housekeeping
+from audio_queue import after_queue_commit, mark_queued
 from core import (
     DB,
     User,
     authenticate,
     cloud,
     configured,
+    consume_limit,
     engine,
     env,
     fail,
-    limit,
     local,
 )
+from http_errors import HANDLERS, ErrorResponse, error
 
 SUPPORTED_REVISIONS = {"0025"}
 
@@ -41,59 +42,27 @@ app = FastAPI(
     docs_url="/api/docs" if local else None,
     openapi_url="/api/openapi.json" if local else None,
     redoc_url=None,
+    responses={"default": {"model": ErrorResponse}},
+    exception_handlers=HANDLERS,
 )
 log = logging.getLogger("uvicorn.error")
-
-
-def error(request, status, code, message, headers=None):
-    return JSONResponse(
-        {"error": {"code": code, "message": message, "request_id": request.state.rid}},
-        status_code=status,
-        headers=headers,
-    )
 
 
 @app.middleware("http")
 async def observe(request, call_next):
     request.state.rid = uuid4().hex
-    if request.url.path.rstrip("/") == "/api/v1/feedback" and request.method == "POST":
-        size = request.headers.get("content-length", "")
-        if (
-            not size.isdecimal()
-            or len(size) > 5
-            or int(size) > 16384
-            or "transfer-encoding" in request.headers
-        ):
-            return error(request, 413, "feedback_size", "Отзивът е твърде дълъг.")
     start = time.monotonic()
     try:
-        response = await call_next(request)
+        if feedback.oversized(request):
+            response = error(request, 413, "feedback_size", "Отзивът е твърде дълъг.")
+        else:
+            response = await call_next(request)
     except Exception as exc:
         log.error(
             json.dumps(dict(request_id=request.state.rid, error=type(exc).__name__))
         )
         response = error(request, 500, "internal", "Възникна грешка. Опитай отново.")
-    if cloud and (
-        getattr(request.state, "repair_audio", False)
-        or (
-            request.method in ("POST", "PATCH")
-            and response.status_code < 300
-            and request.url.path.startswith("/api/v1/events/")
-            and (
-                "/fortunes/" in request.url.path
-                or request.url.path.endswith(
-                    (
-                        "/prepare",
-                        "/fortunes",
-                        "/fill-builtin",
-                        "/retry",
-                        "/process",
-                        "/approve",
-                    )
-                )
-            )
-        )
-    ):
+    if getattr(request.state, "audio_queued", False):
         response.background = BackgroundTask(housekeeping.drain)
     response.headers.update(
         {
@@ -116,46 +85,29 @@ async def observe(request, call_next):
     return response
 
 
-@app.exception_handler(HTTPException)
-async def http_error(request, exc):
-    detail = (
-        exc.detail
-        if isinstance(exc.detail, dict)
-        else {"code": "http_error", "message": "Заявката е отказана."}
-    )
-    return JSONResponse(
-        {"error": {**detail, "request_id": request.state.rid}},
-        status_code=exc.status_code,
-        headers=exc.headers,
-    )
+class Health(BaseModel):
+    ok: bool
 
 
-@app.exception_handler(RequestValidationError)
-async def validation(request, exc):
-    return error(request, 422, "validation", "Провери въведените данни.")
+class Readiness(BaseModel):
+    ready: bool
 
 
-@app.exception_handler(IntegrityError)
-async def conflict(request, exc):
-    return error(
-        request,
-        409,
-        "conflict",
-        "Не успяхме да запазим промените. Обнови страницата и опитай отново.",
-    )
+class ServiceStatus(BaseModel):
+    database: bool
+    mail: Literal["test", "configured", "unavailable"]
 
 
-@app.exception_handler(SQLAlchemyError)
-async def unavailable(request, exc):
-    return error(request, 503, "database", "Услугата временно е недостъпна.")
+class Processing(BaseModel):
+    scheduled: bool
 
 
-@app.get("/api/v1/health")
+@app.get("/api/v1/health", response_model=Health)
 def health():
     return {"ok": True}
 
 
-@app.get("/api/v1/ready")
+@app.get("/api/v1/ready", response_model=Readiness)
 def ready():
     with engine.connect() as conn:
         if conn.scalar(
@@ -165,7 +117,7 @@ def ready():
     return {"ready": True}
 
 
-@app.get("/api/v1/status")
+@app.get("/api/v1/status", response_model=ServiceStatus)
 def status():
     with engine.connect() as conn:
         return {
@@ -221,13 +173,30 @@ def maintenance(request: Request):
     return JSONResponse(result, status_code=503 if result.get("failed") else 200)
 
 
-api = APIRouter(prefix="/api/v1", dependencies=[Depends(authenticate)])
+def dispatch_after_commit(request: Request, db: DB):
+    if not cloud:
+        return
+
+    # A missing recording may be requeued and committed even when playback
+    # returns 503. Only committed work, never the URL, triggers a drain.
+    def schedule():
+        request.state.audio_queued = True
+
+    after_queue_commit(db, schedule)
 
 
-@api.post("/events/{e}/process", status_code=202)
+api = APIRouter(
+    prefix="/api/v1",
+    dependencies=[Depends(authenticate), Depends(dispatch_after_commit)],
+    responses={409: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
+)
+
+
+@api.post("/events/{e}/process", status_code=202, response_model=Processing)
 def process_audio(e: UUID, db: DB, user: User):
     audio.audio_member(db, e, user, lock=True)
-    limit(db, "audio-kick:" + str(user["id"]), 30, 60)
+    consume_limit(db, "audio-kick:" + str(user["id"]), 30, 60)
+    mark_queued(db)
     return {"scheduled": cloud}
 
 
@@ -236,7 +205,5 @@ api.include_router(feedback.router)
 api.include_router(groups.router)
 api.include_router(events.router)
 api.include_router(draws.router)
-
-
 api.include_router(audio.router)
 app.include_router(api)

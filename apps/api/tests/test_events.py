@@ -90,8 +90,7 @@ def start(party, **options):
         "ends_on": (datetime.now(UTC) + timedelta(days=2)).date().isoformat(),
         **options,
     }
-    check(host.patch(path, json=data))
-    check(action(host, path, "collect"))
+    assert check(host.patch(path, json=data))["status"] == "collecting"
     return host
 
 
@@ -130,6 +129,34 @@ def test_rename_after_departure_stays_private_even_after_deletion(party, removed
     assert_private()
     assert host.delete(group).status_code == 204
     assert_private()
+
+
+@pytest.mark.parametrize("catalog", [False, True])
+def test_saving_draft_deadline_enables_adding_without_publication(party, catalog):
+    clients, _, group, path = party
+    host, guest = clients["maria"], clients["guest"]
+    [details] = check(guest.get(group + "/events"))
+    assert not details["can_write"]
+    assert not check(guest.get(path + "/contributions/me"))["can_add"]
+    assert write(host, path, "Още няма дата").status_code == 409
+    assert action(host, path, "fill-builtin").status_code == 409
+    start(party)
+    details = check(host.get(path + "/manage"))
+    assert details["can_write"] and details["version"] == 2
+    assert check(guest.get(path + "/contributions/me"))["can_add"]
+    if catalog:
+        opened = check(action(host, path, "fill-builtin"))
+    else:
+        opened = check(write(host, path, "Събираме се!"), 201)
+    assert opened["status"] == "open" and opened["remaining"] == 1
+
+
+def test_legacy_collect_after_saving_deadline_is_idempotent(party):
+    _, _, _, path = party
+    host = start(party)
+    result = check(action(host, path, "collect"))
+    assert result["version"] == 2 and result["status"] == "collecting"
+    assert action(host, path, "collect", draft=True).status_code == 409
 
 
 def test_mixed_and_visibility(party):
@@ -236,6 +263,59 @@ def writers(host, path, mode):
             "expected_version": version(host, path),
         },
     )
+
+
+@pytest.mark.parametrize("change", ["all", "review", "new_owner"])
+def test_manual_submission_checks_confirmed_action_under_lock(party, change):
+    clients, _, group, path = party
+    before = "all" if change == "review" else "review"
+    host = start(party, audio_mode="required", writers={"writer_mode": before})
+    client = clients["guest"]
+    if change == "new_owner":
+        assert host.delete(group + "/membership").status_code == 204
+        client = next(
+            c
+            for c in clients.values()
+            if c != host and check(c.get(path + "/manage"))["is_owner"]
+        )
+    else:
+        check(writers(host, path, change))
+    data = {"display_text": "Пази мечтите си!", "expected_approval": before == "review"}
+    current_version = version(client, path)
+    result = check(client.post(path + "/fortunes", json=data), 409)
+    assert result["detail"]["code"] == "approval_changed"
+    details = check(client.get(path + "/manage"))
+    assert details["version"] == current_version
+    assert not details["proposals"] and details["count"] == 0
+    with core.engine.connect() as conn:
+        assert not conn.scalar(
+            text("SELECT 1 FROM audio_assets WHERE event_id=:e"), {"e": details["id"]}
+        )
+    data["expected_approval"] = not data["expected_approval"]
+    check(client.post(path + "/fortunes", json=data), 201)
+    saved = check(client.get(path + "/manage"))
+    assert bool(saved["proposals"]) == data["expected_approval"]
+    assert saved["pending"] == (0 if data["expected_approval"] else 1)
+
+
+def test_catalog_requires_new_confirmation_on_inheriting_table(party):
+    clients, _, group, path = party
+    host, guest = start(party), clients["guest"]
+    for other in ("hristo", "yana", "outsider"):
+        remove_member(party, other)
+    route = path + "/fill-builtin"
+    data = {
+        "expected_version": version(guest, path),
+        "expected_approval": True,
+        "builtin_ids": [check(guest.get(path + "/catalog"))[0]["id"]],
+    }
+    assert host.delete(group + "/membership").status_code == 204
+    assert version(guest, path) == data["expected_version"]
+    error = check(guest.post(route, json=data), 409)
+    assert error["detail"]["code"] == "approval_changed"
+    data["expected_approval"] = False
+    submitted = check(guest.post(route, json=data))
+    assert submitted["added"] == 1 and submitted["proposed"] == 0
 
 
 def test_source_mode_follows_actual_texts_and_audit_is_selective(party):
@@ -913,6 +993,54 @@ def test_text_only_submissions_do_not_become_speech(party):
     )
     assert response.status_code == 409
     assert check(host.get(path + "/manage"))["audio_mode"] == "text_only"
+
+
+def test_disabled_reader_only_blocks_new_audio_selections(party):
+    _, _, _, path = party
+    host = start(party, audio_mode="required")
+    check(write(host, path, "Здраве!"), 201)
+    with core.engine.begin() as conn:
+        conn.execute(text("UPDATE voices SET active=false WHERE id='lora'"))
+    try:
+        deadline = (datetime.now(UTC) + timedelta(days=5)).date().isoformat()
+        extended = check(
+            host.patch(
+                path,
+                json={"expected_version": version(host, path), "ends_on": deadline},
+            )
+        )
+        assert extended["voice_id"] == "lora" and extended["audio_mode"] == "required"
+        data = {"name": "Нова трапеза", "audio_mode": "text_only"}
+        new = check(host.post("/groups", json=data), 201)
+        assert new["default_voice_id"] == "lora"
+        for invalid in (
+            {**data, "audio_mode": "required"},
+            {**data, "default_voice_id": "missing"},
+        ):
+            error = check(host.post("/groups", json=invalid), 422)
+            assert error["detail"]["code"] == "invalid_voice"
+        target = "/events/" + new["event_id"]
+        selected = {"expected_version": 1, "audio_mode": "required"}
+        assert (
+            check(host.patch(target, json=selected), 422)["detail"]["code"]
+            == "invalid_voice"
+        )
+        assert (
+            host.patch(
+                target, json={"expected_version": 1, "voice_id": "missing"}
+            ).status_code
+            == 422
+        )
+        enabled = check(host.patch(target, json={**selected, "voice_id": "yavor"}))
+        assert enabled["voice_id"] == "yavor"
+        invalid = {"expected_version": enabled["version"], "voice_id": "lora"}
+        assert (
+            check(host.patch(target, json=invalid), 422)["detail"]["code"]
+            == "invalid_voice"
+        )
+    finally:
+        with core.engine.begin() as conn:
+            conn.execute(text("UPDATE voices SET active=true WHERE id='lora'"))
 
 
 def test_create_and_collect_is_atomic(party):

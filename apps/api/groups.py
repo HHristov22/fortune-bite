@@ -11,17 +11,28 @@ from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
-from sqlalchemy.orm import Session
 
 from core import DB, User, fail, limit
+from group_access import (
+    OCCASION_ORDER,
+    VISIBLE_OCCASION,
+    audit,
+    forbidden,
+    lock_group,
+    membership,
+    missing,
+    one,
+    require_enabled_user,
+    rows,
+)
 from inbox_stream import inbox_events
 from inputs import Input
 from occasion import AudioMode, WriterMode, calendar_day, default_last_day, end_of_day
 from ownership import pass_ownership
 from stock import STOCK_SQL
+from voice_selection import Voice, check_voice
 
 router = APIRouter(tags=["groups"])
-Voice = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
 Kind = Literal["family", "friends", "community"]
 Role = Literal["owner", "member"]
 RoleLabel = Literal["Чорбаджия", "Чорбаджийка", "Гост", "Гостенка"]
@@ -144,65 +155,6 @@ class Incoming(BaseModel):
     expires_at: datetime
 
 
-def one(db: Session, statement: str, **params):
-    return db.execute(text(statement), params).mappings().one_or_none()
-
-
-def rows(db: Session, statement: str, **params):
-    return db.execute(text(statement), params).mappings().all()
-
-
-def missing():
-    fail(404, "not_found", "Не намираме търсеното. Обнови страницата и опитай отново.")
-
-
-def forbidden():
-    fail(403, "forbidden", "Нямаш права за това действие.")
-
-
-def require_enabled_user(db, u):
-    if not one(
-        db, "SELECT id FROM users WHERE id=:u AND disabled_at IS NULL FOR SHARE", u=u
-    ):
-        missing()
-
-
-def lock_group(db, g):
-    if not one(
-        db,
-        "SELECT id FROM groups WHERE id=:g AND archived_at IS NULL FOR NO KEY UPDATE",
-        g=g,
-    ):
-        missing()
-
-
-def membership(db, g, u, *, host=False, lock=False):
-    if lock:
-        lock_group(db, g)
-    member = one(
-        db,
-        """SELECT role FROM memberships m JOIN groups g ON g.id=m.group_id
-        JOIN users u ON u.id=m.user_id WHERE m.group_id=:g AND m.user_id=:u
-        AND m.status='active' AND g.archived_at IS NULL AND u.disabled_at IS NULL
-        FOR SHARE OF m,u""",
-        g=g,
-        u=u,
-    )
-    if not member:
-        missing()
-    if host and member.role != "owner":
-        forbidden()
-    return "owner" if member.role == "owner" else "member"
-
-
-def audit(db, g, u, action, event=None):
-    db.execute(
-        text("""INSERT INTO audit_log(group_id,actor_id,action,event_id)
-        VALUES(:g,:u,:action,:event)"""),
-        {"g": g, "u": u, "action": action, "event": event},
-    )
-
-
 def digest(code):
     return hmac.digest(os.environ["INVITE_PEPPER"].encode(), code.encode(), "sha256")
 
@@ -231,12 +183,6 @@ INBOX = """SELECT p.id,p.group_id,g.name AS group_name,
     JOIN users s ON s.id=p.invited_by
     WHERE p.user_id=:u AND p.status='pending' AND p.expires_at>clock_timestamp()
     AND g.archived_at IS NULL AND m.status='active' AND s.disabled_at IS NULL"""
-# Show the same occasion on the dashboard, table and default portion counter.
-OCCASION_ORDER = """CASE
-    WHEN e.status IN ('open','scheduled') AND e.ends_at>now() AND e.starts_at<=now() THEN 0
-    WHEN e.status='scheduled' AND e.starts_at>now() THEN 1
-    ELSE 2 END,
-    abs(extract(epoch from coalesce(e.starts_at,e.created_at)-now())),e.id"""
 MY_GROUPS = f"""SELECT g.id,g.name,g.kind,
     g.default_voice_id,m.role,{ROLE_LABEL_SQL},b.id AS event_id,
     CASE WHEN b.ends_at<=now() THEN 'closed' ELSE b.status END AS occasion_status,
@@ -319,10 +265,6 @@ def get_group(g: UUID, db: DB, user: User):
     return group
 
 
-VISIBLE_OCCASION = """e.group_id=:g AND (e.status NOT IN ('closed','scheduled','open')
-        OR coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp())"""
-
-
 @router.get("/groups/{g}/counts", response_model=list[DrawCount])
 def draw_counts(g: UUID, db: DB, user: User, event_id: UUID | None = None):
     membership(db, g, user["id"])
@@ -353,18 +295,13 @@ def draw_counts(g: UUID, db: DB, user: User, event_id: UUID | None = None):
     )
 
 
-def check_voice(db, voice):
-    if not one(db, "SELECT id FROM voices WHERE id=:voice AND active", voice=voice):
-        fail(422, "invalid_voice", "Избери от списъка кой да чете късметите.")
-
-
 @router.post("/groups", status_code=201, response_model=NewGroup)
 def create_group(data: NewTable, db: DB, user: User):
     u = user["id"]
     limit(db, f"group:{u}", 30, 3600)
     limit(db, f"invite:{u}", 15, 60)
     require_enabled_user(db, u)
-    check_voice(db, data.default_voice_id)
+    check_voice(db, data.default_voice_id, data.audio_mode)
     deadline = end_of_day(data.ends_on)
     if deadline <= db.scalar(text("SELECT clock_timestamp()")):
         fail(422, "invalid_end", "Избери днешна или бъдеща дата.")

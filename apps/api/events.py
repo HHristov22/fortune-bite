@@ -4,17 +4,25 @@ from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, Response
-from pydantic import BaseModel, Field, field_validator
+from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Response
+from pydantic import BaseModel, Field, computed_field, field_validator
 from sqlalchemy import text
 
+import audio_queue
+from audio_identity import MODEL_REVISION
+from audio_lifecycle import drain_after_close
+from contribution_policy import (
+    ADDING,
+    MAX_FORTUNES,
+    MAX_PROPOSALS,
+    can_write,
+    requires_approval,
+)
 from core import DB, User, fail
-from groups import (
+from group_access import (
     OCCASION_ORDER,
     VISIBLE_OCCASION,
-    Voice,
     audit,
-    check_voice,
     forbidden,
     membership,
     missing,
@@ -24,6 +32,7 @@ from groups import (
 from inputs import Input, ManualFortune, manual_values, validate_spoken
 from occasion import AudioMode, WriterMode, calendar_day, end_of_day
 from stock import STOCK_SQL
+from voice_selection import Voice, check_voice
 
 router = APIRouter(tags=["events"])
 
@@ -35,7 +44,8 @@ class Action(Input):
 
 
 class Fill(Action):
-    builtin_ids: list[UUID] = Field(min_length=1, max_length=200)
+    builtin_ids: list[UUID] = Field(min_length=1, max_length=MAX_FORTUNES)
+    expected_approval: bool | None = Field(default=None, strict=True)
 
 
 class CatalogItem(BaseModel):
@@ -74,11 +84,15 @@ class Edit(EventSettings, Action):
     pass
 
 
-class Write(ManualFortune):
+class FortuneContent(ManualFortune):
     expected_audio_mode: AudioMode | None = None
 
 
-class Revise(Write):
+class Write(FortuneContent):
+    expected_approval: bool | None = Field(default=None, strict=True)
+
+
+class Revise(FortuneContent):
     content_version: Version
 
 
@@ -102,10 +116,14 @@ class Event(BaseModel):
     remaining: int
     pending: int
     failed: int
-    can_write: bool
     read_only: bool
     writer_mode: WriterMode
     is_owner: bool
+
+    @computed_field
+    @property
+    def can_write(self) -> bool:
+        return can_write(self.status, self.ends_at, self.read_only)
 
 
 class Fortune(BaseModel):
@@ -132,8 +150,12 @@ class Details(Event):
 
 class Contributions(Details):
     fortunes: list[Fortune]
-    can_add: bool
     can_manage: bool
+
+    @computed_field
+    @property
+    def can_add(self) -> bool:
+        return self.can_write and self.count < MAX_FORTUNES
 
 
 class Management(Details):
@@ -153,7 +175,7 @@ READ_ONLY = (
 EVENT = f"""SELECT e.id,e.title,e.group_id,e.version,s.added AS target_count,e.timezone,
     CASE WHEN s.added=0 THEN 'mixed' WHEN s.builtin_count=0 THEN 'manual'
          WHEN s.builtin_count=s.added THEN 'builtin' ELSE 'mixed' END AS source_mode,
-    {READ_ONLY} AS read_only,NOT {READ_ONLY} AS can_write,e.writer_mode,
+    {READ_ONLY} AS read_only,e.writer_mode,
     EXISTS (SELECT FROM memberships m WHERE m.group_id=e.group_id AND m.user_id=:u
          AND m.role='owner' AND m.status='active') AS is_owner,
     e.starts_at,e.ends_at,e.voice_id,e.audio_mode,
@@ -352,7 +374,7 @@ def change_writers(e: UUID, data: SetWriters, db: DB, user: User):
         db,
         e,
         u,
-        {"draft", "collecting", "ready", "preparing", "open", "scheduled"},
+        ADDING | {"draft"},
         data,
         owner=True,
     )
@@ -371,7 +393,8 @@ def edit(e: UUID, data: Edit, db: DB, user: User):
         if value is None:
             fail(422, "invalid_value", "Попълни задължителните полета.")
         values[key] = value
-    if any(values[key] != event[key] for key in fields) and db.scalar(
+    audio_changed = any(values[key] != event[key] for key in fields)
+    if audio_changed and db.scalar(
         text("SELECT EXISTS(SELECT FROM fortunes WHERE event_id=:e)"), {"e": e}
     ):
         conflict("След първия късмет можеш да промениш само срока и одобрението.")
@@ -393,7 +416,8 @@ def edit(e: UUID, data: Edit, db: DB, user: User):
                 "Тези късмети са добавени без звук. За късмети с озвучаване сложи нова трапеза.",
                 "private_text",
             )
-        check_voice(db, values["voice_id"])
+    if audio_changed:
+        check_voice(db, values["voice_id"], values["audio_mode"])
     if data.writers:
         set_writers(db, event, u, data.writers)
     db.execute(
@@ -401,7 +425,9 @@ def edit(e: UUID, data: Edit, db: DB, user: User):
         timezone='Europe/Sofia',voice_id=:voice_id,ends_at=:ends_at,audio_mode=:audio_mode WHERE id=:e"""),
         {**values, "e": e},
     )
-    return changed(db, event, u)
+    # Saving the deadline is the only activation step for a legacy draft.
+    start = event.status == "draft" and data.ends_on is not None
+    return changed(db, event, u, status="collecting" if start else None)
 
 
 @router.post("/events/{e}/collect", response_model=Event)
@@ -412,12 +438,13 @@ def collect(e: UUID, data: Collect, db: DB, user: User):
     )
     if not event.ends_at and not data.draft:
         conflict("Избери кога ще вдигнем трапезата.", "invalid_end")
+    if event.status == "collecting" and not data.draft:
+        # Older clients still send /collect after saving settings.
+        return summary(db, e, u)
     if event.status != "draft" and not data.confirm:
         conflict("Потвърди връщането към редакция.", "confirm_required")
     if event.status in {"preparing", "ready"} and event.audio_mode == "required":
-        from audio import invalidate
-
-        invalidate(db, e)
+        audio_queue.invalidate(db, e)
     return changed(db, event, u, status="draft" if data.draft else "collecting")
 
 
@@ -428,9 +455,6 @@ def contributions(e: UUID, db: DB, user: User):
     return {
         **event,
         "fortunes": rows(db, FORTUNES + " AND author_id=:u ORDER BY f.id", e=e, u=u),
-        "can_add": event["can_write"]
-        and event["status"] in ADDING
-        and event["count"] < 200,
     }
 
 
@@ -462,7 +486,7 @@ def reserve(db, event, size):
     count = db.scalar(
         text("SELECT count(*) FROM fortunes WHERE event_id=:e"), {"e": event.id}
     )
-    if count + size > 200:
+    if count + size > MAX_FORTUNES:
         conflict("Една баница побира до 200 късмета.", "capacity_full")
 
 
@@ -479,8 +503,6 @@ def finish_addition(db, event, u):
     sync_size(db, event)
     # Admission and opening are atomic. Stock excludes unfinished audio only.
     if event.status not in {"open", "scheduled"}:
-        from audio_identity import MODEL_REVISION
-
         db.execute(
             text("""UPDATE events SET status='open',starts_at=clock_timestamp(),
             model_revision=:model WHERE id=:e AND ends_at>clock_timestamp()"""),
@@ -492,34 +514,37 @@ def finish_addition(db, event, u):
             },
         )
     if event.audio_mode == "required":
-        from audio import enqueue_new
-
-        enqueue_new(db, event.id)
+        audio_queue.enqueue_new(db, event.id)
     return changed(db, event, u)
-
-
-ADDING = {"collecting", "ready", "open", "scheduled", "preparing"}
-
-
-def requires_approval(event, role):
-    return event.writer_mode == "review" and role != "owner"
 
 
 def reserve_proposals(db, e, size):
     pending = db.scalar(
         text("SELECT count(*) FROM fortune_proposals WHERE event_id=:e"), {"e": e}
     )
-    if pending + size > 200:
+    if pending + size > MAX_PROPOSALS:
         conflict("Изчакай прегледа на изпратените предложения.", "proposals_full")
+
+
+def checked_approval(event, role, data: Write | Fill) -> bool:
+    # A guest can inherit the table even when its event version is unchanged.
+    review = requires_approval(event.writer_mode, role)
+    if data.expected_approval is not None and data.expected_approval != review:
+        conflict(
+            "Начинът на добавяне е променен. Провери го и опитай отново.",
+            "approval_changed",
+        )
+    return review
 
 
 @router.post("/events/{e}/fortunes", status_code=201, response_model=Event)
 def add_fortune(e: UUID, data: Write, db: DB, user: User):
     u = user["id"]
     event, role = locked(db, e, u, ADDING)
+    review = checked_approval(event, role, data)
     reserve(db, event, 1)
     values = fortune_fields(db, event, data)
-    if requires_approval(event, role):
+    if review:
         reserve_proposals(db, e, 1)
         db.execute(
             text("""INSERT INTO fortune_proposals(event_id,group_id,user_id,display_text,normalized_key)
@@ -570,7 +595,7 @@ def approve(e: UUID, p: UUID, db: DB, user: User):
 @router.post("/events/{e}/proposals/{p}/reject", response_model=Event)
 def reject(e: UUID, p: UUID, db: DB, user: User):
     u = user["id"]
-    event, _ = locked(db, e, u, ADDING | {"preparing"}, owner=True)
+    event, _ = locked(db, e, u, ADDING, owner=True)
     if not db.scalar(
         text("DELETE FROM fortune_proposals WHERE event_id=:e AND id=:p RETURNING id"),
         {"e": e, "p": p},
@@ -583,7 +608,7 @@ def reject(e: UUID, p: UUID, db: DB, user: User):
 @router.delete("/events/{e}/proposals/{p}", response_model=Event)
 def withdraw(e: UUID, p: UUID, db: DB, user: User):
     u = user["id"]
-    event, _ = locked(db, e, u, ADDING | {"preparing", "draft"})
+    event, _ = locked(db, e, u, ADDING | {"draft"})
     if not db.scalar(
         text(
             "DELETE FROM fortune_proposals WHERE event_id=:e AND id=:p AND user_id=:u RETURNING id"
@@ -618,7 +643,7 @@ def check_undrawn(db, e, f, version, *, author=None):
 def update_fortune(e: UUID, f: UUID, data: Revise, db: DB, user: User):
     u = user["id"]
     event, role = locked(db, e, u, ADDING)
-    if requires_approval(event, role):
+    if requires_approval(event.writer_mode, role):
         forbidden()
     check_undrawn(db, e, f, data.content_version, author=u)
     values = fortune_fields(db, event, data, f)
@@ -729,11 +754,12 @@ def insert_catalog(db, event, ids, *, proposer=None, approved=None):
 def fill(e: UUID, data: Fill, db: DB, user: User):
     u = user["id"]
     event, role = locked(db, e, u, ADDING, data)
+    review = checked_approval(event, role, data)
     size = len(data.builtin_ids)
     if len(set(data.builtin_ids)) != size:
         fail(422, "duplicate", "Избери всеки късмет само веднъж.")
     reserve(db, event, size)
-    if requires_approval(event, role):
+    if review:
         reserve_proposals(db, e, size)
         insert_catalog(db, event, data.builtin_ids, proposer=u)
         return {**changed(db, event, u), "added": 0, "proposed": size}
@@ -751,7 +777,7 @@ def validate_event(db, event):
     ):
         conflict("Избери днешна или бъдеща дата.", "invalid_end")
     if event.audio_mode == "required":
-        check_voice(db, event.voice_id)
+        check_voice(db, event.voice_id, event.audio_mode)
         for spoken in db.scalars(
             text(
                 "SELECT coalesce(spoken_text,display_text) FROM fortunes WHERE event_id=:e"
@@ -771,21 +797,13 @@ def prepare(e: UUID, data: Action, db: DB, user: User, response: Response):
     sync_size(db, event)
     status = "ready"
     if event.audio_mode == "required":
-        try:
-            from audio import MODEL_REVISION, enqueue
-        except ModuleNotFoundError:
-            fail(
-                503,
-                "audio_unavailable",
-                "В момента не можем да озвучим късметите. Опитай отново по-късно.",
-            )
         db.execute(
             text(
                 "UPDATE events SET status='preparing',model_revision=:model WHERE id=:e"
             ),
             {"e": e, "model": MODEL_REVISION},
         )
-        if not enqueue(db, e):
+        if not audio_queue.enqueue(db, e):
             status = "preparing"
             response.status_code = 202
     return changed(db, event, u, status=status)
@@ -793,11 +811,9 @@ def prepare(e: UUID, data: Action, db: DB, user: User, response: Response):
 
 @router.post("/events/{e}/text-only", response_model=Event)
 def text_only(e: UUID, data: Action, db: DB, user: User):
-    from audio import invalidate
-
     u = user["id"]
     event, _ = locked(db, e, u, {"preparing", "ready", "open"}, data, owner=True)
-    invalidate(db, e)
+    audio_queue.invalidate(db, e)
     db.execute(
         text(
             "UPDATE events SET audio_mode='text_only',model_revision='unprepared' WHERE id=:e"
@@ -813,9 +829,7 @@ def publish(e: UUID, data: Publish, db: DB, user: User):
     event, _ = locked(db, e, u, {"ready"}, data, owner=True)
     validate_event(db, event)
     if event.audio_mode == "required":
-        from audio import ready
-
-        if not ready(db, e):
+        if not audio_queue.ready(db, e):
             conflict("Изчакай да озвучим всички късмети.", "audio_pending")
     now = db.scalar(text("SELECT clock_timestamp()"))
     if now >= event.ends_at:
@@ -826,9 +840,8 @@ def publish(e: UUID, data: Publish, db: DB, user: User):
     return changed(db, event, u, status="open")
 
 
-@router.post("/events/{e}/close", response_model=Event)
-def close(e: UUID, data: Action, db: DB, user: User):
-    u = user["id"]
+def close_event(db, e: UUID, u: UUID, data: Action):
+    """Revoke access and queue private objects atomically via the close_audio trigger."""
     event, _ = locked(db, e, u, {"scheduled", "open"}, data, owner=True)
     when = min(event.ends_at, db.scalar(text("SELECT clock_timestamp()")))
     db.execute(
@@ -837,11 +850,15 @@ def close(e: UUID, data: Action, db: DB, user: User):
         {"e": e, "when": when},
     )
     audit(db, event.group_id, u, "event.close", event.id)
-    result = changed(db, event, u)
-    db.commit()
-    from audio_lifecycle import flush_retired
+    return changed(db, event, u)
 
-    flush_retired()
+
+@router.post("/events/{e}/close", response_model=Event)
+def close(e: UUID, data: Action, db: DB, user: User, background: BackgroundTasks):
+    result = close_event(db, e, user["id"], data)
+    if result.audio_mode == "required":
+        # The function-scoped DB dependency commits before Starlette runs tasks.
+        background.add_task(drain_after_close)
     return result
 
 

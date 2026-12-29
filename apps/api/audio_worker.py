@@ -18,16 +18,15 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 import audio_store as store
-from audio import (
-    MODEL_REVISION,
-    PROFILE,
+from audio_identity import MODEL_REVISION, PROFILE
+from audio_identity import fingerprint as raw_fingerprint
+from audio_lifecycle import expire_recordings, flush_retired
+from audio_queue import (
     matches_fingerprint,
     ready,
     sample_key,
     versions,
 )
-from audio_identity import fingerprint as raw_fingerprint
-from audio_lifecycle import expire_recordings, flush_retired
 from core import engine
 from speech_text import prepare_speech
 

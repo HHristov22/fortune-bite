@@ -1,10 +1,9 @@
-"""Run from apps/api with uv run --offline python ../../scripts/benchmark.py."""
+"""Run with scripts/qa.sh benchmark against an isolated, fully migrated database."""
 
 import os
-import subprocess
+import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from functools import partial
 from math import ceil
 from pathlib import Path
@@ -13,69 +12,48 @@ from threading import Barrier
 from time import perf_counter, sleep
 from uuid import uuid4
 
-from alembic import command
-from alembic.config import Config
 from fastapi import HTTPException, Response
 from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
 API = Path(__file__).resolve().parents[1] / "apps/api"
-BENCH = "fb_bench21"
 USER = {"id": uuid4()}
 
 
-@contextmanager
-def isolated():
-    """Only touch a database created here, on the loopback Compose port."""
-    os.chdir(API)
+def benchmark(name):
+    """The QA harness owns setup and cleanup. Refuse all other databases."""
     sys.path.insert(0, str(API))
-    compose = ["docker", "compose"]
-    port = subprocess.check_output(compose + ["port", "db", "5432"], text=True).strip()
-    if not port.startswith("127.0.0.1:") or os.getenv("VERCEL"):
-        raise RuntimeError("Requires local Compose")
-    os.environ.update(
-        APP_ENV="development",
-        POSTGRES_HOST="127.0.0.1",
-        PGHOSTADDR="127.0.0.1",
-        POSTGRES_PORT=port.split(":")[1],
-        POSTGRES_DB=BENCH,
-        STORAGE_BACKEND="local",
-    )
     import core
 
-    if not core.local or core.database_url().database != BENCH:
-        raise RuntimeError("Unexpected target")
-    shell = compose + ["exec", "-T", "db", "sh", "-ec"]
-    token = uuid4().hex
-    subprocess.run(shell + [f'createdb -U "$POSTGRES_USER" {BENCH}'], check=True)
-    try:
-        # Verify the host connection reaches the very database created in Docker.
-        subprocess.run(
-            shell
-            + [
-                f'psql -X -U "$POSTGRES_USER" {BENCH} -c "CREATE TABLE probe_{token}(id int)"'
-            ],
-            check=True,
+    if (
+        not re.fullmatch(r"fb_qa_[0-9]+", name)
+        or not core.local
+        or core.engine.url.host != "127.0.0.1"
+        or core.engine.url.database != name
+    ):
+        raise RuntimeError("Requires scripts/qa.sh benchmark")
+    with core.engine.begin() as conn:
+        # The marker is created through Compose only in the new QA database.
+        conn.exec_driver_sql("DROP TABLE qa_benchmark_probe")
+        print(conn.exec_driver_sql("SHOW server_version").scalar_one())
+        print(
+            "Alembic",
+            conn.exec_driver_sql(
+                "SELECT version_num FROM alembic_version"
+            ).scalar_one(),
         )
-        with core.engine.begin() as conn:
-            conn.exec_driver_sql(f"select * from probe_{token}")
-            conn.exec_driver_sql(f"drop table probe_{token}")
-        command.upgrade(Config("alembic.ini"), "0021")
-        with core.engine.begin() as conn:
-            print(conn.exec_driver_sql("show server_version").scalar_one())
-            conn.execute(
-                text("""INSERT INTO users(id,email,username,first_name,middle_name,last_name,avatar_id,gender)
+        conn.execute(
+            text("""INSERT INTO users(id,email,username,first_name,middle_name,last_name,avatar_id,gender)
                VALUES(:id,'bench@example.test','bbb0001','А','Б','В',1,'male')"""),
-                USER,
-            )
-        yield core.engine
-    finally:
-        core.engine.dispose()
-        subprocess.run(shell + [f'dropdb -U "$POSTGRES_USER" {BENCH}'], check=True)
+            USER,
+        )
+    archive(core.engine)
+    enqueue(core.engine)
+    mixed(core.engine)
 
 
 def seed(conn, count, pieces, status):
-    import audio
+    import audio_queue
 
     group = conn.scalar(
         text(
@@ -85,7 +63,7 @@ def seed(conn, count, pieces, status):
     params = dict(
         g=group,
         u=USER["id"],
-        rev=audio.MODEL_REVISION,
+        rev=audio_queue.MODEL_REVISION,
         n=count,
         size=pieces,
         state=status,
@@ -97,12 +75,12 @@ def seed(conn, count, pieces, status):
     ids = conn.scalars(
         text("""
         INSERT INTO events(group_id,created_by,title,target_count,voice_id,model_revision,status,
-                           starts_at,ends_at,closed_at,audio_mode)
+                           starts_at,ends_at,closed_at,audio_mode,legacy_extra)
         SELECT :g,:u,'Тест '||i,:size,'lora',:rev,:state,
           now()-interval '2 days',
           CASE WHEN :state='closed' THEN now()-i*interval '1 minute' ELSE now()+interval '1 day' END,
           CASE WHEN :state='closed' THEN now()-i*interval '1 minute' END,
-          CASE WHEN :state='preparing' THEN 'required' ELSE 'text_only' END
+          CASE WHEN :state='preparing' THEN 'required' ELSE 'text_only' END,i>1
         FROM generate_series(1,:n) i RETURNING id
     """),
         params,
@@ -135,16 +113,17 @@ def measured(conn, run):
 
 def legacy_list(conn, group):
     import events
+    from group_access import OCCASION_ORDER, membership, rows
 
     # List contract before pagination (3df37f4).
-    events.membership(conn, group, USER["id"])
-    return events.rows(
+    membership(conn, group, USER["id"])
+    return rows(
         conn,
         events.EVENT
         + f"""
         WHERE e.group_id=:g AND (e.status NOT IN ('closed','scheduled','open')
         OR coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp())
-        ORDER BY {events.OCCASION_ORDER}""",
+        ORDER BY {OCCASION_ORDER}""",
         g=group,
         u=USER["id"],
     )
@@ -219,21 +198,21 @@ def archive(engine):
 
 
 def legacy_enqueue(conn, eid):
-    import audio
+    import audio_queue
 
     # Successful path for new recordings in 3df37f4.
-    rows = audio.versions(conn, eid)
-    audio.check_capacity(conn, eid, len(rows), replacing=True)
-    audio.invalidate(conn, eid)
+    rows = audio_queue.versions(conn, eid)
+    audio_queue.check_capacity(conn, eid, len(rows), replacing=True)
+    audio_queue.invalidate(conn, eid)
     for row in rows:
-        assert row.model_revision == audio.MODEL_REVISION
+        assert row.model_revision == audio_queue.MODEL_REVISION
         asset = conn.execute(
             text("""
             INSERT INTO audio_assets(event_id,fortune_id,fingerprint) VALUES(:e,:f,:fp)
             ON CONFLICT(event_id,fortune_id,fingerprint) DO UPDATE
             SET status=CASE WHEN audio_assets.object_key IS NOT NULL THEN 'ready' ELSE 'pending' END
             RETURNING id,status,object_key"""),
-            dict(e=eid, f=row.fortune_id, fp=audio.fingerprint(row)),
+            dict(e=eid, f=row.fortune_id, fp=audio_queue.fingerprint(row)),
         ).one()
         assert asset.status == "pending"
         conn.execute(
@@ -248,18 +227,18 @@ def legacy_enqueue(conn, eid):
             lease_token=null,lease_until=null,last_error_code=null,updated_at=now()"""),
             dict(a=asset.id),
         )
-    return audio.ready(conn, eid)
+    return audio_queue.ready(conn, eid)
 
 
 def enqueue(engine):
-    import audio
+    import audio_queue
 
     with engine.begin() as conn:
         _, [eid] = seed(conn, 1, 200, "preparing")
         conn.execute(text("SELECT id FROM events WHERE id=:e FOR UPDATE"), dict(e=eid))
         results = {"legacy": [], "current": []}
         for i in range(10):
-            methods = [legacy_enqueue, audio.enqueue]
+            methods = [legacy_enqueue, audio_queue.enqueue]
             if i % 2:
                 methods.reverse()
             for method in methods:
@@ -272,9 +251,9 @@ def enqueue(engine):
                     == 200
                 )
                 if i:
-                    results["current" if method is audio.enqueue else "legacy"].append(
-                        (elapsed, len(statements))
-                    )
+                    results[
+                        "current" if method is audio_queue.enqueue else "legacy"
+                    ].append((elapsed, len(statements)))
                 sp.rollback()
         for name, samples in results.items():
             print(
@@ -310,7 +289,9 @@ def mixed(engine):
                         eid, events.Write(display_text="Още един!"), db, USER
                     )
                 else:
-                    events.close(eid, events.Action(expected_version=1), db, USER)
+                    events.close_event(
+                        db, eid, USER["id"], events.Action(expected_version=1)
+                    )
                 db.commit()
             status = 200
         except HTTPException as exc:
@@ -361,7 +342,10 @@ def mixed(engine):
 
 
 if __name__ == "__main__":
-    with isolated() as engine:
-        archive(engine)
-        enqueue(engine)
-        mixed(engine)
+    if len(sys.argv) == 1:
+        # Preserve the original invocation from apps/api.
+        qa = Path(__file__).resolve().with_name("qa.sh")
+        os.execv(qa, [str(qa), "benchmark"])
+    if len(sys.argv) != 3 or sys.argv[1] != "--qa":
+        raise SystemExit("Use scripts/qa.sh benchmark")
+    benchmark(sys.argv[2])

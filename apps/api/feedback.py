@@ -12,7 +12,7 @@ from uuid import UUID
 
 import httpx
 from email_validator import EmailNotValidError, validate_email
-from fastapi import APIRouter, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Request
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
 
@@ -23,6 +23,19 @@ from inputs import Input
 
 router = APIRouter()
 log = logging.getLogger("uvicorn.error")
+
+
+def oversized(request: Request) -> bool:
+    """Reject unbounded feedback before FastAPI reads or parses the body."""
+    if request.method != "POST" or request.url.path.rstrip("/") != "/api/v1/feedback":
+        return False
+    size = request.headers.get("content-length", "")
+    return (
+        not size.isdecimal()
+        or len(size) > 5
+        or int(size) > 16384
+        or "transfer-encoding" in request.headers
+    )
 
 
 class FeedbackInput(Input):

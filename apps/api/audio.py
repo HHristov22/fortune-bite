@@ -1,192 +1,18 @@
-"""Event audio orchestration and authenticated byte serving. Synthesis is delegated to GlasLab."""
+"""Authenticated recording status, retries and byte serving."""
 
-import os
 import re
+from typing import Literal
 from uuid import UUID
 
-from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 
 import audio_store as store
-from audio_identity import MODEL_REVISION, PROFILE
-from audio_identity import fingerprint as raw_fingerprint
+from audio_queue import STORAGE_ERRORS, matches_fingerprint, reset, sample_key, versions
 from core import DB, User, fail
-from speech_text import prepare_speech
 
 router = APIRouter()
-STORAGE_ERRORS = (OSError, BotoCoreError, ClientError, RuntimeError, KeyError)
-
-
-def fingerprint(row):
-    """Key new jobs by the exact reading submitted to the speech service."""
-    return raw_fingerprint({**row, "spoken_text": prepare_speech(row["spoken_text"])})
-
-
-def matches_fingerprint(row):
-    # Existing v1 audio and pending jobs predate automatic reading preparation.
-    return row.fingerprint == fingerprint(row) or row.fingerprint == raw_fingerprint(
-        row
-    )
-
-
-def versions(db, e, fortune_id=None):
-    return (
-        db.execute(
-            text(
-                """
-      select f.event_id,f.id fortune_id,f.author_id,coalesce(f.spoken_text,f.display_text) AS spoken_text,f.content_version,
-             e.voice_id,e.model_revision,1.00 AS speed,1.00 AS melody,
-             a.fingerprint,a.status,a.object_key,a.id asset_id,j.last_error_code
-      from events e join fortunes f on e.id=f.event_id
-      left join audio_assets a on a.event_id=e.id and a.fortune_id=f.id and a.status<>'obsolete'
-      left join jobs j on j.asset_id=a.id where e.id=:e
-    """
-                + (" and f.id=:f" if fortune_id else "")
-            ),
-            {"e": e, "f": fortune_id},
-        )
-        .mappings()
-        .all()
-    )
-
-
-def locally_present(key):
-    # Outside development the database is authoritative. Never call S3 under a row lock.
-    if os.getenv("STORAGE_BACKEND") != "local":
-        return True
-    try:
-        return 0 < store.size(key) <= store.MAX_BYTES
-    except STORAGE_ERRORS:
-        return False
-
-
-def ready(db, e):
-    target = db.scalar(text("select target_count from events where id=:e"), {"e": e})
-    rows = versions(db, e)
-    return len(rows) == target and all(
-        r.status == "ready" and matches_fingerprint(r) and locally_present(r.object_key)
-        for r in rows
-    )
-
-
-def reset(db, asset):
-    reset_many(db, [asset])
-
-
-def reset_many(db, assets):
-    if not assets:
-        return
-    db.execute(
-        text("""
-        WITH pending AS (
-          UPDATE audio_assets SET status='pending',object_key=null,duration_ms=null
-          WHERE id=ANY(:ids) RETURNING id
-        )
-        INSERT INTO jobs(asset_id) SELECT id FROM pending
-        ON CONFLICT(asset_id) DO UPDATE SET status='queued',attempts=0,run_after=now(),
-            lease_token=null,lease_until=null,last_error_code=null,updated_at=now()
-        """),
-        {"ids": assets},
-    )
-
-
-def invalidate(db, e):
-    db.execute(
-        text("""
-      with old as (update audio_assets set status='obsolete' where event_id=:e and status<>'obsolete' returning id)
-      update jobs set status='cancelled',lease_token=null,lease_until=null,updated_at=now()
-      where asset_id in (select id from old) and status in ('queued','running')
-    """),
-        {"e": e},
-    )
-
-
-def check_capacity(db, e, count, *, replacing):
-    # Caller already holds the event lock. No network calls under this lock.
-    group = db.scalar(text("select group_id from events where id=:e"), {"e": e})
-    db.execute(
-        text("select pg_advisory_xact_lock(hashtextextended(:k,0))"),
-        {"k": "audio:" + str(group)},
-    )
-    pending = db.scalar(
-        text("""select count(*) from audio_assets a join events e on e.id=a.event_id
-            where e.group_id=:g and (not :replacing or e.id<>:e) and a.status='pending'"""),
-        {"g": group, "e": e, "replacing": replacing},
-    )
-    if pending + count > 1000:
-        fail(
-            429,
-            "queue_full",
-            "Все още озвучаваме други късмети. Опитай пак след малко.",
-        )
-
-
-def enqueue_new(db, e, fortune_id=None):
-    """Append audio jobs under the event lock without invalidating existing leases or recordings."""
-    rows = [r for r in versions(db, e, fortune_id) if r.asset_id is None]
-    if not rows:
-        return
-    if any(row.model_revision != MODEL_REVISION for row in rows):
-        fail(
-            409,
-            "model_version",
-            "Не можем да направим нови записи за тази баница с избрания глас.",
-        )
-    check_capacity(db, e, len(rows), replacing=False)
-    db.execute(
-        text("""
-        with added as (
-            insert into audio_assets(event_id, fortune_id, fingerprint)
-            select :e, f.id, f.fp from unnest(cast(:ids as uuid[]),cast(:fps as text[])) as f(id,fp)
-            on conflict(event_id, fortune_id, fingerprint) do nothing returning id
-        )
-        insert into jobs(asset_id) select id from added
-    """),
-        {
-            "e": e,
-            "ids": [r.fortune_id for r in rows],
-            "fps": [fingerprint(r) for r in rows],
-        },
-    )
-
-
-def enqueue(db, e):
-    rows = versions(db, e)
-    check_capacity(db, e, len(rows), replacing=True)
-    if any(row.model_revision != MODEL_REVISION for row in rows):
-        fail(
-            409,
-            "model_version",
-            "Не можем да направим нови записи за тази баница с избрания глас.",
-        )
-    invalidate(db, e)
-    assets = db.execute(
-        text("""
-        INSERT INTO audio_assets(event_id,fortune_id,fingerprint)
-        SELECT :e, f.id, f.fp FROM unnest(cast(:ids as uuid[]),cast(:fps as text[])) AS f(id,fp)
-        ON CONFLICT(event_id,fortune_id,fingerprint) DO UPDATE SET
-          status=CASE WHEN audio_assets.object_key IS NOT NULL THEN 'ready' ELSE 'pending' END
-        RETURNING id,status,object_key
-        """),
-        {
-            "e": e,
-            "ids": [r.fortune_id for r in rows],
-            "fps": [fingerprint(r) for r in rows],
-        },
-    )
-    pending = [
-        asset.id
-        for asset in assets
-        if asset.status != "ready" or not locally_present(asset.object_key)
-    ]
-    reset_many(db, pending)
-    return not pending and ready(db, e)
-
-
-def sample_key(voice):
-    return f"sample-{MODEL_REVISION}-{PROFILE}-{voice}.mp3"
 
 
 def serve(request, key, missing=None):
@@ -332,7 +158,7 @@ def preparation(e: UUID, db: DB, user: User) -> Preparation:
     return Preparation(
         version=event.version,
         status=event.status,
-        total=event.target_count,
+        total=len(items),
         ready=sum(i.status == "ready" for i in items),
         failed=sum(i.status == "failed" for i in items),
         items=items,
@@ -343,8 +169,12 @@ class Retry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class RetryResult(BaseModel):
+    status: Literal["queued"]
+
+
 @router.post("/events/{e}/fortunes/{f}/retry", status_code=202)
-def retry(e: UUID, f: UUID, db: DB, user: User, body: Retry):
+def retry(e: UUID, f: UUID, db: DB, user: User, body: Retry) -> RetryResult:
     event = audio_member(db, e, user, True)
     for r in versions(db, e):
         if (
@@ -354,7 +184,7 @@ def retry(e: UUID, f: UUID, db: DB, user: User, body: Retry):
             and matches_fingerprint(r)
         ):
             reset(db, r.asset_id)
-            return {"status": "queued"}
+            return RetryResult(status="queued")
     fail(409, "stale_job", "Състоянието на записа се промени. Обнови страницата.")
 
 
@@ -383,7 +213,6 @@ def playback(db, e, f, request):
                         {"e": e},
                     )
                     db.commit()
-                    request.state.repair_audio = True
 
             if not db.scalar(
                 text("""select true from events where id=:e and status<>'closed'

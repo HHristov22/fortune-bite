@@ -3,7 +3,7 @@
 from pathlib import Path
 from uuid import uuid4
 
-import audio
+import audio_queue
 import core
 from migrations.versions import glaslab
 
@@ -77,7 +77,9 @@ def test_replace_voices_preserves_draws_and_requeues_current_audio():
             ).scalar_one()
             == 2
         )
-        (row,) = audio.versions(conn, before.event_id)
-        assert row.status == "pending" and row.model_revision == audio.MODEL_REVISION
-        assert row.fingerprint == audio.fingerprint(row)
+        (row,) = audio_queue.versions(conn, before.event_id)
+        assert (
+            row.status == "pending" and row.model_revision == audio_queue.MODEL_REVISION
+        )
+        assert row.fingerprint == audio_queue.fingerprint(row)
         conn.rollback()
