@@ -138,6 +138,7 @@ export function FeedbackDialog({ me, open, close }: Props) {
   const attempts = useRef<Partial<Record<Kind, Input>>>({});
   const dialog = useRef<HTMLDialogElement>(null);
   const form = categories[kind];
+  const missingArea = kind === "problem" && !area;
   const { label, placeholder, help } = fields(kind, rating);
 
   useEffect(() => {
@@ -173,6 +174,11 @@ export function FeedbackDialog({ me, open, close }: Props) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (submitting.current) return;
+    if (missingArea) {
+      setError("Избери категория за проблема.");
+      dialog.current?.querySelector("select")?.focus();
+      return;
+    }
     const message = drafts[kind].trim();
     if (!message && !(kind === "opinion" && rating)) {
       setError(form.empty);
@@ -301,14 +307,21 @@ export function FeedbackDialog({ me, open, close }: Props) {
               {kind === "problem" && (
                 <>
                   <label className="fb-field" htmlFor="fb-area">
-                    Къде се случи? <small>(по желание)</small>
+                    Къде се случи?
                   </label>
                   <select
                     id="fb-area"
+                    required
                     value={area}
-                    onChange={(e) => locate(e.target.value as Area | "")}
+                    aria-describedby="fb-error"
+                    onChange={(e) => {
+                      locate(e.target.value as Area | "");
+                      setError("");
+                    }}
                   >
-                    <option value="">Избери от списъка</option>
+                    <option value="" disabled>
+                      Избери категория
+                    </option>
                     {Object.entries(areas).map(([v, name]) => (
                       <option key={v} value={v}>
                         {name}
@@ -348,7 +361,11 @@ export function FeedbackDialog({ me, open, close }: Props) {
               <p role="alert" className="fb-err" id="fb-error">
                 {error}
               </p>
-              <button className="fb-go" type="submit" disabled={busy}>
+              <button
+                className="fb-go"
+                type="submit"
+                disabled={busy || missingArea}
+              >
                 {busy ? "Изпращане…" : form.send}
                 <ArrowRight aria-hidden="true" />
               </button>

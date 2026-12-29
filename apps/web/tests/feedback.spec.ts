@@ -249,7 +249,17 @@ test("ideas and problems send only the active fields", async ({ page }) => {
       await entry.click();
       await button(page, "Проблем").click();
       await snap(page, "feedback-problem");
-      await page.locator("#fb-area").selectOption("voice");
+      const area = page.getByRole("combobox", {
+        name: "Къде се случи?",
+        exact: true,
+      });
+      await expect(area).toHaveAttribute("required", "");
+      await expect(area).toHaveValue("");
+      await page.locator("#fb-message").fill("Четенето спря.");
+      await expect(button(page, send)).toBeDisabled();
+      await area.selectOption("voice");
+      await expect(button(page, send)).toBeEnabled();
+      await page.locator("#fb-message").clear();
       await button(page, send).click();
       await expect(page.getByRole("alert")).toContainText(
         "Опиши какво се случи",

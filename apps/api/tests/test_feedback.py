@@ -72,7 +72,7 @@ def ready(ref):
             "Теглене на късмет",
         ),
         (
-            {"kind": "problem", "message": "Втори проблем"},
+            {"kind": "problem", "message": "Втори проблем", "area": "other"},
             "Сигнал за проблем",
             "Втори проблем",
         ),
@@ -120,9 +120,7 @@ def test_pair(account, payload, subject, word):
     assert "С усмивка,\nЕкипът на FortuneBite" in thanks.text
     assert "#ac152b" not in thanks.html
     if payload.get("kind") == "problem":
-        category = (
-            "Теглене на късмет" if payload.get("area") == "draw" else "Не е посочена"
-        )
+        category = {"draw": "Теглене на късмет", "other": "Друго"}[payload["area"]]
         assert f"Категория · {category}" in notice.text
         assert f"<strong>Категория</strong> · {category}" in notice.html
         assert "Сигнал за проблем" in notice.html
@@ -169,7 +167,11 @@ def test_invalid(account, monkeypatch):
     for payload in [
         {},
         {"message": "  "},
-        {"kind": "problem", "message": " "},
+        {"kind": "problem", "message": " ", "area": "voice"},
+        {"kind": "problem", "message": "abc"},
+        {"kind": "problem", "message": "abc", "area": None},
+        {"kind": "problem", "message": "abc", "area": ""},
+        {"kind": "problem", "message": "abc", "area": " "},
         {"kind": "idea"},
         {"message": "я" * 801},
         {"rating": 0},

@@ -1507,7 +1507,10 @@ export interface components {
             message: string;
             /** Rating */
             rating?: number | null;
-            /** Area */
+            /**
+             * Area
+             * @description Required for problems. Omit for opinions and ideas.
+             */
             area?: ("login" | "table" | "invite" | "add" | "draw" | "voice" | "profile" | "other") | null;
         };
         /** Fill */

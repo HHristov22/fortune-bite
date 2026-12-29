@@ -294,6 +294,7 @@ def test_local_signup_uses_explicit_gmail_sender(monkeypatch):
         try:
             request = {
                 "kind": "problem",
+                "area": "voice",
                 "message": "Сигнал",
                 "request_id": str(uuid4()),
             }
