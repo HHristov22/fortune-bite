@@ -23,6 +23,11 @@ AREAS = {
     "other": "Друго",
 }
 TITLES = {"opinion": "Ново мнение", "idea": "Нова идея", "problem": "Сигнал за проблем"}
+OPENINGS = {
+    "opinion": "Получихме отзива ти за баницата!",
+    "idea": "Получихме идеята ти за подобрение!",
+    "problem": "Получихме сигнала ти за проблем!",
+}
 ALERT = "#ac152b"
 
 
@@ -42,18 +47,32 @@ def letter(subject, title, plain, body, ref, *, problem=False):
     return Letter(subject, f"{title}\n\n{plain}\n\n{footer}", html, {})
 
 
-def confirmation(ref):
+def confirmation(ref, kind=None):
+    # Older queued confirmations have no category.
+    opening = OPENINGS.get(kind, "Получихме обратната ти връзка!")
+    thanks = "Благодарим ти от сърце, че отдели време да споделиш"
+    emphasis = "впечатленията си с нас"
+    wish = "А баницата може да свърши, но късметът ти никога!"
+    team = "Екипът на FortuneBite"
     lines = [
         "Здравей!",
-        "Получихме обратната ти връзка за FortuneBite. Тя ни помага да направим следващия празник още по-приятен.",
-        "Желаем ти весели моменти около трапезата и все хубави късмети!",
-        "Екипът на FortuneBite",
+        opening,
+        f"{thanks} {emphasis}!",
+        "Всяко споделено мнение ни помага да направим FortuneBite още по-забавно и приятно място за теб и твоите близки.",
+        "Пожелаваме ти много усмивки, споделени моменти и сбъднати късмети!",
+        f"{wish} 🥧",
+        f"С усмивка,\n{team}",
     ]
+    body = "".join(
+        f'<p style="margin:0 0 16px">{escape(line)}</p>' for line in lines
+    ).replace("\n", "<br>")
+    for phrase in (emphasis, wish, team):
+        body = body.replace(phrase, f"<strong>{phrase}</strong>")
     return letter(
-        "FortuneBite · Получихме обратната ти връзка",
-        "Благодарим ти за обратната връзка!",
+        "Благодарим ти, че си част от FortuneBite! 💛",
+        "Благодарим ти за мнението! 🥧",
         "\n\n".join(lines),
-        "".join(f'<p style="margin:0 0 16px">{escape(s)}</p>' for s in lines),
+        body,
         ref,
     )
 

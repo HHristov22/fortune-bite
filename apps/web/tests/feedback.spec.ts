@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { account, button, menu } from "./helpers";
 
+const receiptSubject = "Благодарим ти, че си част от FortuneBite! 💛";
 const host =
   process.env.E2E_DOCKER === "1" ? "host.docker.internal" : "127.0.0.1";
 const mailpit = "http://" + host + ":8025/api/v1/";
@@ -190,7 +191,7 @@ test("verified feedback reaches both Mailpit recipients only once after lost res
         (await messages(page)).filter(
           (m) =>
             m.Subject.includes(ref) ||
-            (m.To[0].Address === email && m.Subject.includes("Получихме")),
+            (m.To[0].Address === email && m.Subject === receiptSubject),
         ).length,
     )
     .toBe(2);
@@ -198,12 +199,11 @@ test("verified feedback reaches both Mailpit recipients only once after lost res
   const owner = await read(page, all.find((m) => m.Subject.includes(ref))!.ID);
   const sender = await read(
     page,
-    all.find(
-      (m) => m.To[0].Address === email && m.Subject.includes("Получихме"),
-    )!.ID,
+    all.find((m) => m.To[0].Address === email && m.Subject === receiptSubject)!
+      .ID,
   );
   expect(owner.Subject).toBe("[FortuneBite] Ново мнение · 5/5 · " + ref);
-  expect(sender.Subject).toBe("FortuneBite · Получихме обратната ти връзка");
+  expect(sender.Subject).toBe(receiptSubject);
   expect(owner.To.map((x: { Address: string }) => x.Address)).toEqual([
     "feedback@example.test",
   ]);
@@ -224,7 +224,8 @@ test("verified feedback reaches both Mailpit recipients only once after lost res
   expect(JSON.stringify(sender)).not.toContain("feedback@example.test");
   for (const body of [sender.HTML, sender.Text]) {
     expect(body).not.toContain("Обичам");
-    expect(body).toContain("Благодарим ти за обратната връзка!");
+    expect(body).toContain("Благодарим ти за мнението! 🥧");
+    expect(body).toContain("Получихме отзива ти за баницата!");
   }
   console.log("Mailpit", ref, "owner and sender, HTML + text verified");
 });
@@ -274,12 +275,18 @@ test("ideas and problems send only the active fields", async ({ page }) => {
           kind === "problem",
         );
         for (const m of all.filter(
-          (m) =>
-            m.To[0].Address === email &&
-            m.Subject === "FortuneBite · Получихме обратната ти връзка",
+          (m) => m.To[0].Address === email && m.Subject === receiptSubject,
         )) {
           const letter = await read(page, m.ID);
-          if (letter.Text.includes(ref)) return letter.HTML.includes(ref);
+          if (letter.Text.includes(ref)) {
+            const opening =
+              kind === "idea"
+                ? "Получихме идеята ти за подобрение!"
+                : "Получихме сигнала ти за проблем!";
+            expect(letter.Text).toContain(opening);
+            expect(letter.HTML).toContain(opening);
+            return letter.HTML.includes(ref);
+          }
         }
         return false;
       })

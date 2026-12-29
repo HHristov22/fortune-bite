@@ -94,8 +94,30 @@ def test_pair(account, payload, subject, word):
     notice, thanks = first.args[1], second.args[1]
     assert notice.subject == f"[FortuneBite] {subject} · {ref}"
     assert word in notice.text and word in notice.html
-    assert thanks.subject == "FortuneBite · Получихме обратната ти връзка"
-    assert "Благодарим ти за обратната връзка!" in thanks.html
+    assert thanks.subject == "Благодарим ти, че си част от FortuneBite! 💛"
+    opening = {
+        "opinion": "Получихме отзива ти за баницата!",
+        "idea": "Получихме идеята ти за подобрение!",
+        "problem": "Получихме сигнала ти за проблем!",
+    }[request["kind"]]
+    for body in (thanks.html, thanks.text):
+        assert "Благодарим ти за мнението! 🥧" in body
+        assert body.count("Получихме") == 1
+        assert (
+            body.index("Здравей!")
+            < body.index(opening)
+            < body.index("Благодарим ти от сърце")
+        )
+        assert (
+            "Пожелаваме ти много усмивки, споделени моменти и сбъднати късмети!" in body
+        )
+    assert "<strong>впечатленията си с нас</strong>!" in thanks.html
+    assert (
+        "<strong>А баницата може да свърши, но късметът ти никога!</strong> 🥧"
+        in thanks.html
+    )
+    assert "С усмивка,<br><strong>Екипът на FortuneBite</strong>" in thanks.html
+    assert "С усмивка,\nЕкипът на FortuneBite" in thanks.text
     assert "#ac152b" not in thanks.html
     if payload.get("kind") == "problem":
         assert "Сигнал за проблем" in notice.html

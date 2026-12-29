@@ -149,7 +149,7 @@ def submit(
             )
             for audience, email, content in [
                 ("owner", owner, payload),
-                ("sender", user["email"], {}),
+                ("sender", user["email"], {"kind": data.kind}),
             ]
         ],
     )
@@ -195,7 +195,7 @@ def send(job):
     letter = (
         owner_notice(payload, ref, job["created_at"])
         if job["audience"] == "owner"
-        else confirmation(ref)
+        else confirmation(ref, payload.get("kind"))
     )
     try:
         mail_delivery.deliver(

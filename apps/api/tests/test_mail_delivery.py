@@ -307,7 +307,10 @@ def test_local_signup_uses_explicit_gmail_sender(monkeypatch):
                 assert call.args[0]["To"] == address
                 assert call.kwargs == {"from_addr": sender, "to_addrs": [address]}
             assert "Сигнал за проблем" in notice.args[0]["Subject"]
-            assert "Получихме обратната ти връзка" in receipt.args[0]["Subject"]
+            assert (
+                receipt.args[0]["Subject"]
+                == "Благодарим ти, че си част от FortuneBite! 💛"
+            )
         finally:
             remove_fixture(me)
         mailpit.assert_not_called()
