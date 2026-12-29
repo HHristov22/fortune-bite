@@ -5,16 +5,16 @@
 ```bash
 python3 scripts/check_kit.py
 docker compose exec -T db psql -U fortune_bite -v ON_ERROR_STOP=1 -f /reference/check.sql
-scripts/restore_check.sh
+scripts/qa.sh restore
 scripts/client.sh
-(cd apps/api && uv run ruff check . && uv run ruff format --check .)
+(cd apps/api && uv run ruff check . && uv run ruff format --check . && uv run mypy)
 scripts/qa.sh -qs
 (cd apps/web && npm run check && npm test && npm run build)
 python3 scripts/check_bundle.py
 python3 scripts/verify_routes.py http://localhost:5189
 ```
 
-За целенасочена проверка на архитектурата изпълни `scripts/qa.sh -q tests/test_architecture.py tests/test_auth_domain.py tests/test_table_services.py tests/test_event_domain.py`. В `apps/web` командата `npm test` проверява и зависимостите между функционалните модули. След промяна на API изпълни `scripts/client.sh` и прегледай разликата в `packages/api-client` и `apps/web/src/api/generated`.
+За целенасочена проверка на архитектурата изпълни `scripts/qa.sh -q tests/test_architecture.py tests/test_adapter_contracts.py tests/test_auth_domain.py tests/test_table_services.py tests/test_event_domain.py`. В `apps/web` командата `npm test` проверява и зависимостите между функционалните модули. След промяна на API изпълни `scripts/client.sh` и прегледай разликата в `packages/api-client` и `apps/web/src/api/generated`.
 
 За [пълното аудио покритие](AUDIO.md) инсталирай FFmpeg на машината за тестовете. RustFS ползва временен контейнер на локален порт 19867.
 
@@ -26,6 +26,12 @@ scripts/qa.sh firefox
 ```
 
 При блокиран локален Firefox използвай [резервната команда с Linux](../apps/web/README.md). Пускай тестовете последователно. При много повторения от един IP изчакай изтичането на лимита за пощата. Playwright оставя тестови профили и писма само в локалната среда. Контролираните самоличности от част от тестовете за права живеят единствено в тестовия процес.
+
+## Неизменяема дата и паралелна работа
+
+1. Създай трапеза и отвори „Управление“. Провери последния ден включително и липсата на поле за дата, преди и след първия късмет. Смяната на глас при празна баница не трябва да изпраща `ends_on`.
+2. В стара чернова без дата запази срок от два раздела. Само един запис трябва да успее. Следващ опит за смяна на датата с актуална версия трябва да върне 409. Предсрочното приключване трябва да запази `ends_at`.
+3. Отвори избора за одобрение. Смени режима от друг раздел. След обновяване първият раздел трябва да показва новия режим и да изисква „Разбрах“ преди следващ запис.
 
 ## Сценарий за приемане
 
@@ -57,7 +63,7 @@ scripts/qa.sh firefox
 
 ## Проверка на миграциите
 
-На временна база изпълни миграциите до 0023. tests/test_data.py проверява прехода от по-стари схеми със сесии, потвърдени адреси, код за възстановяване и късмети от вече изтрити поводи. Следи за запазване на активните връзки към късметите, създаване на архивни текстове при изтриване на повода и премахване на последното неизползвано заглавие. Изпълни `scripts/restore_check.sh` на 0022.
+На временна база изпълни миграциите до 0026. С `scripts/qa.sh restore` провери и възстановяването на защитата на крайната дата. tests/test_data.py проверява прехода от по-стари схеми със сесии, потвърдени адреси, код за възстановяване и късмети от вече изтрити поводи. Следи за запазване на активните връзки към късметите, създаване на архивни текстове при изтриване на повода и премахване на последното неизползвано заглавие.
 
 ## Една трапеза, една баница · 0022
 
