@@ -64,6 +64,7 @@ uv run uvicorn main:app --no-access-log --port 8000
 
 ```bash
 scripts/client.sh
+scripts/check_sdk.sh
 scripts/qa.sh -q
 (cd apps/web && npm test && npm run build && npx playwright install)
 scripts/qa.sh browser --project=chromium
