@@ -9,9 +9,13 @@ from config.settings import local, origin, prefix
 from domain.errors import ErrorKind, fail
 from domain.security import digest
 
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
 
 async def get_db(request: Request):
-    async with request.app.state.session() as db:
+    async with request.app.state.session(
+        read_only=request.method in SAFE_METHODS
+    ) as db:
         yield db
 
 
@@ -23,7 +27,7 @@ def session_user(request: Request, db: DB):
 
 
 def protect(request: Request):
-    if request.method in {"GET", "HEAD", "OPTIONS"}:
+    if request.method in SAFE_METHODS:
         return
     if (
         not origin
@@ -56,7 +60,7 @@ def current_user(request: Request):
     # A legacy account may still read its data and update its profile.
     if (
         (not user["email"] or not user["gender"])
-        and request.method not in {"GET", "HEAD", "OPTIONS"}
+        and request.method not in SAFE_METHODS
         and request.url.path.removeprefix("/api/v1/").partition("/")[0]
         not in {"auth", "me"}
     ):

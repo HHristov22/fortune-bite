@@ -4,7 +4,6 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import text
-from sqlalchemy.orm import Session
 
 from data.database.runtime import limit
 from data.repositories.group_access import (
@@ -16,8 +15,6 @@ from data.repositories.group_access import (
     require_enabled_user,
     rows,
 )
-from data.repositories.invitations import PostgresInvitationRepository
-from data.repositories.memberships import PostgresMembershipRepository
 from data.repositories.stock import STOCK_SQL
 from data.repositories.voices import check_voice
 from domain.entities.groups import TableSettings
@@ -44,11 +41,6 @@ MY_GROUPS = f"""SELECT g.id,g.name,g.kind,
 
 
 class PostgresGroupRepository(PostgresGroupAccess):
-    def __init__(self, db: Session):
-        super().__init__(db)
-        self.memberships = PostgresMembershipRepository(db)
-        self.invitations = PostgresInvitationRepository(db)
-
     def groups(self, u: UUID):
         return rows(self.db, MY_GROUPS + " ORDER BY g.created_at DESC", u=u)
 

@@ -2,17 +2,22 @@
 
 from uuid import UUID
 
-from domain.interfaces.groups import MembershipRepository
+from domain.interfaces.groups import MembershipReader, MembershipRepository
 from domain.policies.group_access import forbidden
 
 
-class MembershipService:
-    def __init__(self, repo: MembershipRepository):
+class MembershipQueries:
+    def __init__(self, repo: MembershipReader):
         self.repo = repo
 
     def members(self, g: UUID, actor: UUID):
         self.repo.membership(g, actor)
         return self.repo.members(g)
+
+
+class MembershipService:
+    def __init__(self, repo: MembershipRepository):
+        self.repo = repo
 
     def leave(self, g: UUID, actor: UUID) -> None:
         if self.repo.membership(g, actor, lock=True) == "owner":

@@ -6,9 +6,9 @@ from uuid import uuid4
 import pytest
 
 from domain.errors import DomainError
-from domain.identity import Membership, SignupDetails
+from domain.identity import CodeMail, Membership, SignupDetails
 from domain.security import digest
-from domain.services.auth_codes import CodeService
+from domain.services.auth_codes import CodeDelivery, CodeService
 from domain.services.auth_profiles import ProfileService
 from domain.services.auth_sessions import SessionService
 
@@ -20,8 +20,8 @@ def codes(ports):
         ports.signatures,
         ports.limit,
         ports.configured,
-        ports.commit,
-        ports.send,
+        ports,
+        CodeDelivery(ports.send, ports.revoke),
     )
 
 
@@ -46,6 +46,32 @@ def test_signup_commits_challenge_before_delivery():
         call.commit(),
         call.send(mail),
     ]
+
+
+def test_signup_failed_sender_cannot_leave_its_code_usable():
+    ports = Mock()
+    ports.send.return_value = False
+    details = SignupDetails(
+        "Яна", "Иванова", "Иванова", 1, "female", "yana@example.test"
+    )
+    with pytest.raises(DomainError) as error:
+        codes(ports).issue_signup(details)
+    assert error.value.detail["code"] == "mail_unavailable"
+    mail = ports.send.call_args.args[0]
+    assert ports.mock_calls[-3:] == [
+        call.commit(),
+        call.send(mail),
+        call.revoke(mail.challenge_id),
+    ]
+
+
+def test_raised_sender_error_revokes_the_specific_challenge():
+    ports = Mock()
+    ports.send.side_effect = RuntimeError("sender failed")
+    mail = CodeMail(uuid4(), "yana@example.test", "123456", "confirm")
+    with pytest.raises(RuntimeError, match="sender failed"):
+        codes(ports).delivery.deliver(mail)
+    ports.revoke.assert_called_once_with(mail.challenge_id)
 
 
 def test_wrong_code_commits_attempt_but_success_waits_for_account_changes():

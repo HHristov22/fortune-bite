@@ -103,6 +103,33 @@ def login(c, identifier, pwd=password):
     )
 
 
+def test_username_lookup_joins_existing_transaction_without_ending_it():
+    from sqlalchemy.orm import Session
+
+    from data.repositories.accounts import AccountRepository
+
+    assert local
+    with Session(engine) as db, db.begin() as caller:
+        accounts = AccountRepository(db)
+        assert accounts.username_for_email(f"{uuid4()}@example.test") is None
+        assert db.get_transaction() is caller and caller.is_active
+
+
+def test_session_lookup_releases_its_connection_and_preserves_a_callers_transaction():
+    from sqlalchemy.orm import Session
+
+    from data.database.runtime import session_user
+
+    assert local
+    with Session(engine) as db:
+        token = uuid4().hex
+        assert session_user(token, db) is None
+        assert not db.in_transaction()
+        with db.begin() as caller:
+            assert session_user(token, db) is None
+            assert db.get_transaction() is caller and caller.is_active
+
+
 def test_registration_requires_code_but_login_stays_direct(monkeypatch):
     from unittest.mock import Mock
 
@@ -362,6 +389,13 @@ def test_sliding_168_hours_per_device_then_direct_login():
         assert account_version() == version
 
         age(second, 0)
+        # A future absolute expiry must not bypass the inactivity cutoff.
+        with engine.begin() as conn:
+            conn.execute(
+                text("""UPDATE sessions SET expires_at=now()+interval '1 hour'
+                WHERE token_digest=:token"""),
+                {"token": digest(second.cookies["session"])},
+            )
         assert second.get(base + "/me").status_code == 401
         assert (
             second.post(
@@ -716,6 +750,31 @@ def test_recovery_mail_error_remains_private_and_revokes_code(monkeypatch):
     finally:
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM users WHERE id=:id"), {"id": profile["id"]})
+
+
+def test_background_false_result_revokes_code_after_request_ends(monkeypatch):
+    from unittest.mock import Mock
+
+    from data import auth_mail
+
+    _, profile = register_account()
+    sender = Mock(return_value=False)
+    monkeypatch.setattr(auth_mail, "deliver_code", sender)
+    try:
+        response = client().post(
+            base + "/auth/reset/start", json={"email": profile["email"]}
+        )
+        assert response.status_code == 202
+        sender.assert_called_once()
+        mail = sender.call_args.args[0]
+        assert response.json()["challenge_id"] == str(mail.challenge_id)
+        with engine.connect() as conn:
+            assert conn.scalar(
+                text("SELECT revoked_at IS NOT NULL FROM otp_challenges WHERE id=:id"),
+                {"id": mail.challenge_id},
+            )
+    finally:
+        remove_fixture(profile)
 
 
 def request_reset(visitor, email):

@@ -15,6 +15,7 @@ from data.repositories.group_access import (
     rows,
 )
 from domain.entities.groups import InvitationCode, Recipient
+from domain.policies.invitations import INVITATION_HOURS
 
 
 def digest(code: str) -> bytes:
@@ -40,12 +41,13 @@ class PostgresInvitationRepository(PostgresGroupAccess):
     def issue(self, g: UUID, u: UUID, code: str) -> UUID:
         return one(
             self.db,
-            """INSERT INTO invites(group_id,created_by,code_digest)
-            VALUES(:g,:u,:digest)
+            """INSERT INTO invites(group_id,created_by,code_digest,expires_at)
+            VALUES(:g,:u,:digest,now()+:hours*interval '1 hour')
             RETURNING id""",
             g=g,
             u=u,
             digest=digest(code),
+            hours=INVITATION_HOURS,
         ).id
 
     def codes(self, g: UUID):
@@ -135,11 +137,12 @@ class PostgresInvitationRepository(PostgresGroupAccess):
         )
         return one(
             self.db,
-            """INSERT INTO personal_invites(group_id,user_id,invited_by)
-            VALUES(:g,:t,:u) ON CONFLICT DO NOTHING
+            """INSERT INTO personal_invites(group_id,user_id,invited_by,expires_at)
+            VALUES(:g,:t,:u,now()+:hours*interval '1 hour') ON CONFLICT DO NOTHING
             RETURNING id,expires_at""",
             g=g,
             t=target,
+            hours=INVITATION_HOURS,
             u=u,
         )
 

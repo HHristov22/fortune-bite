@@ -50,14 +50,13 @@ class PostgresAudioRepository:
             .first()
         )
 
-    def repair(self, e, row):
-        # Commit a verified missing asset independently of the 503 playback response.
+    def repair(self, e, row) -> bool:
         if not self.db.scalar(
             text("""select id from events where id=:e and status<>'closed'
                 and (ends_at is null or ends_at>clock_timestamp()) for update"""),
             {"e": e},
         ):
-            return
+            return False
         if self.db.scalar(
             text(
                 "select id from audio_assets where id=:a and status='ready' and object_key=:k for update"
@@ -71,7 +70,8 @@ class PostgresAudioRepository:
                 ),
                 {"e": e},
             )
-            self.db.commit()
+            return True
+        return False
 
     def available(self, e):
         return self.db.scalar(

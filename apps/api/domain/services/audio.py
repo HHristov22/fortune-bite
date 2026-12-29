@@ -1,10 +1,14 @@
 from domain.errors import ErrorKind, fail
 from domain.interfaces.audio import AudioRepository, RecordingReader
+from domain.interfaces.transactions import UnitOfWork
 from domain.policies.recordings import matches_fingerprint
 
 
 class AudioService:
-    def __init__(self, repo: AudioRepository, recordings: RecordingReader):
+    def __init__(
+        self, repo: AudioRepository, recordings: RecordingReader, work: UnitOfWork
+    ):
+        self.work = work
         self.recordings = recordings
         self.repo = repo
 
@@ -81,6 +85,11 @@ class AudioService:
             fail(ErrorKind.NOT_FOUND, "audio_missing", "Няма такъв запис.")
         return self.playback(e, f)
 
+    def _repair(self, e, row):
+        # The replacement must survive the 503 response to this playback request.
+        if self.repo.repair(e, row):
+            self.work.commit()
+
     def playback(self, e, f):
         for row in self.repo.versions(e, f):
             if (
@@ -90,5 +99,5 @@ class AudioService:
             ):
                 if not self.repo.available(e):
                     fail(ErrorKind.NOT_FOUND, "audio_missing", "Няма такъв запис.")
-                return row["object_key"], lambda row=row: self.repo.repair(e, row)
+                return row["object_key"], lambda row=row: self._repair(e, row)
         fail(ErrorKind.NOT_FOUND, "audio_missing", "Няма готов запис.")

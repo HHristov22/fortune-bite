@@ -1,5 +1,7 @@
 """Challenge expiry, lookup and one-time consumption in PostgreSQL."""
 
+from uuid import UUID
+
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -7,6 +9,13 @@ from sqlalchemy.orm import Session
 class ChallengeRepository:
     def __init__(self, db: Session):
         self.db = db
+
+    def revoke_undelivered(self, cid: UUID) -> None:
+        self.db.execute(
+            text("""UPDATE otp_challenges SET revoked_at=now() WHERE id=:cid
+            AND consumed_at IS NULL AND revoked_at IS NULL"""),
+            {"cid": cid},
+        )
 
     def revoke(self, uid, *, releasing=None):
         self.db.execute(

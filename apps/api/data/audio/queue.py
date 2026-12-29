@@ -129,7 +129,7 @@ def check_capacity(db, e, count, *, replacing):
 
 def _activate(db, e, rows, *, replacing):
     """Reuse matching obsolete recordings and restore jobs for all pending assets."""
-    require_current_model(row.model_revision for row in rows)
+    require_current_model((row.model_revision for row in rows), MODEL_REVISION)
     check_capacity(db, e, len(rows), replacing=replacing)
     if replacing:
         invalidate(db, e)

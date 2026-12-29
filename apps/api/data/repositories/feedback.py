@@ -1,20 +1,21 @@
 import json
+from uuid import UUID
 
 from sqlalchemy import text
 
 from config.settings import env
 from data.database.runtime import consume_limit
-from domain.interfaces.feedback import Submission
+from domain.interfaces.feedback import Delivery, Submission
 
 
 class PostgresFeedbackOutbox:
     def __init__(self, db):
         self.db = db
 
-    def reserve(self, user_id, maximum, seconds):
+    def reserve(self, user_id: UUID, maximum: int, seconds: int) -> None:
         consume_limit(self.db, "feedback:" + str(user_id), maximum, seconds)
 
-    def previous(self, key):
+    def previous(self, key: bytes) -> Submission | None:
         # Serialize retries even before the first transaction becomes visible.
         self.db.execute(
             text("SELECT pg_advisory_xact_lock(:lock)"),
@@ -28,7 +29,9 @@ class PostgresFeedbackOutbox:
         ).first()
         return Submission(*row) if row else None
 
-    def enqueue(self, key, fingerprint, ref, deliveries):
+    def enqueue(
+        self, key: bytes, fingerprint: bytes, reference: str, deliveries: list[Delivery]
+    ) -> None:
         self.db.execute(
             text("""
             INSERT INTO feedback_outbox(submission,fingerprint,reference,audience,recipient,backend,payload)
@@ -38,7 +41,7 @@ class PostgresFeedbackOutbox:
                 dict(
                     key=key,
                     fingerprint=fingerprint,
-                    ref=ref,
+                    ref=reference,
                     backend=env["MAIL_BACKEND"],
                     audience=audience,
                     recipient=email,

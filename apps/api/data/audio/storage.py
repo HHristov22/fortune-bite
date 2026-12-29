@@ -3,6 +3,7 @@
 import os
 import re
 import tempfile
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -135,17 +136,26 @@ def objects():
             return
 
 
+@contextmanager
+def _object_access():
+    """A missing recording has the same meaning on HEAD and on a later GET."""
+    try:
+        yield
+    except ClientError as error:
+        status = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        code = error.response.get("Error", {}).get("Code")
+        if status == 404 and code != "NoSuchBucket":
+            raise FileNotFoundError from None
+        raise
+
+
 def size(key):
     key = media_key(key)
     if local():
         return (directory() / key).stat().st_size
     client, args = params(key)
-    try:
+    with _object_access():
         return client.head_object(**args)["ContentLength"]
-    except ClientError as error:
-        if error.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
-            raise FileNotFoundError from None
-        raise
 
 
 def read(key, start, end):
@@ -155,11 +165,12 @@ def read(key, start, end):
             stream.seek(start)
             return stream.read(end - start + 1)
     client, args = params(key)
-    stream = client.get_object(**args, Range=f"bytes={start}-{end}")["Body"]
-    try:
-        return stream.read(end - start + 1)
-    finally:
-        stream.close()
+    with _object_access():
+        stream = client.get_object(**args, Range=f"bytes={start}-{end}")["Body"]
+        try:
+            return stream.read(end - start + 1)
+        finally:
+            stream.close()
 
 
 def samples():

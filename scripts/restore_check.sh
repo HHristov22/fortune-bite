@@ -2,7 +2,10 @@
 # Local Compose only. Never restore over the running database.
 set -eu
 cd "$(dirname "$0")/.."
-if [ "${QA_CONTAINER:-}" = "fortune-bite-qa" ]; then
+if [ -n "${QA_RESTORE_DB:-}" ]; then
+  case "$QA_RESTORE_DB" in fb_qa_[0-9]*) ;; *) exit 1 ;; esac
+  set -- docker compose exec -T -e POSTGRES_DB="$QA_RESTORE_DB" db
+elif [ "${QA_CONTAINER:-}" = "fortune-bite-qa" ]; then
   set -- docker exec -i fortune-bite-qa
 else
   set -- docker compose exec -T db
@@ -22,7 +25,9 @@ SELECT count(*) AS total_draws FROM draws;
 DO $$
 BEGIN
  IF (SELECT count(*) FROM builtin_fortunes WHERE active) <> 20 OR
-    NOT EXISTS (SELECT FROM alembic_version WHERE version_num='0025') OR
+    NOT EXISTS (SELECT FROM alembic_version WHERE version_num='0026') OR
+    NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='events'::regclass
+      AND tgname='event_deadline_fixed' AND tgenabled='O') OR
     NOT EXISTS (SELECT FROM pg_indexes WHERE tablename='fortune_proposals' AND indexname='proposals_by_builtin') OR
     NOT EXISTS (SELECT FROM pg_indexes WHERE tablename='events' AND indexname='events_one_primary') OR
     EXISTS (SELECT FROM draws d JOIN users u ON u.id=d.user_id LEFT JOIN personal_fortunes p ON p.draw_id=d.id

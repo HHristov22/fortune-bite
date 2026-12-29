@@ -289,7 +289,7 @@ def mixed(engine):
         try:
             with Session(engine) as db:
                 if op == "draw":
-                    DrawService(PostgresDrawRepository(db)).draw(
+                    DrawService(PostgresDrawRepository(db), db).draw(
                         eid, USER["id"], uuid4()
                     )
                 elif op == "add":
@@ -306,7 +306,8 @@ def mixed(engine):
                         USER["id"],
                         Action(expected_version=1),
                     )
-                db.commit()
+                if db.in_transaction():
+                    db.commit()
             status = 200
         except DomainError as exc:
             if exc.kind is not ErrorKind.CONFLICT or exc.detail["code"] not in {

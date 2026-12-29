@@ -1,6 +1,5 @@
 from uuid import UUID
 
-from domain.audio_identity import MODEL_REVISION
 from domain.entities.events import (
     Fill,
     Revise,
@@ -37,16 +36,14 @@ def reserve(repo: FortuneRepository, event, size):
         conflict("Баницата вече е прибрана.")
     count = repo.fortune_count(event)
     if count + size > MAX_FORTUNES:
-        conflict("Една баница побира до 200 късмета.", "capacity_full")
+        conflict(f"Една баница побира до {MAX_FORTUNES} късмета.", "capacity_full")
 
 
 def finish_addition(repo: FortuneRepository, event, u):
     repo.sync_size(event)
     # Admission and opening are atomic. Stock excludes unfinished audio only.
     if event.status not in {"open", "scheduled"}:
-        repo.open_event(
-            event, MODEL_REVISION if event.audio_mode == "required" else "unprepared"
-        )
+        repo.open_event(event)
     if event.audio_mode == "required":
         repo.enqueue_new(event.id)
     return changed(repo, event, u)

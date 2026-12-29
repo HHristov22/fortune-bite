@@ -37,7 +37,7 @@ def flush_retired(*, strict=False, batch=500, seconds=10):
         raise ValueError("Invalid deletion batch size")
     deadline = time.monotonic() + seconds
     total = 0
-    error = None
+    error: Exception | None = None
     while time.monotonic() < deadline:
         keys = _claim_deletions(batch)
         if not keys:

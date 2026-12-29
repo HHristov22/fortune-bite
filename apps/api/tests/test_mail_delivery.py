@@ -4,7 +4,8 @@ import ssl
 from base64 import b64decode
 from email import policy
 from email.parser import BytesParser
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,6 +15,8 @@ from data import auth_mail
 from data.database import runtime as core
 from data.mail.delivery import cloud_mail_ready, deliver
 from data.mail.templates import ASSETS, Recipient, code_letter
+from domain.identity import CodeMail
+from domain.services.auth_codes import CodeDelivery
 from presentation.routers.operations import SUPPORTED_REVISIONS
 
 PERSON = Recipient("Христо", 11)
@@ -115,7 +118,10 @@ def test_cloud_preview_allowlist(gmail, monkeypatch, backend):
     monkeypatch.setenv("PREVIEW_RECIPIENTS", "member@example.test")
     assert cloud_mail_ready()
     with patch("data.mail.delivery.httpx.post") as resend:
-        auth_mail.send_code("other@example.test", "123456", PERSON)
+        revoke = Mock()
+        item = CodeMail(uuid4(), "other@example.test", "123456", "reset")
+        assert not CodeDelivery(auth_mail.deliver_code, revoke).deliver(item)
+        revoke.assert_called_once_with(item.challenge_id)
         gmail.assert_not_called()
         resend.assert_not_called()
         auth_mail.send_code("member@example.test", "123456", PERSON)

@@ -7,7 +7,13 @@ from uuid import UUID
 
 from domain.errors import ErrorKind, fail
 from domain.identity import SessionGrant, normalize_email
-from domain.interfaces.auth import Account, AccountLookup, Limit, Passwords
+from domain.interfaces.auth import (
+    Account,
+    AccountLookup,
+    Limit,
+    Passwords,
+    UsernameLookup,
+)
 from domain.security import digest
 from domain.services.auth_codes import CodeService
 from domain.services.auth_sessions import SessionService
@@ -20,6 +26,7 @@ class CredentialService:
     codes: CodeService
     sessions: SessionService
     limit: Limit
+    usernames: UsernameLookup
     test_environment: bool
 
     def _lookup(
@@ -34,7 +41,7 @@ class CredentialService:
             except ValueError:
                 self.limit(purpose + "-id:" + value, 10, 600)
                 return None
-            username = self.accounts.username_for_email(email)
+            username = self.usernames.username_for_email(email)
             self.limit(purpose + "-id:" + (username or email), 10, 600)
             return self.accounts.by_email(email)
         username = value.removeprefix("@")

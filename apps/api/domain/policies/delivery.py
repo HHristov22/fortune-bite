@@ -1,17 +1,20 @@
 """Delivery retry boundaries for a single outbox recipient."""
 
+MAX_ATTEMPTS = 5
 
-def prior_outcome(job):
-    # SMTP has no delivery lookup or idempotent replay. Never blindly resend
-    # after a lost final response or a crash between sending and recording it.
-    if job["previous"] == "sending" and job["backend"] != "resend":
+
+def prior_outcome(
+    *, previous: str, expired: bool, attempts: int, replay_safe: bool
+) -> str | None:
+    # A worker may have crashed after delivery but before recording the result.
+    if previous == "sending" and not replay_safe:
         return "unknown"
-    if job["expired"] or job["attempts"] > 5:
+    if expired or attempts > MAX_ATTEMPTS:
         return "failed"
     return None
 
 
-def delivery_outcome(state: str, attempts: int):
-    if state == "pending" and attempts >= 5:
+def delivery_outcome(state: str, attempts: int) -> tuple[str, int | None]:
+    if state == "pending" and attempts >= MAX_ATTEMPTS:
         return "failed", None
     return state, 60 * 4 ** (attempts - 1) if state == "pending" else None

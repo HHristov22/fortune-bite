@@ -20,9 +20,11 @@ def test_retry_schedule(attempts, delay, failed):
     assert not result.shared_backoff
 
 
-def test_backoff_is_shared_even_after_the_last_attempt():
-    result = retry_decision(RecordingFailure("glaslab_429", delay=40), 3, 4, jitter=0)
-    assert result.shared_backoff and result.failed and result.delay == 40
+@pytest.mark.parametrize("shared", [True, False])
+def test_backoff_scope_depends_on_queue_policy_even_after_last_attempt(shared):
+    error = RecordingFailure("quota", delay=40, shared_backoff=shared)
+    result = retry_decision(error, 3, 4, jitter=0)
+    assert result.shared_backoff == shared and result.failed and result.delay == 40
 
 
 def test_catalog_wait_does_not_consume_last_attempt():

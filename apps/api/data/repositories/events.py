@@ -162,9 +162,16 @@ class PostgresEventRepository:
         )
 
     def save_settings(self, e, values) -> None:
+        if "ends_at" in values:
+            self.db.execute(
+                text("""UPDATE events SET timezone='Europe/Sofia', ends_at=:ends_at
+                    WHERE id=:e AND status='draft' AND ends_at IS NULL"""),
+                {"e": e, "ends_at": values["ends_at"]},
+            )
         self.db.execute(
-            text("""UPDATE events SET
-                timezone='Europe/Sofia',voice_id=:voice_id,ends_at=:ends_at,audio_mode=:audio_mode WHERE id=:e"""),
+            text(
+                "UPDATE events SET voice_id=:voice_id, audio_mode=:audio_mode WHERE id=:e"
+            ),
             {**values, "e": e},
         )
 
@@ -333,11 +340,16 @@ class PostgresEventRepository:
     def by_author(self, e, u):
         return rows(self.db, FORTUNES + " AND author_id=:u ORDER BY f.id", e=e, u=u)
 
-    def open_event(self, event, model) -> None:
+    def open_event(self, event) -> None:
         self.db.execute(
             text("""UPDATE events SET status='open',starts_at=clock_timestamp(),
                     model_revision=:model WHERE id=:e AND ends_at>clock_timestamp()"""),
-            {"e": event.id, "model": model},
+            {
+                "e": event.id,
+                "model": queue.MODEL_REVISION
+                if event.audio_mode == "required"
+                else "unprepared",
+            },
         )
 
     def propose(self, event, values, u) -> None:
@@ -379,12 +391,12 @@ class PostgresEventRepository:
             {"e": event.id},
         )
 
-    def prepare(self, e, model) -> None:
+    def prepare(self, e) -> None:
         self.db.execute(
             text(
                 "UPDATE events SET status='preparing',model_revision=:model WHERE id=:e"
             ),
-            {"e": e, "model": model},
+            {"e": e, "model": queue.MODEL_REVISION},
         )
 
     def has_private_text(self, e):

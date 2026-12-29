@@ -15,6 +15,7 @@ from domain.interfaces.auth import (
     Limit,
     Signatures,
 )
+from domain.interfaces.transactions import UnitOfWork
 from domain.security import digest
 
 type AccountPurpose = Literal["reset", "confirm", "release"]
@@ -33,14 +34,31 @@ def new_code() -> str:
 
 
 @dataclass(frozen=True)
+class CodeDelivery:
+    """Deliver a committed challenge without keeping its request session alive."""
+
+    send: Callable[[CodeMail], bool]
+    revoke: Callable[[UUID], None]
+
+    def deliver(self, mail: CodeMail) -> bool:
+        delivered = False
+        try:
+            delivered = self.send(mail)
+            return delivered
+        finally:
+            if not delivered:
+                self.revoke(mail.challenge_id)
+
+
+@dataclass(frozen=True)
 class CodeService:
     store: ChallengeStore
     accounts: AccountLookup
     signatures: Signatures
     limit: Limit
     configured: Callable[[], bool]
-    commit: Callable[[], None]
-    send: Callable[[CodeMail], bool]
+    work: UnitOfWork
+    delivery: CodeDelivery
 
     def require_mail(
         self, message: str = "В момента не можем да изпратим код."
@@ -85,7 +103,7 @@ class CodeService:
             else None
         )
         mail = CodeMail(cid, account.email, code, purpose, recipient)
-        self.commit()
+        self.work.commit()
         return IssuedCode(cid, mail)
 
     def issue_signup(self, details: SignupDetails) -> UUID:
@@ -95,9 +113,9 @@ class CodeService:
             self.signatures.sign(cid, code, "register"),
             self.signatures.signup_binding(details.email),
         )
-        self.commit()
+        self.work.commit()
         # Registration has a mandatory code step and can report delivery failure directly.
-        if not self.send(
+        if not self.delivery.deliver(
             CodeMail(
                 cid,
                 details.email,
@@ -117,7 +135,7 @@ class CodeService:
         if not secrets.compare_digest(stored, self.signatures.sign(cid, code, purpose)):
             self.store.increment_attempts(cid)
             # Failed attempts count even when the request rolls back.
-            self.commit()
+            self.work.commit()
             invalid_code()
         # Success commits only together with the requested account change.
         self.store.mark_used(cid)

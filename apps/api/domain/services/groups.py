@@ -3,19 +3,26 @@
 from uuid import UUID
 
 from domain.entities.groups import TableSettings
-from domain.errors import ErrorKind, fail
-from domain.interfaces.groups import GroupRepository
-from domain.occasion import end_of_day
+from domain.interfaces.groups import (
+    GroupReader,
+    GroupView,
+    GroupWriter,
+    InvitationIssuer,
+)
+from domain.occasion import initial_deadline
 from domain.policies.group_access import missing, require_role
-from domain.services.invitations import InvitationService
-from domain.services.memberships import MembershipService
 
 
-class GroupService:
-    def __init__(self, repo: GroupRepository):
+def _group(repo: GroupView, g: UUID, actor: UUID):
+    group = repo.group(g, actor)
+    if group is None:
+        missing()
+    return group
+
+
+class GroupQueries:
+    def __init__(self, repo: GroupReader):
         self.repo = repo
-        self.invitations = InvitationService(repo.invitations)
-        self.memberships = MembershipService(repo.memberships)
 
     def groups(self, actor: UUID):
         return self.repo.groups(actor)
@@ -24,24 +31,36 @@ class GroupService:
         return self.repo.archived(actor)
 
     def get(self, g: UUID, actor: UUID):
-        group = self.repo.group(g, actor)
-        if group is None:
-            missing()
-        return group
+        return _group(self.repo, g, actor)
 
-    def create(self, actor: UUID, settings: TableSettings):
+    def counts(self, g: UUID, actor: UUID, event: UUID | None):
+        self.repo.membership(g, actor)
+        # Resolve one occasion even for clients that omit the selector.
+        occasion = self.repo.occasion(g, event)
+        if event is not None and occasion is None:
+            missing()
+        return self.repo.counts(g, occasion)
+
+    def audio_overview(self, g: UUID, actor: UUID):
+        self.repo.membership(g, actor, host=True)
+        return self.repo.audio_overview(g)
+
+
+class GroupService:
+    def __init__(self, repo: GroupWriter):
+        self.repo = repo
+
+    def create(
+        self, actor: UUID, settings: TableSettings, invitations: InvitationIssuer
+    ):
         self.repo.limit(f"group:{actor}", 30, 3600)
-        self.invitations.count_attempt(actor)
+        invitations.count_attempt(actor)
         self.repo.require_enabled_user(actor)
         self.repo.check_voice(settings.default_voice_id, settings.audio_mode)
-        deadline = end_of_day(settings.ends_on)
-        if deadline <= self.repo.now():
-            fail(
-                ErrorKind.INVALID_INPUT, "invalid_end", "Избери днешна или бъдеща дата."
-            )
+        deadline = initial_deadline(settings.ends_on, self.repo.now())
         g = self.repo.create(actor, settings, deadline)
-        issued = self.invitations.issue(g, actor)
-        return {**self.get(g, actor), "code": issued["code"]}
+        issued = invitations.issue(g, actor)
+        return {**_group(self.repo, g, actor), "code": issued["code"]}
 
     def delete(self, g: UUID, actor: UUID) -> None:
         # Ownership may change while waiting for draws and departures to finish.
@@ -57,16 +76,4 @@ class GroupService:
         self.repo.lock_occasion(g)
         self.repo.membership(g, actor, host=True, lock=True)
         self.repo.rename(g, name)
-        return self.get(g, actor)
-
-    def counts(self, g: UUID, actor: UUID, event: UUID | None):
-        self.repo.membership(g, actor)
-        # Resolve one occasion even for clients that omit the selector.
-        occasion = self.repo.occasion(g, event)
-        if event is not None and occasion is None:
-            missing()
-        return self.repo.counts(g, occasion)
-
-    def audio_overview(self, g: UUID, actor: UUID):
-        self.repo.membership(g, actor, host=True)
-        return self.repo.audio_overview(g)
+        return _group(self.repo, g, actor)

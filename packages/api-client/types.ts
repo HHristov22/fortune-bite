@@ -1400,8 +1400,12 @@ export interface components {
             writers?: components["schemas"]["Writers"] | null;
             /** Voice Id */
             voice_id?: string | null;
-            /** Ends On */
-            ends_on?: string | null;
+            /**
+             * Ends On
+             * Format: date
+             * @description Only to set the first deadline of an undated legacy draft.
+             */
+            ends_on?: string;
             /** Audio Mode */
             audio_mode?: ("required" | "text_only") | null;
         };

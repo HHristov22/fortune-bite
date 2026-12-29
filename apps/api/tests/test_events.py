@@ -5,6 +5,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
+from event_clock import set_historical_event
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from test_groups import household, race
@@ -29,7 +30,8 @@ def draft_group(host, name):
     """Recreate a pre-existing, undated draft without a second creation endpoint."""
     group = check(host.post("/groups", json={"name": name}), 201)
     with core.engine.begin() as conn:
-        conn.execute(
+        set_historical_event(
+            conn,
             text("UPDATE events SET status='draft',ends_at=NULL WHERE id=:e"),
             {"e": group["event_id"]},
         )
@@ -788,7 +790,8 @@ def test_expired_tray_cannot_be_extended(party):
     check(host.post(path + "/draw", json={}), 201)
     assert guest.get(path + "/archive").status_code == 404
     with core.engine.begin() as conn:
-        conn.execute(
+        set_historical_event(
+            conn,
             text("""UPDATE events SET starts_at=now()-interval '2 hours',
             ends_at=now()-interval '1 hour' WHERE id=:e"""),
             {"e": path.split("/")[-1]},
@@ -818,7 +821,8 @@ def test_expiry_never_publishes_unfinished_texts(party):
     host = start(party, writers={"writer_mode": "all"})
     check(write(host, path, "Чернова"), 201)
     with core.engine.begin() as conn:
-        conn.execute(
+        set_historical_event(
+            conn,
             text(
                 "UPDATE events SET status='collecting', starts_at=NULL, ends_at=now() WHERE id=:e"
             ),
@@ -999,14 +1003,8 @@ def test_disabled_reader_only_blocks_new_audio_selections(party):
     with core.engine.begin() as conn:
         conn.execute(text("UPDATE voices SET active=false WHERE id='lora'"))
     try:
-        deadline = (datetime.now(UTC) + timedelta(days=5)).date().isoformat()
-        extended = check(
-            host.patch(
-                path,
-                json={"expected_version": version(host, path), "ends_on": deadline},
-            )
-        )
-        assert extended["voice_id"] == "lora" and extended["audio_mode"] == "required"
+        changed = check(writers(host, path, "all"))
+        assert changed["voice_id"] == "lora" and changed["audio_mode"] == "required"
         data = {"name": "Нова трапеза", "audio_mode": "text_only"}
         new = check(host.post("/groups", json=data), 201)
         assert new["default_voice_id"] == "lora"
@@ -1168,7 +1166,8 @@ def test_expired_draft_report_measures_without_deleting(party, monkeypatch, tmp_
                 for key in keys
             ],
         )
-        conn.execute(
+        set_historical_event(
+            conn,
             text(
                 "UPDATE events SET status='collecting', starts_at=NULL, ends_at=now()+interval '100 milliseconds' WHERE id=:e"
             ),
@@ -1213,7 +1212,8 @@ def test_expired_review_and_discard(party):
     headers = {"If-Match": str(version(host, path))}
     assert host.delete(path + "/draft", headers=headers).status_code == 409
     with core.engine.begin() as conn:
-        conn.execute(
+        set_historical_event(
+            conn,
             text(
                 "UPDATE events SET status='collecting', starts_at=NULL, ends_at=now() WHERE id=:e"
             ),
@@ -1535,3 +1535,98 @@ def test_pending_catalog_proposal_survives_catalog_refresh(party):
             conn.execute(
                 text("delete from builtin_fortunes where id=:key"), {"key": key}
             )
+
+
+def test_deadline_is_fixed_from_creation_including_early_close(party):
+    clients, _, _, _ = party
+    owner = clients["maria"]
+    day = datetime.now(ZoneInfo("Europe/Sofia")).date() + timedelta(days=4)
+    table = check(
+        owner.post(
+            "/groups",
+            json={
+                "name": "Постоянен срок",
+                "audio_mode": "text_only",
+                "ends_on": day.isoformat(),
+            },
+        ),
+        201,
+    )
+    path = "/events/" + table["event_id"]
+    initial = check(owner.get(path + "/manage"))
+    for offset in (-1, 1):
+        refused = check(
+            owner.patch(
+                path,
+                json={
+                    "expected_version": 1,
+                    "ends_on": (day + timedelta(days=offset)).isoformat(),
+                    "audio_mode": "required",
+                    "writers": {"writer_mode": "all"},
+                },
+            ),
+            409,
+        )
+        assert refused["detail"]["code"] == "deadline_fixed"
+    assert check(owner.get(path + "/manage")) == initial
+    for new_value in ("NULL", "ends_at+interval '1 day'"):
+        with pytest.raises(IntegrityError) as db_error, core.engine.begin() as conn:
+            conn.execute(
+                text(f"UPDATE events SET ends_at={new_value} WHERE id=:e"),
+                {"e": table["event_id"]},
+            )
+        assert db_error.value.orig.diag.constraint_name == "event_deadline_fixed"
+    check(write(owner, path, "Успех!"), 201)
+    check(
+        owner.patch(
+            path,
+            json={
+                "expected_version": version(owner, path),
+                "ends_on": (day + timedelta(days=5)).isoformat(),
+            },
+        ),
+        409,
+    )
+    changed = check(writers(owner, path, "all"))
+    assert changed["writer_mode"] == "all" and changed["ends_at"] == initial["ends_at"]
+    closed = check(action(owner, path, "close"))
+    assert closed["status"] == "closed" and closed["ends_at"] == initial["ends_at"]
+    with core.engine.connect() as conn:
+        assert conn.scalar(
+            text("SELECT closed_at < ends_at FROM events WHERE id=:e"),
+            {"e": table["event_id"]},
+        )
+
+
+def test_only_one_initial_deadline_wins_for_legacy_draft(party):
+    clients, _, _, path = party
+    owner = clients["maria"]
+    day = datetime.now(ZoneInfo("Europe/Sofia")).date() + timedelta(days=4)
+
+    def save(offset, expected=1):
+        return owner.patch(
+            path,
+            json={
+                "expected_version": expected,
+                "ends_on": (day + timedelta(days=offset)).isoformat(),
+            },
+        )
+
+    assert race(lambda: save(0), lambda: save(1)) == [200, 409]
+    current = check(owner.get(path + "/manage"))
+    assert current["status"] == "collecting" and current["version"] == 2
+    assert check(save(2, 2), 409)["detail"]["code"] == "deadline_fixed"
+    assert check(owner.get(path + "/manage")) == current
+
+
+def test_dated_legacy_draft_can_resume_without_editing_the_date(party):
+    host = start(party)
+    path = party[-1]
+    initial = check(host.get(path + "/manage"))
+    draft = check(action(host, path, "collect", confirm=True, draft=True))
+    assert draft["status"] == "draft" and draft["ends_at"] == initial["ends_at"]
+    resumed = check(action(host, path, "collect", confirm=False, draft=False))
+    assert (
+        resumed["status"] == "collecting" and resumed["ends_at"] == initial["ends_at"]
+    )
+    check(write(host, path, "Начало!"), 201)

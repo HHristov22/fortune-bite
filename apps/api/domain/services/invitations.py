@@ -5,8 +5,9 @@ from typing import NoReturn
 from uuid import UUID
 
 from domain.errors import ErrorKind, fail
-from domain.interfaces.groups import InvitationRepository
+from domain.interfaces.groups import InvitationReader, InvitationRepository
 from domain.policies.group_access import missing
+from domain.policies.invitations import INVITATION_ATTEMPTS, INVITATION_WINDOW_SECONDS
 
 
 def invalid_code() -> NoReturn:
@@ -25,12 +26,30 @@ def invite_unavailable() -> NoReturn:
     )
 
 
+class InvitationQueries:
+    def __init__(self, repo: InvitationReader):
+        self.repo = repo
+
+    def codes(self, g: UUID, actor: UUID):
+        self.repo.membership(g, actor, host=True)
+        return self.repo.codes(g)
+
+    def incoming(self, actor: UUID):
+        return self.repo.incoming(actor)
+
+    def outgoing(self, g: UUID, actor: UUID):
+        self.repo.membership(g, actor)
+        return self.repo.outgoing(g, actor)
+
+
 class InvitationService:
     def __init__(self, repo: InvitationRepository):
         self.repo = repo
 
     def count_attempt(self, actor: UUID) -> None:
-        self.repo.limit(f"invite:{actor}", 15, 60)
+        self.repo.limit(
+            f"invite:{actor}", INVITATION_ATTEMPTS, INVITATION_WINDOW_SECONDS
+        )
 
     def issue(self, g: UUID, actor: UUID):
         """For a newly created or locked table, after charging the shared limit."""
@@ -45,10 +64,6 @@ class InvitationService:
         self.count_attempt(actor)
         self.repo.membership(g, actor, lock=True)
         return self.issue(g, actor)
-
-    def codes(self, g: UUID, actor: UUID):
-        self.repo.membership(g, actor, host=True)
-        return self.repo.codes(g)
 
     def revoke_code(self, g: UUID, i: UUID, actor: UUID) -> None:
         self.repo.membership(g, actor, host=True, lock=True)
@@ -89,13 +104,6 @@ class InvitationService:
             invite_unavailable()
         self.repo.audit(g, actor, "invitation.send")
         return {**invitation, "username": target.username}
-
-    def incoming(self, actor: UUID):
-        return self.repo.incoming(actor)
-
-    def outgoing(self, g: UUID, actor: UUID):
-        self.repo.membership(g, actor)
-        return self.repo.outgoing(g, actor)
 
     def revoke(self, g: UUID, i: UUID, actor: UUID) -> None:
         self.repo.membership(g, actor, lock=True)

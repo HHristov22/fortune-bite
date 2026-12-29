@@ -1,6 +1,6 @@
 """PostgreSQL connection, function-scoped transaction and rate counters."""
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
 import anyio
 from sqlalchemy import URL, Connection, NullPool, create_engine, make_url, text
@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from config.settings import env, local, origin
 from data.mail.delivery import cloud_mail_ready, local_gmail_enabled
 from domain.errors import DomainError, ErrorKind
+from domain.policies.sessions import IDLE_SECONDS
 from domain.security import digest
 
 
@@ -58,14 +59,15 @@ engine = create_engine(
 
 
 @asynccontextmanager
-async def get_db():
+async def get_db(*, read_only: bool = False):
     # A saturated sync thread pool must never block the release of a row lock.
     # Run teardown on a separate limiter even when all handlers are waiting.
     db = Session(engine)
     teardown = anyio.CapacityLimiter(1)
     try:
         yield db
-        await anyio.to_thread.run_sync(db.commit, limiter=teardown)
+        if not read_only and db.in_transaction():
+            await anyio.to_thread.run_sync(db.commit, limiter=teardown)
     finally:
         with anyio.CancelScope(shield=True):
             await anyio.to_thread.run_sync(db.close, limiter=teardown)
@@ -108,21 +110,23 @@ def consume_limit(db: Session, key: str, maximum: int, seconds: int):
 def session_user(token: str | None, db: Session):
     if not token:
         return None
-    row = (
-        db.execute(
-            text("""SELECT u.id, u.username, u.avatar_id, u.email, u.gender, u.email_verified, u.first_name,u.middle_name,u.last_name,
-        u.recovery_key_digest IS NOT NULL AS has_recovery_key, s.id AS session_id, s.csrf_digest
-        FROM sessions s JOIN users u ON u.id=s.user_id
-        WHERE token_digest=:token AND s.revoked_at IS NULL AND u.disabled_at IS NULL
-        AND s.expires_at>clock_timestamp() AND s.last_seen_at>clock_timestamp()-interval '168 hours'"""),
-            {"token": digest(token)},
-        )
-        .mappings()
-        .first()
-    )
     # Release the lookup connection before dispatching the sync endpoint.
-    db.commit()
-    return dict(row) if row else None
+    # If the caller already owns a transaction, leave its lifecycle to the caller.
+    scope = nullcontext(db) if db.in_transaction() else Session(db.get_bind())
+    with scope as lookup:
+        row = (
+            lookup.execute(
+                text("""SELECT u.id, u.username, u.avatar_id, u.email, u.gender, u.email_verified, u.first_name,u.middle_name,u.last_name,
+            u.recovery_key_digest IS NOT NULL AS has_recovery_key, s.id AS session_id, s.csrf_digest
+            FROM sessions s JOIN users u ON u.id=s.user_id
+            WHERE token_digest=:token AND s.revoked_at IS NULL AND u.disabled_at IS NULL
+            AND s.expires_at>clock_timestamp() AND s.last_seen_at>clock_timestamp()-:idle * interval '1 second'"""),
+                {"token": digest(token), "idle": IDLE_SECONDS},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
 
 
 def configured(*, require_mail=True):

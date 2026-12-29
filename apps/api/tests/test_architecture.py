@@ -100,3 +100,12 @@ def test_no_import_cycles():
             edges = set(imports(tree, name.rpartition(".")[0])) & modules.keys()
             graph.add(source, *edges)
     assert len(tuple(graph.static_order())) == len(modules)
+
+
+def test_repositories_do_not_control_the_callers_transaction():
+    for name, tree in sources("data"):
+        if not name.startswith("data.repositories."):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                assert node.func.attr not in {"begin", "commit", "rollback"}, name

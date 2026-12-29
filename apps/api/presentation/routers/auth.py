@@ -8,8 +8,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 
 from config.settings import env, local, prefix
 from domain.identity import IssuedCode, SessionGrant, SignupDetails
+from domain.policies.sessions import IDLE_SECONDS
 from domain.services.auth import AuthService
-from domain.services.auth_sessions import IDLE_SECONDS
 from presentation.dependencies import DB, User
 from presentation.schemas.auth import (
     Address,
@@ -79,7 +79,7 @@ def challenge(
     result: IssuedCode, auth: AuthService, background: BackgroundTasks
 ) -> Challenge:
     if result.mail:
-        background.add_task(auth.codes.send, result.mail)
+        background.add_task(auth.codes.delivery.deliver, result.mail)
     return Challenge(challenge_id=result.challenge_id)
 
 

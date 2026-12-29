@@ -5,7 +5,7 @@ from uuid import UUID
 
 from domain.errors import ErrorKind, fail
 from domain.identity import EmailTaken, SessionGrant, SignupDetails, email_taken
-from domain.interfaces.auth import Limit, Passwords, RegistrationStore
+from domain.interfaces.auth import Limit, Passwords, RegistrationStore, UsernameLookup
 from domain.services.auth_codes import CodeService
 from domain.services.auth_sessions import SessionService
 from domain.username import UsernameUnavailable, reserve_username
@@ -18,11 +18,12 @@ class RegistrationService:
     codes: CodeService
     sessions: SessionService
     limit: Limit
+    usernames: UsernameLookup
 
     def start(self, details: SignupDetails, ip: str) -> UUID:
         self.codes.require_mail("В момента не можем да изпратим код за регистрация.")
         self.limit("register-ip:" + ip, 60, 600)
-        if self.accounts.username_for_email(details.email) is not None:
+        if self.usernames.username_for_email(details.email) is not None:
             email_taken()
         self.limit("register-hour:" + details.email, 10, 3600)
         self.limit("register:" + details.email, 1, 60)

@@ -11,11 +11,12 @@ from sqlalchemy import text
 from data.audio.lifecycle import flush_retired
 from data.database.runtime import engine
 from data.jobs import audio as worker
+from domain.policies.sessions import IDLE_SECONDS
 
 EXPIRY = {
     "rate_limits": "resets_at <= now()",
     "otp_challenges": "expires_at < now() - interval '24 hours'",
-    "sessions": "expires_at < now() OR revoked_at IS NOT NULL OR last_seen_at < now()-interval '168 hours'",
+    "sessions": f"expires_at <= now() OR revoked_at IS NOT NULL OR last_seen_at <= now()-interval '{IDLE_SECONDS} seconds'",
     "invites": "least(expires_at,finished_at)<now()-interval '7 days'",
     "personal_invites": "least(expires_at,finished_at)<now()-interval '7 days'",
     "audit_log": "occurred_at < now()-interval '90 days'",
@@ -166,7 +167,8 @@ def _record(name, result):
 def audio_tick():
     """Called by the authorized scheduler, independent of any open client."""
     with lease("audio-tick") as acquired:
-        result = dict(busy=not acquired, failed=[], processed=0, deleted=0)
+        failed: list[str] = []
+        result = dict(busy=not acquired, failed=failed, processed=0, deleted=0)
         if acquired:
             for name, fn in [
                 ("deleted", worker.expire_recordings),
@@ -178,16 +180,16 @@ def audio_tick():
                     if name in result:
                         result[name] = value
                 except Exception as exc:
-                    result["failed"].append(name)
+                    failed.append(name)
                     worker.log(
                         "maintenance_failure", task=name, code=type(exc).__name__
                     )
         remaining = queue_metrics()
         result["remaining"] = remaining
         if remaining["oldest_deletion_seconds"] > 86400:
-            result["failed"].append("deletion_overdue")
+            failed.append("deletion_overdue")
         if remaining["overdue_seconds"] > 900 and not remaining["backoff_seconds"]:
-            result["failed"].append("synthesis_overdue")
+            failed.append("synthesis_overdue")
         if acquired:
             _record("audio-tick", result)
         return result

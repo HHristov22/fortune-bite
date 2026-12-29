@@ -20,6 +20,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "httpx2>=2.18.2",
+    "mypy>=1.15,<2",
     "pytest",
     "ruff",
 ]
@@ -27,6 +28,17 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["*.py", "config", "domain", "presentation", "data", "tests/test_adapter_contracts.py"]
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+module = ["boto3.*", "botocore.*", "imageio_ffmpeg.*"]
+follow_untyped_imports = true
 
 [tool.ruff]
 target-version = "py312"

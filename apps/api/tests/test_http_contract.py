@@ -176,3 +176,11 @@ def test_rolled_back_queue_work_does_not_dispatch(client):
     assert result.status_code == 503
     drain.assert_not_called()
     assert client.get(path + "/manage").json()["count"] == 0
+
+
+def test_initial_deadline_is_optional_but_not_nullable_in_the_contract():
+    schemas = main.app.openapi()["components"]["schemas"]
+    edit = schemas["Edit"]
+    assert "ends_on" not in edit["required"]
+    assert edit["properties"]["ends_on"]["type"] == "string"
+    assert edit["properties"]["ends_on"]["format"] == "date"

@@ -9,6 +9,7 @@ from sqlalchemy import text
 
 from config.settings import env, local
 from data.database.runtime import configured, engine
+from data.mail.delivery import supports_idempotent_delivery
 from data.mail.feedback import deliver_feedback
 from domain.policies.delivery import delivery_outcome, prior_outcome
 
@@ -85,7 +86,12 @@ def claim(key):
 
 
 def send(job):
-    if outcome := prior_outcome(job):
+    if outcome := prior_outcome(
+        previous=job["previous"],
+        expired=job["expired"],
+        attempts=job["attempts"],
+        replay_safe=supports_idempotent_delivery(job["backend"]),
+    ):
         return outcome
     if env.get("MAIL_BACKEND") != job["backend"] or not configured():
         return "pending"

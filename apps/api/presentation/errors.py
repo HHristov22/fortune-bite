@@ -1,6 +1,9 @@
 """One public error contract for FastAPI, the generated client and runtime handlers."""
 
-from fastapi import Request
+from collections.abc import Callable, Coroutine
+from typing import Any
+
+from fastapi import Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -87,7 +90,11 @@ async def unavailable(request, exc):
     return error(request, 503, "database", "Услугата временно е недостъпна.")
 
 
-HANDLERS = {
+type ErrorHandlers = dict[
+    int | type[Exception], Callable[[Request, Any], Coroutine[Any, Any, Response]]
+]
+
+HANDLERS: ErrorHandlers = {
     HTTPException: http_error,
     RequestValidationError: validation,
     DomainError: domain_error,

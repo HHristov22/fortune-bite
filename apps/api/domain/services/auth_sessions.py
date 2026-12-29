@@ -9,8 +9,6 @@ from domain.identity import SessionGrant
 from domain.interfaces.auth import SessionStore
 from domain.security import digest
 
-IDLE_SECONDS = 7 * 24 * 3600
-
 
 @dataclass(frozen=True)
 class SessionService:

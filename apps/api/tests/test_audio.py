@@ -109,6 +109,7 @@ def test_glaslab_contract(monkeypatch, status, permanent, delay):
             )
         )
     assert (exc.value.permanent, exc.value.delay) == (permanent, delay)
+    assert exc.value.shared_backoff == (status == 429)
     assert exc.value.code == ("invalid_audio" if status == 200 else f"glaslab_{status}")
 
 
@@ -119,7 +120,7 @@ def test_sample_retry_budget(monkeypatch, scheduled):
 
     def fetch(path):
         attempts.append(path)
-        raise RecordingFailure("glaslab_429", delay=10)
+        raise glaslab.response_failure(429, "10")
 
     monkeypatch.setattr(glaslab, "fetch_mp3", fetch)
     monkeypatch.setattr(glaslab.time, "sleep", pauses.append)
@@ -228,9 +229,7 @@ def test_workers_and_crash(queue):
         current = recordings.claim(conn)
         assert current["attempts"] == 1 and current["token"] != stale["token"]
         assert not recordings.finish(conn, stale, "old.mp3", 100)
-        recordings.finish(
-            conn, current, error=RecordingFailure("glaslab_429", delay=40)
-        )
+        recordings.finish(conn, current, error=glaslab.response_failure(429, "40"))
         assert conn.scalar(
             text("select run_after>now()+interval '39 seconds' from jobs")
         )
@@ -240,7 +239,7 @@ def test_workers_and_crash(queue):
             "update worker_leases set expires_at=now() where task='glaslab-backoff'"
         )
         job = recordings.claim(conn)
-        recordings.finish(conn, job, error=RecordingFailure("glaslab_401", True))
+        recordings.finish(conn, job, error=glaslab.response_failure(401))
         assert conn.scalar(text("select status from jobs")) == "failed"
     path = f"/events/{event}/fortunes/{job['fortune_id']}/retry"
     response = client.post(path, json={}, headers={"actor": "member"})
@@ -829,7 +828,7 @@ def test_scheduled_retry_without_an_open_browser(queue, monkeypatch):
     def synth(row):
         calls.append(row["asset_id"])
         if len(calls) == 1:
-            raise RecordingFailure("glaslab_429", delay=40)
+            raise glaslab.response_failure(429, "40")
         return b"mp3", 60
 
     monkeypatch.setattr(glaslab, "synthesize", synth)

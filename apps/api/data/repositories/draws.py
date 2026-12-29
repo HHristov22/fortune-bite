@@ -24,9 +24,6 @@ class PostgresDrawRepository:
     def __init__(self, db: Session):
         self.db = db
 
-    def commit(self):
-        self.db.commit()
-
     def archive_access(self, e: UUID, u: UUID) -> bool:
         # Closed published events are shared. Never expose a draft or an expired
         # collection, even when housekeeping has not run yet.

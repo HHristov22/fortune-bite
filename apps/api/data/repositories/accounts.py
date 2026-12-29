@@ -3,6 +3,7 @@
 from dataclasses import asdict
 from typing import NoReturn
 
+from psycopg.errors import UniqueViolation
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
@@ -15,7 +16,7 @@ from domain.identity import EmailTaken, Membership, SignupDetails
 
 def _account_conflict(exc: IntegrityError) -> NoReturn:
     if (
-        getattr(exc.orig, "sqlstate", None) == "23505"
+        isinstance(exc.orig, UniqueViolation)
         and exc.orig.diag.constraint_name == "users_email_key"
     ):
         raise EmailTaken from exc
@@ -46,12 +47,8 @@ class AccountRepository:
     def by_username(self, username):
         return self._active(Account.username == username)
 
-    def username_for_email(self, email):
-        # Release this connection before the independent attempt counter opens one.
-        with self.db.begin():
-            return self.db.scalar(
-                select(Account.username).where(Account.email == email)
-            )
+    def username_for_email(self, email: str) -> str | None:
+        return self.db.scalar(select(Account.username).where(Account.email == email))
 
     def insert(self, details: SignupDetails, password_hash, username):
         try:

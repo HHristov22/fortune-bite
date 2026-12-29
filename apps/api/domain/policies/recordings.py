@@ -4,7 +4,6 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from domain.audio_identity import MODEL_REVISION
 from domain.audio_identity import fingerprint as raw_fingerprint
 from domain.errors import ErrorKind, fail
 from domain.speech_text import prepare_speech
@@ -19,8 +18,8 @@ def require_capacity(pending: int, count: int) -> None:
         )
 
 
-def require_current_model(revisions: Iterable[str]) -> None:
-    if any(revision != MODEL_REVISION for revision in revisions):
+def require_current_model(revisions: Iterable[str], current: str) -> None:
+    if any(revision != current for revision in revisions):
         fail(
             ErrorKind.CONFLICT,
             "model_version",
@@ -47,12 +46,20 @@ def reading(row):
 
 
 class RecordingFailure(Exception):
-    """Stable failure code, retryability and minimum retry delay in seconds."""
+    """A stable diagnostic code and retry information for one job or the queue."""
 
-    def __init__(self, code, permanent=False, delay=0):
+    def __init__(
+        self,
+        code: str,
+        permanent: bool = False,
+        delay: float = 0,
+        *,
+        shared_backoff: bool = False,
+    ):
         self.code = code
         self.permanent = permanent
         self.delay = delay
+        self.shared_backoff = shared_backoff
         super().__init__(code)
 
 
@@ -72,4 +79,4 @@ def retry_decision(
         return RetryDecision(False, 5, refund_attempt=True)
     failed = error.permanent or attempts + 1 >= maximum
     delay = max(error.delay, (2, 8, 30)[min(2, attempts)] + jitter)
-    return RetryDecision(failed, delay, shared_backoff=error.code == "glaslab_429")
+    return RetryDecision(failed, delay, shared_backoff=error.shared_backoff)

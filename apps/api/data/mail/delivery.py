@@ -47,6 +47,11 @@ def cloud_mail_ready():
     )
 
 
+def supports_idempotent_delivery(backend: str) -> bool:
+    """Resend honors the outbox key. SMTP Message-ID cannot prevent duplicates."""
+    return backend == "resend"
+
+
 class DeliveryUnknown(Exception):
     """The SMTP server may already have accepted DATA."""
 
@@ -86,9 +91,7 @@ def deliver(
         and env.get("APP_ENV") != "production"
         and email not in env.get("PREVIEW_RECIPIENTS", "").split(",")
     ):
-        if delivery_key:
-            raise RuntimeError("Recipient outside preview allowlist")
-        return
+        raise RuntimeError("Recipient outside preview allowlist")
     if not local and backend == "resend":
         httpx.post(
             "https://api.resend.com/emails",
@@ -122,6 +125,8 @@ def deliver(
     msg.set_content(letter.text)
     msg.add_alternative(letter.html, subtype="html")
     html = msg.get_body(preferencelist=("html",))
+    if html is None:
+        raise RuntimeError("Missing HTML message body")
     for cid, content in letter.images.items():
         html.add_related(
             content,

@@ -17,6 +17,11 @@ from bootstrap import configure
 from config.settings import local
 from data.database import runtime
 from data.inbox_stream import subscribe
+from domain.policies.invitations import (
+    INVITATION_ATTEMPTS,
+    INVITATION_HOURS,
+    INVITATION_WINDOW_SECONDS,
+)
 from presentation.dependencies import current_user
 from presentation.inbox import inbox_events
 from presentation.routers import draws, groups
@@ -204,9 +209,9 @@ def test_code_limits_and_invite_race(family):
     with runtime.engine.connect() as conn:
         assert conn.execute(
             text(
-                """select uses,max_uses,expires_at-created_at=interval '24 hours' from invites where id=:id"""
+                """select uses,max_uses,expires_at-created_at=:hours*interval '1 hour' from invites where id=:id"""
             ),
-            {"id": code["id"]},
+            {"id": code["id"], "hours": INVITATION_HOURS},
         ).one() == (2, None, True)
     assert guest.delete(path + "/membership").is_success
     assert owner.delete(path + "/codes/" + code["id"]).status_code == 204
@@ -528,7 +533,7 @@ def test_active_group_counts_and_reentry(family, depart):
     with runtime.engine.begin() as conn:
         params["e"] = conn.scalar(
             text("""UPDATE events SET target_count=1,status='open',starts_at=now(),
-            ends_at=now()+interval '1 day',audio_mode='text_only' WHERE group_id=:g RETURNING id"""),
+            audio_mode='text_only' WHERE group_id=:g RETURNING id"""),
             params,
         )
         params["f"] = conn.scalar(
@@ -629,17 +634,17 @@ def test_shared_invite_rate_limit_and_expiry(family):
     with runtime.engine.connect() as conn:
         assert conn.scalar(
             text(
-                """select expires_at-created_at=interval '24 hours' from personal_invites where id=:i"""
+                """select expires_at-created_at=:hours*interval '1 hour' from personal_invites where id=:i"""
             ),
-            {"i": invitation["id"]},
+            {"i": invitation["id"], "hours": INVITATION_HOURS},
         )
-    for _ in range(13):
+    for _ in range(INVITATION_ATTEMPTS - 2):
         assert host.post(path + "/codes").status_code == 201
     blocked = host.post(
         path + "/invitations", json={"username": users["yana"]["username"]}
     )
     assert blocked.status_code == 429
-    assert 0 < int(blocked.headers["retry-after"]) <= 60
+    assert 0 < int(blocked.headers["retry-after"]) <= INVITATION_WINDOW_SECONDS
     assert host.post(path + "/codes").status_code == 429
     assert clients["yana"].get("/invitations").json() == []
 

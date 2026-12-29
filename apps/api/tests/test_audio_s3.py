@@ -1,15 +1,42 @@
-"""Optional S3 integration using a disposable RustFS container on loopback."""
+"""Playback contract tests and opt-in S3 integration against local RustFS."""
 
 import os
 import secrets
 import subprocess
 import time
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import httpx
 import pytest
+from botocore.exceptions import ClientError
 
-from data.audio import storage
+from data.audio import playback, storage
 from data.database import runtime as core
+from domain.errors import DomainError, ErrorKind
+from presentation.routers.audio import serve
+
+
+@pytest.mark.parametrize("operation", ["head_object", "get_object"])
+@pytest.mark.parametrize(
+    "status,code,repairs",
+    [(404, "NoSuchKey", 1), (404, "NoSuchBucket", 0), (503, "SlowDown", 0)],
+)
+def test_missing_recording_recovery(monkeypatch, operation, status, code, repairs):
+    client = Mock()
+    client.head_object.return_value = {"ContentLength": 4}
+    getattr(client, operation).side_effect = ClientError(
+        {"Error": {"Code": code}, "ResponseMetadata": {"HTTPStatusCode": status}},
+        operation,
+    )
+    monkeypatch.setenv("STORAGE_BACKEND", "s3")
+    monkeypatch.setattr(storage, "remote", lambda: (client, "private-tests"))
+    repair = Mock()
+    with pytest.raises(DomainError) as error:
+        serve(SimpleNamespace(headers={}), playback, "private.mp3", repair)
+    assert error.value.kind is ErrorKind.UNAVAILABLE
+    assert repair.call_count == repairs
+    assert client.get_object.called == (operation == "get_object")
 
 
 @pytest.mark.skipif(os.getenv("TEST_S3_DOCKER") != "1", reason="Requires local Docker")
@@ -73,6 +100,10 @@ def test_private_bucket(monkeypatch):
             "second.mp3",
         ]
         assert storage.delete_many(["second.mp3"]) == ["second.mp3"]
+        with pytest.raises(FileNotFoundError):
+            playback.size("sample.mp3")
+        with pytest.raises(FileNotFoundError):
+            playback.read("sample.mp3", 0, 3)
         assert not list(storage.objects())
     finally:
         storage.remote.cache_clear()

@@ -1,7 +1,6 @@
 from typing import Literal
 from uuid import UUID
 
-from domain.audio_identity import MODEL_REVISION
 from domain.entities.events import (
     Action,
     Collect,
@@ -15,7 +14,7 @@ from domain.interfaces.events import (
     EventLifecycle,
     EventReader,
 )
-from domain.occasion import end_of_day
+from domain.occasion import initial_deadline
 from domain.policies.contributions import ADDING
 from domain.policies.group_access import missing
 from domain.services.event_access import changed, locked
@@ -84,6 +83,12 @@ def change_writers(repo: EventLifecycle, e: UUID, u: UUID, data: SetWriters):
 
 def edit(repo: EventLifecycle, e: UUID, u: UUID, data: Edit):
     event, _ = locked(repo, e, u, {"draft", "collecting", "open"}, data, owner=True)
+    if data.ends_on is not None and (
+        event.ends_at is not None or event.status != "draft"
+    ):
+        conflict(
+            "Крайната дата вече е записана и не може да се променя.", "deadline_fixed"
+        )
     fields = ("voice_id", "audio_mode")
     values = {k: getattr(event, k) for k in fields}
     for key in data.model_fields_set.intersection(fields):
@@ -97,15 +102,9 @@ def edit(repo: EventLifecycle, e: UUID, u: UUID, data: Edit):
         values[key] = value
     audio_changed = any(values[key] != getattr(event, key) for key in fields)
     if audio_changed and repo.has_fortunes(event.id):
-        conflict("След първия късмет можеш да промениш само срока и одобрението.")
-    values["ends_at"] = event.ends_at
-    if data.ends_on:
-        deadline = end_of_day(data.ends_on)
-        if deadline <= repo.now():
-            fail(
-                ErrorKind.INVALID_INPUT, "invalid_end", "Избери днешна или бъдеща дата."
-            )
-        values["ends_at"] = deadline
+        conflict("След първия късмет не можеш да променяш озвучаването.")
+    if data.ends_on is not None:
+        values["ends_at"] = initial_deadline(data.ends_on, repo.now())
     if values["audio_mode"] == "required":
         if event.audio_mode == "text_only" and repo.has_private_text(e):
             conflict(
@@ -116,7 +115,8 @@ def edit(repo: EventLifecycle, e: UUID, u: UUID, data: Edit):
         repo.check_voice(values["voice_id"], values["audio_mode"])
     if data.writers:
         set_writers(repo, event, u, data.writers)
-    repo.save_settings(e, values)
+    if audio_changed or data.ends_on is not None:
+        repo.save_settings(e, values)
     # Saving the deadline is the only activation step for a legacy draft.
     start = event.status == "draft" and data.ends_on is not None
     return changed(repo, event, u, status="collecting" if start else None)
@@ -170,7 +170,7 @@ def prepare(repo: EventLifecycle, e: UUID, u: UUID, data: Action):
     repo.sync_size(event)
     status = "ready"
     if event.audio_mode == "required":
-        repo.prepare(e, MODEL_REVISION)
+        repo.prepare(e)
         if not repo.enqueue(e):
             status = "preparing"
 

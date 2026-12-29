@@ -39,7 +39,7 @@ class Event(BaseModel):
     writer_mode: WriterMode
     is_owner: bool
 
-    @computed_field
+    @computed_field  # type: ignore[prop-decorator]  # Pydantic serializes the property.
     @property
     def can_write(self) -> bool:
         return can_write(self.status, self.ends_at, self.read_only)
@@ -71,7 +71,7 @@ class Contributions(Details):
     fortunes: list[Fortune]
     can_manage: bool
 
-    @computed_field
+    @computed_field  # type: ignore[prop-decorator]  # Pydantic serializes the property.
     @property
     def can_add(self) -> bool:
         return self.can_write and self.count < MAX_FORTUNES

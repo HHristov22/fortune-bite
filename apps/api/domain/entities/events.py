@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import Field, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from domain.inputs import Input, ManualFortune
 from domain.occasion import AudioMode, WriterMode, calendar_day
@@ -42,7 +43,10 @@ class SetWriters(Action, Writers):
 class EventSettings(Input):
     writers: Writers | None = None
     voice_id: Voice | None = None
-    ends_on: date | None = None
+    ends_on: date | SkipJsonSchema[None] = Field(
+        default_factory=lambda: None,
+        description="Only to set the first deadline of an undated legacy draft.",
+    )
     audio_mode: AudioMode | None = None
 
     validate_day = field_validator("ends_on", mode="before")(calendar_day)

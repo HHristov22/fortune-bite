@@ -55,10 +55,10 @@ class FeedbackService:
         self.outbox.reserve(user["id"], 5, 600)
         ref = "FB-" + secrets.token_hex(6).upper()
         self.outbox.enqueue(
-            key,
-            fingerprint,
-            ref,
-            [
+            key=key,
+            fingerprint=fingerprint,
+            reference=ref,
+            deliveries=[
                 ("owner", owner, payload),
                 ("sender", user["email"], {"kind": data.kind}),
             ],

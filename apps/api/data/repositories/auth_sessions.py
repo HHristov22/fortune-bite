@@ -5,6 +5,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from data.models.accounts import LoginSession
+from domain.policies.sessions import IDLE_SECONDS
 
 
 class SessionRepository:
@@ -21,7 +22,8 @@ class SessionRepository:
                 csrf_digest=csrf,
                 created_at=seen,
                 last_seen_at=seen,
-                expires_at=seen + text("interval '168 hours'"),
+                expires_at=seen
+                + text(":idle * interval '1 second'").bindparams(idle=IDLE_SECONDS),
             )
         )
 
@@ -31,11 +33,11 @@ class SessionRepository:
             self.db.scalar(
                 text("""UPDATE sessions SET
               last_seen_at=greatest(last_seen_at,statement_timestamp()),
-              expires_at=greatest(last_seen_at,statement_timestamp())+interval '168 hours'
+              expires_at=greatest(last_seen_at,statement_timestamp())+:idle * interval '1 second'
             WHERE id=:s AND revoked_at IS NULL AND expires_at>clock_timestamp()
-              AND last_seen_at>clock_timestamp()-interval '168 hours'
+              AND last_seen_at>clock_timestamp()-:idle * interval '1 second'
             RETURNING last_seen_at"""),
-                {"s": sid},
+                {"s": sid, "idle": IDLE_SECONDS},
             )
             is not None
         )

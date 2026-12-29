@@ -53,6 +53,20 @@ def glaslab_url():
     return base
 
 
+def response_failure(status: int, retry_after: str = "") -> RecordingFailure:
+    delay = (
+        min(int(retry_after), 3600)
+        if retry_after.isdecimal() and len(retry_after) < 8
+        else 0
+    )
+    return RecordingFailure(
+        f"glaslab_{status}",
+        permanent=400 <= status < 500 and status not in (408, 425, 429),
+        delay=delay or (60 if status == 429 else 0),
+        shared_backoff=status == 429,
+    )
+
+
 def fetch_mp3(path, payload=None):
     base = glaslab_url()
     with httpx.stream(
@@ -63,13 +77,8 @@ def fetch_mp3(path, payload=None):
         trust_env=False,
     ) as response:
         if response.status_code != 200:
-            status = response.status_code
-            retry = response.headers.get("retry-after", "")
-            delay = min(int(retry), 3600) if retry.isdecimal() and len(retry) < 8 else 0
-            raise RecordingFailure(
-                f"glaslab_{status}",
-                400 <= status < 500 and status not in (408, 425, 429),
-                delay or (60 if status == 429 else 0),
+            raise response_failure(
+                response.status_code, response.headers.get("retry-after", "")
             )
         if response.headers.get("content-type", "").split(";")[0] != "audio/mpeg":
             raise RecordingFailure("invalid_audio")
@@ -98,17 +107,15 @@ def synthesize(row):
 def sample_audio(voice: str, *, scheduled: bool) -> tuple[bytes, int]:
     # The scheduler has a bounded runtime. Interactive preparation may retry.
     path = f"/v1/voices/{voice}/sample"
-    if scheduled:
-        return fetch_mp3(path)
-    for pause in (2, 8, 30, None):
+    pauses = () if scheduled else (2, 8, 30)
+    for pause in pauses:
         try:
             return fetch_mp3(path)
         except (RecordingFailure, httpx.TransportError) as error:
-            if pause is None or (
-                isinstance(error, RecordingFailure) and error.permanent
-            ):
+            if isinstance(error, RecordingFailure) and error.permanent:
                 raise
             time.sleep(max(pause, getattr(error, "delay", 0)))
+    return fetch_mp3(path)
 
 
 def fetch_voices() -> dict[str, str]:
