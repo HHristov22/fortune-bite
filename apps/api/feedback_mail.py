@@ -89,8 +89,8 @@ def owner_notice(data, ref, created):
     if rating := data.get("rating"):
         fields["Оценка"] = f"{rating}/5 · {RATINGS[rating - 1]}"
         subject += f" · {rating}/5"
-    if area := data.get("area"):
-        fields["Къде"] = AREAS[area]
+    if problem:
+        fields["Категория"] = AREAS.get(data.get("area"), "Не е посочена")
     plain = "\n".join(f"{k} · {v}" for k, v in fields.items())
     body = "".join(
         f'<p style="margin:0 0 6px"><strong>{k}</strong> · {escape(v)}</p>'

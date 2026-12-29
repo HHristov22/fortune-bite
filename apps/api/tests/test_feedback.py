@@ -120,11 +120,18 @@ def test_pair(account, payload, subject, word):
     assert "С усмивка,\nЕкипът на FortuneBite" in thanks.text
     assert "#ac152b" not in thanks.html
     if payload.get("kind") == "problem":
+        category = (
+            "Теглене на късмет" if payload.get("area") == "draw" else "Не е посочена"
+        )
+        assert f"Категория · {category}" in notice.text
+        assert f"<strong>Категория</strong> · {category}" in notice.html
         assert "Сигнал за проблем" in notice.html
         assert notice.html.count("color:#ac152b") == 2
         assert "color:#ac152b;font-weight:bold" in notice.html
     else:
+        assert "Категория" not in notice.text + notice.html
         assert "#ac152b" not in notice.html
+    assert "Категория" not in thanks.text + thanks.html
     if "<script>" in payload.get("message", ""):
         assert "&lt;script&gt;" in notice.html and "Страхотно\n<script>" in notice.text
     for letter in (notice, thanks):

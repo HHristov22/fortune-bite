@@ -271,6 +271,12 @@ test("ideas and problems send only the active fields", async ({ page }) => {
         if (!owner) return false;
         const notice = await read(page, owner.ID);
         expect(notice.Subject).toBe("[FortuneBite] " + topic + " · " + ref);
+        if (kind === "problem") {
+          expect(notice.Text).toContain("Категория · Четене на глас");
+          expect(notice.HTML).toContain(
+            "<strong>Категория</strong> · Четене на глас",
+          );
+        }
         expect(notice.HTML.includes("color:#ac152b;font-weight:bold")).toBe(
           kind === "problem",
         );
