@@ -1,7 +1,7 @@
 # FortuneBite
 **One bite. One fortune.** · Хапка с късмет
 
-[Критичен преглед на локалната версия и приоритети за внедряване](docs/PROJECT-REVIEW.md)
+[Преглед на архитектурата и SOLID при схема 0025](docs/SOLID-REVIEW.md) · [Предишен преглед при схема 0019](docs/PROJECT-REVIEW.md)
 
 ## Вход и сесии
 
