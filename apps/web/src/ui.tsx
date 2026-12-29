@@ -62,10 +62,12 @@ export function Modal({
   title,
   children,
   onClose,
+  closeDisabled = false,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
+  closeDisabled?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -84,7 +86,7 @@ export function Modal({
       ref={ref}
       onCancel={(e) => {
         e.preventDefault();
-        onClose();
+        if (!closeDisabled) onClose();
       }}
     >
       <div className="dialog-heading">
@@ -93,6 +95,7 @@ export function Modal({
           className="quiet"
           type="button"
           aria-label="Затвори"
+          disabled={closeDisabled}
           onClick={onClose}
         >
           <X />

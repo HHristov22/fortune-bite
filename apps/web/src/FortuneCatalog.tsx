@@ -1,8 +1,10 @@
 import type { components } from "./api/generated/types";
 import { useRef, useState } from "react";
 import { Search } from "lucide-react";
-import { api, useAction, useData } from "./api";
+import { useAction, useData } from "./api";
+import { fillFromCatalog } from "./api/fortunes";
 import { Feedback, Modal } from "./ui";
+import { useFortuneIntent } from "./useFortuneIntent";
 
 type Choice = components["schemas"]["CatalogItem"];
 
@@ -35,10 +37,12 @@ export function FortuneCatalog({
     .filter((item) => !item.added && selected.has(item.id))
     .map((item) => item.id);
   const full = ids.length >= capacity;
+  const { intent, changed, confirmChange } = useFortuneIntent(review);
   const save = useAction(
     () =>
-      api(base + "/fill-builtin", "POST", {
+      fillFromCatalog(base, {
         expected_version: version,
+        expected_approval: intent.review,
         builtin_ids: ids,
       }),
     done,
@@ -52,9 +56,8 @@ export function FortuneCatalog({
   return (
     <Modal
       title="Избери от каталога"
-      onClose={() => {
-        if (!save.isPending) dismiss();
-      }}
+      onClose={dismiss}
+      closeDisabled={save.isPending}
     >
       <div className="catalog-picker">
         <label className="catalog-search">
@@ -125,11 +128,12 @@ export function FortuneCatalog({
               : "Остават места за " + capacity + " късмета. Намали избора."}
           </p>
         )}
-        <Feedback error={save.error} />
+        {changed ? confirmChange(save) : <Feedback error={save.error} />}
         <button
           ref={submit}
           type="button"
           disabled={
+            changed ||
             !ids.length ||
             ids.length > capacity ||
             save.isPending ||

@@ -40,7 +40,12 @@ export function Reading({ event }: { event?: Management }) {
         </select>
       </label>
       {privateText && <p>Тези късмети са добавени без озвучаване.</p>}
-      {withAudio && <VoicePicker initial={event?.voice_id ?? "lora"} />}
+      {withAudio && (
+        <VoicePicker
+          initial={event?.voice_id ?? "lora"}
+          existing={event?.audio_mode === "required"}
+        />
+      )}
     </>
   );
 }

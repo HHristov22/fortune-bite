@@ -122,6 +122,7 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
   await expect(page.getByText("Добавени късмети · 2")).toBeVisible();
   expect((await added).postDataJSON()).toEqual({
     display_text: later,
+    expected_approval: false,
     expected_audio_mode: "required",
   });
   const own = page.locator(".entry").filter({ hasText: later });
@@ -163,4 +164,39 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
   ).toBeVisible();
   await expect(button(page, "Нов късмет")).toHaveCount(0);
   await expect(counts.getByRole("cell")).toHaveText(["0"]);
+});
+
+test("an unavailable current voice does not prevent a deadline-only change", async ({
+  page,
+}) => {
+  await account(page, ["Яна", "Кирилова", "Николова"]);
+  await link(page, "Сложи трапеза").click();
+  await page.getByLabel("Име на трапезата").fill("Семейна вечеря");
+  await expect(page.getByLabel("Кой ще прочете късметите?")).toHaveValue(
+    "lora",
+  );
+  await button(page, "Сложи трапеза").click();
+  await expect(link(page, "Управление")).toBeVisible();
+  await page.route("**/api/v1/voices", (route) =>
+    route.fulfill({
+      json: [{ id: "yavor", label: "Явор", sample_url: null }],
+    }),
+  );
+  await link(page, "Управление").click();
+  await expect(
+    page.getByText(/Текущият глас вече не е достъпен/),
+  ).toBeVisible();
+  const next = new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10);
+  await page.getByLabel("Кога ще вдигнем трапезата?").fill(next);
+  const updated = page.waitForResponse(
+    (r) =>
+      r.request().method() === "PATCH" && /\/events\/[a-f0-9-]+$/.test(r.url()),
+  );
+  await button(page, "Запази настройките").click();
+  const response = await updated;
+  expect(response.status()).toBe(200);
+  expect(response.request().postDataJSON()).not.toHaveProperty("voice_id");
+  expect((await response.json()).voice_id).toBe("lora");
+  await page.reload();
+  await expect(page.getByLabel("Кога ще вдигнем трапезата?")).toHaveValue(next);
 });

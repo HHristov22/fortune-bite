@@ -19,6 +19,7 @@ import { api, ApiError, client, useAction } from "./api";
 import { Home } from "./Home";
 import { Clipboard, Feedback } from "./ui";
 import { AccountMenu, ProfilePage } from "./AccountMenu";
+import { useReadableData } from "./requestPolicy";
 import "@fontsource-variable/bitter";
 import "@fontsource-variable/manrope";
 import "./styles.css";
@@ -41,12 +42,7 @@ function App() {
       : "",
   );
 
-  const {
-    data: me,
-    isPending,
-    error,
-    refetch,
-  } = useQuery({
+  const account = useQuery({
     queryKey: ["/me"],
     queryFn: async ({ signal }) => {
       try {
@@ -57,6 +53,8 @@ function App() {
       }
     },
   });
+  const { isPending, error, refetch } = account;
+  const me = useReadableData(account);
   useActivity(me?.id);
   const logout = useAction(() => api("/auth/logout", "POST"), endSession);
   useEffect(() => {
@@ -80,7 +78,7 @@ function App() {
 
     document.querySelector<HTMLElement>("main")?.focus();
   }, [pathname]);
-  if (isPending || error)
+  if (isPending || (!me && error))
     return (
       <main className="welcome">
         <div>
@@ -120,6 +118,7 @@ function App() {
         error={logout.error}
       />
       <main key={pathname} className="content stack" tabIndex={-1}>
+        <Feedback error={error} />
         {registered &&
           (pathname === "/groups" || pathname === "/groups/join") && (
             <section role="status" className="card new-account">
@@ -172,7 +171,10 @@ function App() {
               path="/events/:eventId/manage"
               element={<Manage userId={me.id} />}
             />
-            <Route path="/events/:eventId" element={<EventPage />} />
+            <Route
+              path="/events/:eventId"
+              element={<EventPage userId={me.id} />}
+            />
             <Route path="/profile" element={<ProfilePage me={me} />} />
             <Route path="/history" element={<History />} />
             <Route path="/invitations" element={<Inbox />} />

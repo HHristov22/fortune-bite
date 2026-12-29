@@ -1,8 +1,9 @@
 import type { components } from "./api/generated/types";
 import { Listen } from "./Voice";
-import { useEffect, useId, useRef } from "react";
+import { useId } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, ApiError, client, useAction, useData } from "./api";
+import { api } from "./api";
+import { useDraw } from "./useDraw";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Back, Feedback, Modal } from "./ui";
 import { Banitsa } from "./Banitsa";
@@ -10,7 +11,6 @@ import { trayCount } from "./GroupSummary";
 import "./draw.css";
 
 type Result = components["schemas"]["Result"];
-type Personal = components["schemas"]["Personal"];
 type Previous = components["schemas"]["History"];
 const date = (s: string) =>
   new Date(s).toLocaleString("bg-BG", {
@@ -121,71 +121,8 @@ function Strip({
     </div>
   );
 }
-export function Draw({ base }: { base: string }) {
-  const path = base + "/me";
-  const me = useData<Personal>(path, 5000);
-  // Keep the action key through an uncertain network response.
-  const user = client.getQueryData<{ id: string }>(["/me"]);
-  const storageKey = "draw:" + user?.id + ":" + base;
-  const pending = useRef<string | null>(null);
-  function clearPending() {
-    pending.current = null;
-    try {
-      sessionStorage.removeItem(storageKey);
-    } catch {
-      /* storage disabled */
-    }
-  }
-  useEffect(() => {
-    try {
-      pending.current = sessionStorage.getItem(storageKey);
-      if (
-        pending.current &&
-        me.data?.results.some((r) => r.request_id === pending.current)
-      )
-        clearPending();
-    } catch {
-      /* in-memory fallback */
-    }
-  }, [storageKey, me.data]);
-  const draw = useAction(
-    async () => {
-      const request_id = (pending.current ??= crypto.randomUUID());
-      try {
-        sessionStorage.setItem(storageKey, request_id);
-      } catch {
-        /* in-memory fallback */
-      }
-      try {
-        return await api<Result>(base + "/draw", "POST", { request_id });
-      } catch (error) {
-        if (
-          error instanceof ApiError &&
-          error.status > 0 &&
-          error.status < 500
-        ) {
-          clearPending();
-          throw error;
-        }
-        return await api<Result>(base + "/draw", "POST", { request_id });
-      }
-    },
-    (result) => {
-      clearPending();
-      client.setQueryData<Personal>([path], (old) => {
-        if (!old || old.results.some((r) => r.draw_id === result.draw_id))
-          return old;
-        const remaining = Math.max(0, old.remaining - 1);
-        return {
-          ...old,
-          result,
-          results: [result, ...old.results],
-          remaining,
-          can_draw: remaining > 0,
-        };
-      });
-    },
-  );
+export function Draw({ base, userId }: { base: string; userId: string }) {
+  const { me, draw, isPending, result, dismiss, error } = useDraw(base, userId);
   if (!me.data) return <Feedback error={me.error} busy={me.isPending} />;
   return (
     <>
@@ -194,19 +131,16 @@ export function Draw({ base }: { base: string }) {
           <Banitsa {...trayCount(me.data)} />
         </div>
         {me.data.can_draw && (
-          <button
-            disabled={draw.isPending || !!me.error}
-            onClick={() => draw.mutate(undefined)}
-          >
-            {draw.isPending ? "Режем парче…" : "Нов късмет"}
+          <button disabled={isPending || !!me.error} onClick={draw}>
+            {isPending ? "Режем парче…" : "Нов късмет"}
           </button>
         )}
-        <Feedback error={draw.error ?? me.error} />
+        <Feedback error={error ?? me.error} />
       </section>
-      {draw.data && (
-        <Modal title="Твоят късмет" onClose={() => draw.reset()}>
+      {result && (
+        <Modal title="Твоят късмет" onClose={dismiss}>
           <div className="draw-result reveal">
-            <Strip result={draw.data} opening />
+            <Strip result={result} opening />
           </div>
         </Modal>
       )}

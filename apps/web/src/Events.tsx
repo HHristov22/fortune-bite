@@ -2,22 +2,17 @@ import type { components } from "./api/generated/types";
 import { lastDay } from "./time";
 import { usePreparation, Recording } from "./Voice";
 import { Deadline, Reading } from "./TableFields";
-import { FortuneCatalog } from "./FortuneCatalog";
+import { AddFortunes, Editor } from "./FortuneEditor";
+import { useTableData } from "./requestPolicy";
 import { Banitsa } from "./Banitsa";
 import { Draw, authorLabel } from "./Draw";
 import { useEffect, useRef, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { GroupCounts, Pastry, trayCount } from "./GroupSummary";
-import {
-  Plus,
-  BookOpen,
-  Settings2,
-  CalendarDays,
-  ArrowRight,
-} from "lucide-react";
-import { api, client, useAction, useData } from "./api";
-import { Back, Feedback, Modal } from "./ui";
+import { Settings2, CalendarDays, ArrowRight } from "lucide-react";
+import { api, useAction, useData } from "./api";
+import { Back, Feedback } from "./ui";
 import { ChangeWriters, Proposals } from "./Writers";
 
 const labels = {
@@ -212,17 +207,26 @@ export function TableBanitsa({
   eventId: string;
   userId: string;
 }) {
-  const { data: e, error } = useData<Management>(
+  const { data: e, error } = useTableData<Management>(
     "/events/" + eventId + "/manage",
     4000,
   );
-  if (!e || error) return <Feedback busy={!error} error={error} />;
-  return <TableContent event={e} userId={userId} />;
+  if (!e) return <Feedback busy={!error} error={error} />;
+  return (
+    <>
+      <Feedback error={error} />
+      <TableContent event={e} userId={userId} />
+    </>
+  );
 }
 
-function Plate({ event: e }: { event: Management }) {
-  if (!e.read_only && (e.status === "open" || e.status === "scheduled"))
-    return <Draw key={e.id} base={"/events/" + e.id} />;
+function Plate({ event: e, userId }: { event: Management; userId?: string }) {
+  if (
+    userId &&
+    !e.read_only &&
+    (e.status === "open" || e.status === "scheduled")
+  )
+    return <Draw key={e.id} base={"/events/" + e.id} userId={userId} />;
   return (
     <section className="draw-stage stack" aria-label="Баница с късмети">
       <div className="tray">
@@ -237,7 +241,7 @@ function TableContent({
   userId,
 }: {
   event: Management;
-  userId?: string;
+  userId: string;
 }) {
   const counts = <GroupCounts base={"/groups/" + e.group_id} events={[e]} />;
   if (e.read_only)
@@ -261,7 +265,7 @@ function TableContent({
         )}
       </div>
       <div className="banitsa-layout">
-        <Plate event={e} />
+        <Plate event={e} userId={userId} />
         <div className="stack">
           <Writings event={e} userId={userId} />
           <Proposals event={e} />
@@ -309,132 +313,7 @@ function Counter({ event: e }: { event: Celebration }) {
   );
 }
 
-function AddFortunes({ event: e }: { event: Celebration }) {
-  const [mode, show] = useState<"editor" | "catalog">();
-  const base = "/events/" + e.id;
-  const review = e.writer_mode === "review" && !e.is_owner;
-  if (!e.can_write || e.count >= 200 || e.read_only) return null;
-  return (
-    <>
-      <button onClick={() => show("editor")}>
-        <Plus />
-        {review ? "Предложи късмет" : "Добави късмети"}
-      </button>
-      {mode === "editor" && (
-        <Modal
-          title={review ? "Предложи късмет" : "Добави късмети"}
-          onClose={() => show(undefined)}
-        >
-          <Editor
-            key={e.audio_mode}
-            base={base}
-            withAudio={e.audio_mode === "required"}
-            review={review}
-            onBrowse={() => show("catalog")}
-            onDone={() => show(undefined)}
-          />
-        </Modal>
-      )}
-      {mode === "catalog" && (
-        <FortuneCatalog
-          base={base}
-          version={e.version}
-          review={review}
-          capacity={200 - e.count}
-          dismiss={() => show("editor")}
-          done={() => show(undefined)}
-        />
-      )}
-    </>
-  );
-}
-
-function Editor({
-  base,
-  item,
-  onDone,
-  withAudio,
-  review = false,
-  onBrowse,
-}: {
-  onBrowse?: () => void;
-  review?: boolean;
-  base: string;
-  item?: Fortune;
-  onDone: () => void;
-  withAudio: boolean;
-}) {
-  const [display, set] = useState(item?.display_text ?? "");
-  const save = useAction(
-    () =>
-      api(
-        base + "/fortunes" + (item ? "/" + item.id : ""),
-        item ? "PATCH" : "POST",
-        {
-          display_text: display,
-          expected_audio_mode: withAudio ? "required" : "text_only",
-          content_version: item?.content_version,
-        },
-      ),
-    () => {
-      set("");
-      onDone();
-    },
-  );
-  return (
-    <form
-      className="stack"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!save.isPending && display.trim()) save.mutate(undefined);
-      }}
-    >
-      <label>
-        Текст на късмета
-        <textarea
-          required
-          maxLength={400}
-          value={display}
-          onChange={(e) => {
-            save.reset();
-            set(e.target.value);
-          }}
-        />
-      </label>
-      {review && <p>Късметът ще влезе в баницата след одобрение.</p>}
-      <Feedback
-        error={save.error}
-        success={save.isSuccess ? "Късметът е записан." : ""}
-      />
-      <button disabled={save.isPending || !display.trim()}>
-        {item
-          ? "Запази промените"
-          : review
-            ? "Изпрати за одобрение"
-            : "Добави късмет"}
-      </button>
-      {onBrowse && (
-        <button
-          className="secondary"
-          type="button"
-          disabled={save.isPending || !!display.trim()}
-          onClick={onBrowse}
-        >
-          <BookOpen />
-          {review ? "Предложи от каталога" : "Добави от каталога"}
-        </button>
-      )}
-    </form>
-  );
-}
-
-function Writings({
-  event: e,
-  userId,
-}: {
-  event: Management;
-  userId?: string;
-}) {
+function Writings({ event: e, userId }: { event: Management; userId: string }) {
   const base = "/events/" + e.id;
   const recordings = usePreparation(
     base,
@@ -522,16 +401,13 @@ function Writings({
         </div>
       )}
       <AddFortunes event={e} />
-      {edit && (
-        <Modal title="Редактирай късмета" onClose={() => set(undefined)}>
-          <Editor
-            key={e.audio_mode}
-            withAudio={e.audio_mode === "required"}
-            base={base}
-            item={edit}
-            onDone={() => set(undefined)}
-          />
-        </Modal>
+      {edit && e.can_write && (e.is_owner || e.writer_mode === "all") && (
+        <Editor
+          withAudio={e.audio_mode === "required"}
+          base={base}
+          item={edit}
+          onDone={() => set(undefined)}
+        />
       )}
     </section>
   );
@@ -601,19 +477,20 @@ function Heading({ event: e }: { event: Celebration }) {
 }
 
 export function Manage({ userId }: { userId: string }) {
-  const { data: e, error } = useData<Management>(
+  const { data: e, error } = useTableData<Management>(
     "/events/" + useParams().eventId + "/manage",
     4000,
   );
-  if (!e || error) return <Feedback busy={!error} error={error} />;
+  if (!e) return <Feedback busy={!error} error={error} />;
   if (!e.is_owner) return <Navigate to={"/groups/" + e.group_id} replace />;
   if (e.read_only) return <PastEvent event={e} />;
   return (
     <>
+      <Feedback error={error} />
       <Heading event={e} />
       <div className="banitsa-layout">
         <div className="stack">
-          <Plate event={e} />
+          <Plate event={e} userId={userId} />
           <EventSettings key={e.id} event={e} />
         </div>
         <div className="stack">
@@ -625,18 +502,18 @@ export function Manage({ userId }: { userId: string }) {
   );
 }
 
-export function EventPage() {
-  const { data: e, error } = useData<Management>(
+export function EventPage({ userId }: { userId: string }) {
+  const { data: e, error } = useTableData<Management>(
     "/events/" + useParams().eventId + "/manage",
     4000,
   );
-  if (!e || error) return <Feedback busy={!error} error={error} />;
+  if (!e) return <Feedback busy={!error} error={error} />;
   if (!e.has_legacy) return <Navigate to={"/groups/" + e.group_id} replace />;
-  const user = client.getQueryData<{ id: string }>(["/me"]);
   return (
     <>
+      <Feedback error={error} />
       <Heading event={e} />
-      <TableContent event={e} userId={user?.id} />
+      <TableContent event={e} userId={userId} />
     </>
   );
 }

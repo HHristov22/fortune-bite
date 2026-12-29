@@ -5,6 +5,7 @@ import { Options } from "./Defaults";
 import { Deadline, Reading } from "./TableFields";
 import { useWriters } from "./Writers";
 import { EventList, TableBanitsa } from "./Events";
+import { useTableData } from "./requestPolicy";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import {
@@ -515,8 +516,8 @@ export function GroupPage({
   userId: string;
 }) {
   const base = "/groups/" + useParams().groupId;
-  const { data: g, error } = useData<Group>(base, 15000);
-  if (!g || error)
+  const { data: g, error } = useTableData<Group>(base, 15000);
+  if (!g)
     return (
       <>
         <Back to="/groups">Моите трапези</Back>
@@ -530,6 +531,7 @@ export function GroupPage({
       <>
         <Back to={base}>{g.name}</Back>
         <h1>Настройки на трапезата</h1>
+        <Feedback error={error} />
         <div className="columns">
           <div className="stack">
             <SettingsForm group={g} />
@@ -544,6 +546,7 @@ export function GroupPage({
   return (
     <>
       <Back to="/groups">Моите трапези</Back>
+      <Feedback error={error} />
       <div className="page-title">
         <div>
           <h1>{g.name}</h1>

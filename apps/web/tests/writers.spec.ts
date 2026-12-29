@@ -55,6 +55,7 @@ test("moderated guest suggestions require approval, and open mode adds directly"
   await button(writer, "Изпрати за одобрение").click();
   expect((await proposal).postDataJSON()).toEqual({
     display_text: "Смях и слънце!",
+    expected_approval: true,
     expected_audio_mode: "text_only",
   });
   await expect(writer.getByText("Чакат одобрение · 1")).toBeVisible();
@@ -301,7 +302,9 @@ test("a guest can propose an exact catalog text and draw it only after approval"
   const text = catalogFortunes[2];
   await catalog.getByRole("checkbox", { name: text, exact: true }).check();
   await snap(guest, "propose-catalog");
+  const proposal = guest.waitForRequest("**/api/v1/events/*/fill-builtin");
   await submit.click();
+  expect((await proposal).postDataJSON().expected_approval).toBe(true);
   await expect(catalog).toHaveCount(0);
   await expect(guest.getByText("Чакат одобрение · 1")).toBeVisible();
   await expect(guest.getByText(text, { exact: true })).toBeVisible();

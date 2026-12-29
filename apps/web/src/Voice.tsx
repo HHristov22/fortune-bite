@@ -74,7 +74,13 @@ export function Listen({ url, label }: { url: string; label: string }) {
     </div>
   );
 }
-export function VoicePicker({ initial }: { initial: string }) {
+export function VoicePicker({
+  initial,
+  existing = false,
+}: {
+  initial: string;
+  existing?: boolean;
+}) {
   const id = useId();
   const voices = useData<Voice[]>("/voices");
   const [value, set] = useState(initial);
@@ -82,20 +88,22 @@ export function VoicePicker({ initial }: { initial: string }) {
     (v) => v.id === "lora" || v.id === "yavor",
   );
   const current = choices?.find((v) => v.id === value);
+  // An unchanged reader may have been retired since the event was created.
+  const keepExisting = existing && value === initial && !current;
   const sample = current?.sample_url;
   return (
     <div className="voice-picker">
       <label htmlFor={id}>Кой ще прочете късметите?</label>
       <select
         id={id}
-        name="voice_id"
-        required
+        name={keepExisting ? undefined : "voice_id"}
+        required={!keepExisting}
         value={current?.id ?? ""}
         onChange={(ev) => set(ev.target.value)}
       >
         {!current && (
           <option value="" disabled>
-            Избери глас
+            {keepExisting ? "Запази текущия глас" : "Избери глас"}
           </option>
         )}
         {choices?.map((v) => (
@@ -109,7 +117,11 @@ export function VoicePicker({ initial }: { initial: string }) {
       ) : (
         choices &&
         !current && (
-          <p role="status">Този глас вече не е достъпен. Избери друг.</p>
+          <p role="status">
+            {keepExisting
+              ? "Текущият глас вече не е достъпен. Можеш да промениш срока или да избереш друг глас."
+              : "Този глас вече не е достъпен. Избери друг."}
+          </p>
         )
       )}
       <Feedback error={voices.error} busy={voices.isPending} />
