@@ -1,13 +1,15 @@
 import re
 import smtplib
 from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 from test_auth import client, register_account, remove_fixture
 
+import core
 import feedback
 import mail_delivery
 from core import engine, local
@@ -254,6 +256,79 @@ def test_crash_and_concurrent_retry(account):
             assert c.post(path, json=data(rating=5)).status_code == 202
         assert c.post(path, json=data(rating=5)).status_code == 429
         assert c.post(path, json=body).json() == a.json()
+
+
+def test_new_submissions_need_only_one_connection_each(account):
+    c, _ = account
+    small_pool = create_engine(
+        engine.url, pool_size=2, max_overflow=0, pool_timeout=0.5
+    )
+    locked = Barrier(2, timeout=5)
+
+    def owner_after_lock():
+        # Both requests hold their advisory locks and all available connections.
+        locked.wait()
+        return owner
+
+    try:
+        with (
+            patch.object(core, "engine", small_pool),
+            patch.object(feedback, "engine", small_pool),
+            patch.object(feedback, "owner_address", side_effect=owner_after_lock),
+            patch("mail_delivery.deliver") as deliver,
+            ThreadPoolExecutor(2) as pool,
+        ):
+            replies = list(
+                pool.map(lambda n: c.post(path, json=data(rating=n)), [3, 5])
+            )
+            assert [r.status_code for r in replies] == [202, 202]
+            assert len({r.json()["reference"] for r in replies}) == 2
+            assert deliver.call_count == 4
+    finally:
+        small_pool.dispose()
+
+
+def test_outbox_write_conflict_rolls_back_quota(account):
+    c, me = account
+    with (
+        patch("feedback.secrets") as secrets,
+        patch("mail_delivery.deliver") as deliver,
+    ):
+        # A duplicate receipt number violates UNIQUE(reference, audience).
+        secrets.token_hex.return_value = uuid4().hex[:12]
+        assert c.post(path, json=data(rating=3)).status_code == 202
+        assert c.post(path, json=data(rating=4)).status_code == 409
+        assert deliver.call_count == 2
+    with engine.connect() as conn:
+        assert (
+            conn.scalar(
+                text("SELECT hits FROM rate_limits WHERE key=:key"),
+                {"key": core.digest(f"feedback:{me['id']}")},
+            )
+            == 1
+        )
+
+
+def test_interrupted_smtp_delivery_is_unknown_even_at_retry_limits(account):
+    c, _ = account
+    with patch("feedback.drain"):
+        ref = c.post(path, json=data(rating=5)).json()["reference"]
+    with engine.begin() as conn:
+        conn.execute(
+            text("""
+                UPDATE feedback_outbox SET state='sending',due_at=now(),
+                  attempts=CASE WHEN audience='owner' THEN 5 ELSE 1 END,
+                  created_at=CASE WHEN audience='sender' THEN now()-interval '21 hours' ELSE created_at END
+                WHERE reference=:ref
+            """),
+            {"ref": ref},
+        )
+    with patch("mail_delivery.deliver") as deliver:
+        feedback.drain()
+        deliver.assert_not_called()
+    pair = jobs(ref)
+    assert [j["state"] for j in pair] == ["unknown", "unknown"]
+    assert all(j["due_at"] is j["recipient"] is j["payload"] is None for j in pair)
 
 
 def test_timeout_and_permanent_refusal(account, caplog):

@@ -7,7 +7,7 @@ from typing import Annotated, NoReturn
 import anyio
 from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import URL, NullPool, create_engine, make_url, text
+from sqlalchemy import URL, Connection, NullPool, create_engine, make_url, text
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import Session
 
@@ -92,25 +92,38 @@ def digest(value: str):
     return hashlib.sha256(value.encode()).digest()
 
 
-def limit(db: Session, key: str, maximum: int, seconds: int):
-    # Independent transaction so validation failures count as attempts.
-    with engine.begin() as conn:
-        hits, retry = conn.execute(
-            text("""
+def _record_hit(db: Session | Connection, key: str, seconds: int):
+    return db.execute(
+        text("""
         INSERT INTO rate_limits AS r VALUES (:key,1,now()+:seconds*interval '1 second')
         ON CONFLICT(key) DO UPDATE SET
           hits=CASE WHEN r.resets_at<=now() THEN 1 ELSE r.hits+1 END,
           resets_at=CASE WHEN r.resets_at<=now() THEN excluded.resets_at ELSE r.resets_at END
         RETURNING hits,ceil(extract(epoch from resets_at-now()))::integer
         """),
-            dict(key=digest(key), seconds=seconds),
-        ).one()
+        dict(key=digest(key), seconds=seconds),
+    ).one()
+
+
+def _check_limit(maximum: int, hits: int, retry: int):
     if hits > maximum:
         raise HTTPException(
             429,
             {"code": "rate_limit", "message": "Изчакай малко и опитай отново."},
             headers={"Retry-After": str(max(1, retry))},
         )
+
+
+def limit(db: Session, key: str, maximum: int, seconds: int):
+    # Independent transaction so validation failures count as attempts.
+    with engine.begin() as conn:
+        hit = _record_hit(conn, key, seconds)
+    _check_limit(maximum, *hit)
+
+
+def consume_limit(db: Session, key: str, maximum: int, seconds: int):
+    """Charge only committed work, using the caller's existing transaction."""
+    _check_limit(maximum, *_record_hit(db, key, seconds))
 
 
 def session_user(request: Request, db: DB):

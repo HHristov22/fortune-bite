@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
 
 import mail_delivery
-from core import DB, User, configured, digest, engine, env, fail, limit, local
+from core import DB, User, configured, consume_limit, digest, engine, env, fail, local
 from feedback_mail import confirmation, owner_notice
 from inputs import Input
 
@@ -134,7 +134,7 @@ def submit(
             "mail_unavailable",
             "В момента не можем да приемем отзива. Опитай отново по-късно.",
         )
-    limit(db, "feedback:" + str(user["id"]), 5, 600)
+    consume_limit(db, "feedback:" + str(user["id"]), 5, 600)
     ref = "FB-" + secrets.token_hex(6).upper()
     db.execute(
         text("""
@@ -186,12 +186,12 @@ def claim(key):
 
 
 def send(job):
-    if job["expired"] or job["attempts"] > 5:
-        return "failed"
     # SMTP has no delivery lookup or idempotent replay. Never blindly resend
     # after a lost final response or a crash between sending and recording it.
     if job["previous"] == "sending" and job["backend"] != "resend":
         return "unknown"
+    if job["expired"] or job["attempts"] > 5:
+        return "failed"
     if env.get("MAIL_BACKEND") != job["backend"] or not configured():
         return "pending"
     ref = job["reference"]
