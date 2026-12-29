@@ -8,8 +8,10 @@ import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from core import digest, engine, local, origin
-from mail_template import ASSETS
+from config.settings import local, origin
+from data.database.runtime import engine
+from data.mail.templates import ASSETS
+from domain.security import digest
 from main import app
 
 names = dict(
@@ -104,10 +106,11 @@ def login(c, identifier, pwd=password):
 def test_registration_requires_code_but_login_stays_direct(monkeypatch):
     from unittest.mock import Mock
 
-    import auth
+    import bootstrap
+    from data import auth_mail
 
     mail = Mock(side_effect=AssertionError("Should not send mail"))
-    monkeypatch.setattr(auth, "configured", lambda: False)
+    monkeypatch.setattr(bootstrap, "configured", lambda: False)
     c = client()
     assert c.get(base + "/me").status_code == 401
     assert c.get(base + "/ready").status_code == 200
@@ -142,7 +145,7 @@ def test_registration_requires_code_but_login_stays_direct(monkeypatch):
     for action in ("register/verify", "login/start", "login/verify"):
         assert c.post(base + "/auth/" + action, json={}).status_code == 404
     c, profile = register_account()
-    monkeypatch.setattr(auth, "deliver", mail)
+    monkeypatch.setattr(auth_mail, "deliver", mail)
     try:
         handle = profile["username"]
         assert re.fullmatch("hrh[0-9]{4}", handle)
@@ -184,12 +187,13 @@ def test_registration_requires_code_but_login_stays_direct(monkeypatch):
 def test_legacy_login_with_verified_email_or_handle(monkeypatch):
     from unittest.mock import Mock
 
-    import auth
+    import bootstrap
+    from data import auth_mail
 
     mail = Mock(side_effect=AssertionError("Login must not send email"))
-    monkeypatch.setattr(auth, "send_code", mail)
+    monkeypatch.setattr(auth_mail, "send_code", mail)
     _, profile = register_account()
-    monkeypatch.setattr(auth, "configured", lambda: False)
+    monkeypatch.setattr(bootstrap, "configured", lambda: False)
     email, handle = profile["email"], profile["username"]
     try:
         for identifier in (f"  {email.upper()}  ", "@" + handle, handle):
@@ -284,15 +288,15 @@ def test_outage(monkeypatch):
 
 
 def test_concurrent_name_collision(monkeypatch):
-    import auth
-    from auth import reserve_username
+    from domain.services import auth_registration
+    from domain.username import reserve_username
 
     suffix = int(uuid4().hex[:6], 16) % 10000
 
     def deterministic(*args):
         return reserve_username(*args, draw=lambda size: suffix % size)
 
-    monkeypatch.setattr(auth, "reserve_username", deterministic)
+    monkeypatch.setattr(auth_registration, "reserve_username", deterministic)
     with ThreadPoolExecutor(2) as pool:
         accounts = list(pool.map(lambda _: register_account(), range(2)))
     try:
@@ -392,7 +396,7 @@ def test_only_password_rule_is_minimum_length():
     import pytest
     from pydantic import ValidationError
 
-    from auth import Password
+    from presentation.schemas.auth import Password
 
     for value in ("12345678", "абвгдежз", "a" * 129, "🍀" * 8):
         assert Password(password=value).password.get_secret_value() == value
@@ -691,14 +695,14 @@ def test_delete_account_ownership_and_author_privacy():
 
 
 def test_recovery_mail_error_remains_private_and_revokes_code(monkeypatch):
-    import auth
+    from data import auth_mail
 
     c, profile = register_account()
 
     def offline(*args):
         raise OSError("mail offline")
 
-    monkeypatch.setattr(auth, "send_code", offline)
+    monkeypatch.setattr(auth_mail, "send_code", offline)
     try:
         response = client().post(
             base + "/auth/reset/start", json={"email": profile["email"]}
@@ -935,15 +939,15 @@ def test_update_gender_and_correct_email_requires_password():
 
 
 def test_legacy_account_needs_missing_fields_before_table_actions(monkeypatch):
-    import core
+    from presentation import dependencies
 
     c, profile = register_account()
     try:
-        lookup = core.session_user
+        lookup = dependencies.session_user
         for field in ("gender", "email"):
             with monkeypatch.context() as patch:
                 patch.setattr(
-                    core,
+                    dependencies,
                     "session_user",
                     lambda request, db, field=field: {
                         **lookup(request, db),
@@ -1113,11 +1117,11 @@ def test_replacing_address_revokes_release_even_if_restored():
 def test_verified_and_unknown_addresses_get_neutral_release_response(monkeypatch):
     from unittest.mock import Mock
 
-    import auth
+    from data import auth_mail
 
     send = Mock()
     owner, profile = register_account()
-    monkeypatch.setattr(auth, "deliver", send)
+    monkeypatch.setattr(auth_mail, "deliver", send)
     try:
         for address in [profile["email"], f"{uuid4()}@example.test"]:
             response = client().post(
@@ -1204,11 +1208,12 @@ def test_signup_expiration_resend_and_attempt_limit():
 def test_signup_failed_delivery_leaves_no_account_or_usable_code(monkeypatch):
     from unittest.mock import Mock
 
-    import auth
+    from data import auth_mail
+    from data.auth_credentials import signup_binding
 
     email = f"{uuid4()}@example.test"
     monkeypatch.setattr(
-        auth, "deliver", Mock(side_effect=OSError("private smtp error"))
+        auth_mail, "deliver", Mock(side_effect=OSError("private smtp error"))
     )
     c = client()
     response = c.post(base + "/auth/register/start", json={**names, "email": email})
@@ -1222,5 +1227,5 @@ def test_signup_failed_delivery_leaves_no_account_or_usable_code(monkeypatch):
             text(
                 "select revoked_at is not null from otp_challenges where signup_binding=:b"
             ),
-            {"b": auth.signup_binding(email)},
+            {"b": signup_binding(email)},
         )

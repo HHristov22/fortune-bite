@@ -16,14 +16,15 @@ from sqlalchemy import event as sql_event
 from sqlalchemy.orm import Session
 from test_groups import household
 
-import audio
-import audio_queue
-import audio_store as store
-import audio_worker as worker
-import core
-import draws
-import events
-import housekeeping
+from bootstrap import configure
+from data.audio import glaslab
+from data.audio import queue as audio_queue
+from data.audio import storage as store
+from data.database import runtime as core
+from data.jobs import audio as worker
+from data.jobs import maintenance as housekeeping
+from data.repositories import recordings
+from domain.policies.recordings import RecordingFailure
 from migrations.versions import (
     account_recovery,
     audio_maintenance,
@@ -37,6 +38,8 @@ from migrations.versions import (
     simplify_data,
     table_access,
 )
+from presentation.dependencies import current_user
+from presentation.routers import audio, draws, events
 
 
 def recording(signal):
@@ -64,10 +67,10 @@ def recording(signal):
 
 
 def test_checked_conversion():
-    with pytest.raises(worker.Failure):
-        worker.validate_mp3(b"ID3invalid")
+    with pytest.raises(RecordingFailure):
+        glaslab.validate_mp3(b"ID3invalid")
     data = recording(b"\x00\x40\x00\xc0" * 1200)
-    saved, ms = worker.validate_mp3(data)
+    saved, ms = glaslab.validate_mp3(data)
     assert saved == data and 100 <= ms < 200
 
 
@@ -95,9 +98,9 @@ def test_glaslab_contract(monkeypatch, status, permanent, delay):
         )
 
     monkeypatch.delenv("GLASLAB_URL", raising=False)
-    monkeypatch.setattr(worker.httpx, "stream", response)
-    with pytest.raises(worker.Failure) as exc:
-        worker.synthesize(
+    monkeypatch.setattr(glaslab.httpx, "stream", response)
+    with pytest.raises(RecordingFailure) as exc:
+        glaslab.synthesize(
             dict(
                 model_revision=audio_queue.MODEL_REVISION,
                 voice_id="niki",
@@ -107,6 +110,23 @@ def test_glaslab_contract(monkeypatch, status, permanent, delay):
         )
     assert (exc.value.permanent, exc.value.delay) == (permanent, delay)
     assert exc.value.code == ("invalid_audio" if status == 200 else f"glaslab_{status}")
+
+
+@pytest.mark.parametrize("scheduled", [True, False])
+def test_sample_retry_budget(monkeypatch, scheduled):
+    attempts = []
+    pauses = []
+
+    def fetch(path):
+        attempts.append(path)
+        raise RecordingFailure("glaslab_429", delay=10)
+
+    monkeypatch.setattr(glaslab, "fetch_mp3", fetch)
+    monkeypatch.setattr(glaslab.time, "sleep", pauses.append)
+    with pytest.raises(RecordingFailure, match="glaslab_429"):
+        glaslab.sample_audio("lora", scheduled=scheduled)
+    assert attempts == ["/v1/voices/lora/sample"] * (1 if scheduled else 4)
+    assert pauses == ([] if scheduled else [10, 10, 30])
 
 
 @pytest.fixture
@@ -179,6 +199,7 @@ def queue(monkeypatch, tmp_path):
                 conn.execute(text("select role,user_id from memberships")).all()
             )
         app = FastAPI()
+        configure(app)
         app.include_router(audio.router)
         app.include_router(draws.router)
         app.include_router(events.router)
@@ -186,7 +207,7 @@ def queue(monkeypatch, tmp_path):
         def identity(request: Request):
             return {"id": users[request.headers["actor"]]}
 
-        app.dependency_overrides[core.current_user] = identity
+        app.dependency_overrides[current_user] = identity
         with TestClient(app, headers={"actor": "owner"}) as client:
             yield engine, event, client
     finally:
@@ -199,44 +220,46 @@ def queue(monkeypatch, tmp_path):
 def test_workers_and_crash(queue):
     engine, event, client = queue
     with Session(engine) as first, first.begin():
-        stale = worker.claim(first)
+        stale = recordings.claim(first)
         with Session(engine) as second, second.begin():
-            assert worker.claim(second) is None
+            assert recordings.claim(second) is None
     with engine.begin() as conn:
         conn.exec_driver_sql("update jobs set lease_until=now()-interval '1 second'")
-        current = worker.claim(conn)
+        current = recordings.claim(conn)
         assert current["attempts"] == 1 and current["token"] != stale["token"]
-        assert not worker.finish(conn, stale, "old.mp3", 100)
-        worker.finish(conn, current, error=worker.Failure("glaslab_429", delay=40))
+        assert not recordings.finish(conn, stale, "old.mp3", 100)
+        recordings.finish(
+            conn, current, error=RecordingFailure("glaslab_429", delay=40)
+        )
         assert conn.scalar(
             text("select run_after>now()+interval '39 seconds' from jobs")
         )
         conn.exec_driver_sql("update jobs set run_after=now()")
-        assert worker.claim(conn) is None
+        assert recordings.claim(conn) is None
         conn.exec_driver_sql(
             "update worker_leases set expires_at=now() where task='glaslab-backoff'"
         )
-        job = worker.claim(conn)
-        worker.finish(conn, job, error=worker.Failure("glaslab_401", True))
+        job = recordings.claim(conn)
+        recordings.finish(conn, job, error=RecordingFailure("glaslab_401", True))
         assert conn.scalar(text("select status from jobs")) == "failed"
     path = f"/events/{event}/fortunes/{job['fortune_id']}/retry"
     response = client.post(path, json={}, headers={"actor": "member"})
     assert response.status_code == 202 and response.json() == {"status": "queued"}
     assert client.post(path, json={}).status_code == 409
     with engine.begin() as conn:
-        old = worker.claim(conn)
+        old = recordings.claim(conn)
         audio_queue.invalidate(conn, event)
         conn.exec_driver_sql("update events set voice_id='yavor'")
         assert not audio_queue.enqueue(conn, event)
-        new = worker.claim(conn)
+        new = recordings.claim(conn)
         assert old["fingerprint"] != new["fingerprint"]
         conn.exec_driver_sql(
             "update fortunes set spoken_text='Усмивки!', content_version=content_version+1"
         )
-        assert not worker.finish(conn, new, "stale.mp3", 100)
+        assert not recordings.finish(conn, new, "stale.mp3", 100)
         assert not audio_queue.ready(conn, event)
         assert not audio_queue.enqueue(conn, event)
-        assert worker.claim(conn)["fingerprint"] != new["fingerprint"]
+        assert recordings.claim(conn)["fingerprint"] != new["fingerprint"]
 
 
 @pytest.mark.parametrize(
@@ -256,9 +279,9 @@ def test_playback_and_recovery(queue, monkeypatch, real):
     engine, event, client = queue
     if not real:
         monkeypatch.setattr(
-            worker,
+            glaslab,
             "synthesize",
-            lambda row: worker.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
+            lambda row: glaslab.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
         )
     with engine.begin() as conn:
         conn.exec_driver_sql(
@@ -345,9 +368,9 @@ def test_six_samples(queue):
 def test_purge_after_automatic_close(queue, monkeypatch):
     engine, event, client = queue
     monkeypatch.setattr(
-        worker,
+        glaslab,
         "synthesize",
-        lambda row: worker.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
+        lambda row: glaslab.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
     )
     assert worker.once()
     archive = f"/events/{event}/archive"
@@ -407,9 +430,9 @@ def test_purge_after_automatic_close(queue, monkeypatch):
 def test_manual_close_immediately_removes_recordings(queue, monkeypatch):
     engine, event, client = queue
     monkeypatch.setattr(
-        worker,
+        glaslab,
         "synthesize",
-        lambda row: worker.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
+        lambda row: glaslab.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
     )
     assert worker.once()
     with engine.begin() as conn:
@@ -536,14 +559,14 @@ def test_live_append_preserves_recordings_and_lease(queue, monkeypatch):
     engine, event, client = queue
 
     def synth(row):
-        return worker.validate_mp3(
+        return glaslab.validate_mp3(
             recording(
                 b"\x00\x40\x00\xc0"
                 * (1200 if row["spoken_text"] == "Радост!" else 2400)
             )
         )
 
-    monkeypatch.setattr(worker, "synthesize", synth)
+    monkeypatch.setattr(glaslab, "synthesize", synth)
     assert worker.once()
     with engine.begin() as conn:
         conn.exec_driver_sql(
@@ -568,7 +591,7 @@ def test_live_append_preserves_recordings_and_lease(queue, monkeypatch):
 
     append("Успех!")
     with engine.begin() as conn:
-        claimed = worker.claim(conn)
+        claimed = recordings.claim(conn)
         assert claimed["spoken_text"] == "Успех!"
     append("Пътуване!")
     with engine.begin() as conn:
@@ -607,7 +630,7 @@ def test_live_append_preserves_recordings_and_lease(queue, monkeypatch):
     data, ms = synth(claimed)
     store.put("second.mp3", data)
     with engine.begin() as conn:
-        assert worker.finish(conn, claimed, "second.mp3", ms)
+        assert recordings.finish(conn, claimed, "second.mp3", ms)
     result = client.post(draw_path, json=request)
     assert result.status_code == 201
     second = result.json()["draw_id"]
@@ -627,9 +650,9 @@ def test_live_append_preserves_recordings_and_lease(queue, monkeypatch):
 def test_scheduled_append_does_not_open_event(queue, monkeypatch):
     engine, event, client = queue
     monkeypatch.setattr(
-        worker,
+        glaslab,
         "synthesize",
-        lambda row: worker.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
+        lambda row: glaslab.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
     )
     assert worker.once()
     with engine.begin() as conn:
@@ -651,7 +674,7 @@ def test_catalog_is_atomic_and_retains_historical_voices(queue, monkeypatch):
     engine, _, _ = queue
     rows = [dict(id="new_voice", name="Искра", language="bg")]
     monkeypatch.setattr(
-        worker.httpx,
+        glaslab.httpx,
         "get",
         lambda *a, **k: httpx.Response(
             200, json=rows, request=httpx.Request("GET", "https://example.test")
@@ -659,7 +682,7 @@ def test_catalog_is_atomic_and_retains_historical_voices(queue, monkeypatch):
     )
     assert worker.sync_voices() == 1
     rows[0]["id"] = "../broken"
-    with pytest.raises(worker.Failure):
+    with pytest.raises(RecordingFailure):
         worker.sync_voices()
     with engine.connect() as conn:
         assert conn.scalars(text("select label from voices where active")).all() == [
@@ -670,7 +693,7 @@ def test_catalog_is_atomic_and_retains_historical_voices(queue, monkeypatch):
 
 
 def test_retention_reactivation_retry_and_leases(queue, monkeypatch):
-    import housekeeping as maintenance
+    from data.jobs import maintenance
 
     engine, event, _ = queue
     monkeypatch.setattr(maintenance, "engine", engine)
@@ -720,10 +743,11 @@ def test_cron_is_private(monkeypatch):
 
     token = uuid4().hex
     monkeypatch.setenv("CRON_SECRET", token)
-    monkeypatch.setattr(main.housekeeping, "queue_metrics", lambda: {})
-    monkeypatch.setattr(main.housekeeping, "daily", lambda: {"failed": []})
-    monkeypatch.setattr(main.audio_lifecycle, "expire_recordings", lambda: 1)
-    with TestClient(main.app) as client:
+    monkeypatch.setattr(housekeeping, "queue_metrics", lambda: {})
+    app = main.create_app()
+    app.state.daily = lambda: {"failed": []}
+    monkeypatch.setattr(worker, "expire_recordings", lambda: 1)
+    with TestClient(app) as client:
         for suffix in ["", "/audio-summer", "/audio-winter"]:
             path = "/api/v1/maintenance" + suffix
             for header in ["", "Bearer bogus", "Basic " + token]:
@@ -740,7 +764,7 @@ def test_cron_is_private(monkeypatch):
 
 
 def test_partial_storage_failure_retries_only_unconfirmed_keys(queue, monkeypatch):
-    from audio_lifecycle import flush_retired
+    from data.audio.lifecycle import flush_retired
 
     engine, _, _ = queue
     with engine.begin() as conn:
@@ -766,15 +790,15 @@ def test_archived_work_is_paused_before_claim_and_finish(queue):
     engine, _, _ = queue
     with engine.begin() as conn:
         conn.exec_driver_sql("update groups set archived_at=now()")
-        assert worker.claim(conn) is None
+        assert recordings.claim(conn) is None
         conn.exec_driver_sql("update groups set archived_at=null")
-        job = worker.claim(conn)
+        job = recordings.claim(conn)
         conn.exec_driver_sql("update groups set archived_at=now()")
-        assert not worker.finish(conn, job, "stale.mp3", 100)
+        assert not recordings.finish(conn, job, "stale.mp3", 100)
         assert not conn.scalar(text("select object_key from audio_assets"))
         conn.exec_driver_sql("update groups set archived_at=null")
         conn.exec_driver_sql("update jobs set lease_until=now()-interval '1 second'")
-        assert worker.claim(conn)["token"] != job["token"]
+        assert recordings.claim(conn)["token"] != job["token"]
 
 
 def test_scheduled_audio_is_private(monkeypatch):
@@ -805,10 +829,10 @@ def test_scheduled_retry_without_an_open_browser(queue, monkeypatch):
     def synth(row):
         calls.append(row["asset_id"])
         if len(calls) == 1:
-            raise worker.Failure("glaslab_429", delay=40)
+            raise RecordingFailure("glaslab_429", delay=40)
         return b"mp3", 60
 
-    monkeypatch.setattr(worker, "synthesize", synth)
+    monkeypatch.setattr(glaslab, "synthesize", synth)
     with housekeeping.lease("audio-tick"):
         assert housekeeping.audio_tick()["busy"]
     first = housekeeping.audio_tick()
@@ -931,7 +955,7 @@ def test_bulk_enqueue_200_portions_has_bounded_queries(queue):
     ],
 )
 def test_automatic_reading(original, expected):
-    from speech_text import prepare_speech
+    from domain.speech_text import prepare_speech
 
     assert prepare_speech(original) == expected
 
@@ -939,7 +963,7 @@ def test_automatic_reading(original, expected):
 def test_automatic_reading_in_background_preserves_display_and_old_assets(
     queue, monkeypatch
 ):
-    from audio_identity import fingerprint as original_fingerprint
+    from domain.audio_identity import fingerprint as original_fingerprint
 
     engine, event, _ = queue
     original = "Очакват те 12 повода за празник!"
@@ -966,7 +990,7 @@ def test_automatic_reading_in_background_preserves_display_and_old_assets(
         sent.append(payload["text"])
         return b"mp3", 100
 
-    monkeypatch.setattr(worker, "fetch_mp3", capture)
+    monkeypatch.setattr(glaslab, "fetch_mp3", capture)
     assert worker.once()
     assert sent == [prepared]
     with engine.begin() as conn:
@@ -1023,21 +1047,21 @@ def test_real_catalog_audio(monkeypatch, tmp_path):
     first = worker.prewarm(1)
     assert first["generated"] + first["reused"] == 6
     monkeypatch.setattr(
-        worker, "synthesize", lambda _: pytest.fail("unexpected synthesis")
+        glaslab, "synthesize", lambda _: pytest.fail("unexpected synthesis")
     )
     assert worker.prewarm(1) == dict(generated=0, reused=6)
 
 
 def test_catalog_cache_is_shared_but_permissions_are_not(queue, monkeypatch):
     engine, event, client = queue
-    mp3 = worker.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200))
+    mp3 = glaslab.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200))
     calls = []
 
     def synth(row):
         calls.append(row)
         return mp3
 
-    monkeypatch.setattr(worker, "synthesize", synth)
+    monkeypatch.setattr(glaslab, "synthesize", synth)
     with engine.begin() as conn:
         conn.exec_driver_sql("""
             DELETE FROM fortunes;
@@ -1139,9 +1163,9 @@ def test_catalog_version_and_busy_lease(queue, monkeypatch):
             dict(t=key),
         )
     monkeypatch.setattr(
-        worker, "synthesize", lambda _: pytest.fail("duplicate synthesis")
+        glaslab, "synthesize", lambda _: pytest.fail("duplicate synthesis")
     )
-    with pytest.raises(worker.Failure, match="catalog_busy"):
+    with pytest.raises(RecordingFailure, match="catalog_busy"):
         worker.catalog_recording(row)
 
 
@@ -1157,7 +1181,7 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
         copyfile(path, tmp_path / path.name)
     monkeypatch.setenv("AUDIO_DIR", str(tmp_path))
     monkeypatch.setattr(
-        worker, "synthesize", lambda _: pytest.fail("Unexpected synthesis")
+        glaslab, "synthesize", lambda _: pytest.fail("Unexpected synthesis")
     )
     readers = ["lora", "yavor"]
     assert worker.prewarm(20, readers) == dict(generated=0, reused=40)
@@ -1212,7 +1236,7 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
                 assert result.status_code == 201
                 response = host.get(result.json()["audio_url"].removeprefix("/api/v1"))
                 assert response.status_code == 200
-                worker.validate_mp3(response.content)
+                glaslab.validate_mp3(response.content)
                 assert (
                     response.content
                     == expected.pop(result.json()["display_text"]).read_bytes()

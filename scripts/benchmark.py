@@ -12,7 +12,6 @@ from threading import Barrier
 from time import perf_counter, sleep
 from uuid import uuid4
 
-from fastapi import HTTPException, Response
 from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
@@ -23,16 +22,17 @@ USER = {"id": uuid4()}
 def benchmark(name):
     """The QA harness owns setup and cleanup. Refuse all other databases."""
     sys.path.insert(0, str(API))
-    import core
+    from config.settings import local
+    from data.database import runtime
 
     if (
         not re.fullmatch(r"fb_qa_[0-9]+", name)
-        or not core.local
-        or core.engine.url.host != "127.0.0.1"
-        or core.engine.url.database != name
+        or not local
+        or runtime.engine.url.host != "127.0.0.1"
+        or runtime.engine.url.database != name
     ):
         raise RuntimeError("Requires scripts/qa.sh benchmark")
-    with core.engine.begin() as conn:
+    with runtime.engine.begin() as conn:
         # The marker is created through Compose only in the new QA database.
         conn.exec_driver_sql("DROP TABLE qa_benchmark_probe")
         print(conn.exec_driver_sql("SHOW server_version").scalar_one())
@@ -47,13 +47,13 @@ def benchmark(name):
                VALUES(:id,'bench@example.test','bbb0001','А','Б','В',1,'male')"""),
             USER,
         )
-    archive(core.engine)
-    enqueue(core.engine)
-    mixed(core.engine)
+    archive(runtime.engine)
+    enqueue(runtime.engine)
+    mixed(runtime.engine)
 
 
 def seed(conn, count, pieces, status):
-    import audio_queue
+    from data.audio import queue as audio_queue
 
     group = conn.scalar(
         text(
@@ -112,14 +112,14 @@ def measured(conn, run):
 
 
 def legacy_list(conn, group):
-    import events
-    from group_access import OCCASION_ORDER, membership, rows
+    from data.repositories.events import EVENT
+    from data.repositories.group_access import OCCASION_ORDER, membership, rows
 
     # List contract before pagination (3df37f4).
     membership(conn, group, USER["id"])
     return rows(
         conn,
-        events.EVENT
+        EVENT
         + f"""
         WHERE e.group_id=:g AND (e.status NOT IN ('closed','scheduled','open')
         OR coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp())
@@ -135,14 +135,15 @@ def walk(plan):
         yield from walk(child)
 
 
-def first_page(group, conn):
-    import events
+def first_page(group, repo):
+    from domain.services import events
 
-    return events.list_events(group, conn, USER, view="past")["items"]
+    return events.list_events(repo, group, USER["id"], view="past")["items"]
 
 
 def archive(engine):
-    import events
+    from data.repositories.events import PostgresEventRepository
+    from domain.services import events
 
     for size in (1, 10, 100):
         with engine.begin() as conn:
@@ -150,13 +151,16 @@ def archive(engine):
             conn.exec_driver_sql(
                 "ANALYZE events, fortunes, memberships, draws, audio_assets"
             )
+            repo = PostgresEventRepository(conn)
             for name, run in (
                 ("legacy", partial(legacy_list, conn, group)),
                 (
                     "current",
-                    partial(events.list_events, group, conn, USER, view="current"),
+                    partial(
+                        events.list_events, repo, group, USER["id"], view="current"
+                    ),
                 ),
-                ("past", partial(first_page, group, conn)),
+                ("past", partial(first_page, group, repo)),
             ):
                 run()
                 samples = [measured(conn, run) for _ in range(9)]
@@ -198,7 +202,7 @@ def archive(engine):
 
 
 def legacy_enqueue(conn, eid):
-    import audio_queue
+    from data.audio import queue as audio_queue
 
     # Successful path for new recordings in 3df37f4.
     rows = audio_queue.versions(conn, eid)
@@ -231,7 +235,7 @@ def legacy_enqueue(conn, eid):
 
 
 def enqueue(engine):
-    import audio_queue
+    from data.audio import queue as audio_queue
 
     with engine.begin() as conn:
         _, [eid] = seed(conn, 1, 200, "preparing")
@@ -268,8 +272,12 @@ def enqueue(engine):
 
 
 def mixed(engine):
-    import draws
-    import events
+    from data.repositories.draws import PostgresDrawRepository
+    from data.repositories.events import PostgresEventRepository
+    from domain.entities.events import Action, Write
+    from domain.errors import DomainError, ErrorKind
+    from domain.services import events, fortunes
+    from domain.services.draws import DrawService
 
     ops = ["draw"] * 4 + ["add", "close"]
     with engine.begin() as conn:
@@ -281,21 +289,27 @@ def mixed(engine):
         try:
             with Session(engine) as db:
                 if op == "draw":
-                    draws.draw(
-                        eid, draws.DrawRequest(request_id=uuid4()), Response(), db, USER
+                    DrawService(PostgresDrawRepository(db)).draw(
+                        eid, USER["id"], uuid4()
                     )
                 elif op == "add":
-                    events.add_fortune(
-                        eid, events.Write(display_text="Още един!"), db, USER
+                    fortunes.add_fortune(
+                        PostgresEventRepository(db),
+                        eid,
+                        USER["id"],
+                        Write(display_text="Още един!"),
                     )
                 else:
                     events.close_event(
-                        db, eid, USER["id"], events.Action(expected_version=1)
+                        PostgresEventRepository(db),
+                        eid,
+                        USER["id"],
+                        Action(expected_version=1),
                     )
                 db.commit()
             status = 200
-        except HTTPException as exc:
-            if exc.status_code != 409 or exc.detail["code"] not in {
+        except DomainError as exc:
+            if exc.kind is not ErrorKind.CONFLICT or exc.detail["code"] not in {
                 "version_conflict",
                 "invalid_state",
                 "not_open",

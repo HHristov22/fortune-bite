@@ -14,7 +14,9 @@ import uvicorn
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from core import digest, engine, local, origin
+from config.settings import local, origin
+from data.database.runtime import engine
+from domain.security import digest
 from main import app
 
 

@@ -20,7 +20,7 @@ import sys
 import time
 from fastapi.testclient import TestClient
 from main import app
-from housekeeping import prune
+from data.jobs.maintenance import prune
 
 with TestClient(app) as c:
     prune()

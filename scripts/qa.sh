@@ -22,7 +22,7 @@ trap cleanup EXIT
   export PGHOSTADDR=127.0.0.1 POSTGRES_PORT="${port##*:}" MAIL_BACKEND=mailpit LOCAL_GMAIL_ENABLED=0 GMAIL_USER= GMAIL_APP_PASSWORD=
   export POSTGRES_DB="$name" APP_ENV=development POSTGRES_HOST=127.0.0.1
   export FEEDBACK_TO_EMAIL=feedback@example.test STORAGE_BACKEND=local AUDIO_DIR="$audio" SMTP_HOST=127.0.0.1
-  uv run --locked python -c 'from core import local,engine,env; assert local and engine.url.database==env["POSTGRES_DB"] and engine.url.host=="127.0.0.1"'
+  uv run --locked python -c 'from data.database.runtime import local,engine,env; assert local and engine.url.database==env["POSTGRES_DB"] and engine.url.host=="127.0.0.1"'
   uv run --locked alembic upgrade head
   uv run --locked python -m catalog
   if [ "${1:-}" = benchmark ]; then
@@ -38,7 +38,7 @@ trap cleanup EXIT
   shift
   export APP_ORIGIN=http://localhost:5190 FB_ISOLATED_BROWSER=1
   if [ "${E2E_VOICE:-0}" = 1 ]; then
-    uv run --locked python -c "from audio_worker import samples; samples()"
+    uv run --locked python -c "from data.jobs.audio import samples; samples()"
   fi
   .venv/bin/uvicorn main:app --host 127.0.0.1 --port 8019 --no-access-log &
   server=$!

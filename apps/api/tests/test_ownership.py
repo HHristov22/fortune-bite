@@ -5,9 +5,9 @@ from uuid import UUID
 from sqlalchemy import text
 from test_groups import household, race
 
-import auth
-import core
-import events
+from data.auth_credentials import hasher
+from data.database.runtime import engine
+from presentation.routers import auth, events
 
 
 def table(owner, *guests):
@@ -68,10 +68,10 @@ def test_owner_account_deletion_is_atomic_across_tables():
     with household(auth.router) as (clients, users):
         owner, guest, other = (clients[k] for k in ("maria", "hristo", "yana"))
         pwd = "test-password"
-        with core.engine.begin() as conn:
+        with engine.begin() as conn:
             conn.execute(
                 text("UPDATE users SET password_hash=:password WHERE id=:u"),
-                {"password": auth.hasher.hash(pwd), "u": users["maria"]["id"]},
+                {"password": hasher.hash(pwd), "u": users["maria"]["id"]},
             )
         first = table(owner, guest, other)
         second = table(owner, other)
@@ -93,7 +93,7 @@ def test_owner_account_deletion_is_atomic_across_tables():
             users["hristo"]["username"],
             users["yana"]["username"],
         }
-        with core.engine.connect() as conn:
+        with engine.connect() as conn:
             assert (
                 conn.scalar(
                     text(

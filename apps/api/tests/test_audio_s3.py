@@ -8,8 +8,8 @@ import time
 import httpx
 import pytest
 
-import audio_store as storage
-import core
+from data.audio import storage
+from data.database import runtime as core
 
 
 @pytest.mark.skipif(os.getenv("TEST_S3_DOCKER") != "1", reason="Requires local Docker")

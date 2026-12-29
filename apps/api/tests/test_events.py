@@ -1,7 +1,6 @@
 """Transactional event invariants, visibility and calendar deadlines on PostgreSQL."""
 
 from datetime import UTC, datetime, timedelta
-from importlib.util import find_spec
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -10,10 +9,9 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from test_groups import household, race
 
-import core
-import draws
-import events
-from catalog import import_catalog
+from data.database import runtime as core
+from data.repositories.catalog import import_catalog
+from presentation.routers import draws, events
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -603,7 +601,6 @@ def test_removed_author_does_not_block_drawing(party):
     )
 
 
-@pytest.mark.skipif(find_spec("audio") is None, reason="Requires the M5 queue")
 def test_required_audio_tracks_pending_and_edit_invalidates_audio(party):
     clients, _, _, path = party
     host = start(party, audio_mode="required")
@@ -1140,8 +1137,8 @@ def test_name_alone_creates_a_writable_moderated_table(party):
 
 
 def test_expired_draft_report_measures_without_deleting(party, monkeypatch, tmp_path):
-    import audio_store
-    import housekeeping
+    from data.audio import storage as audio_store
+    from data.jobs import maintenance as housekeeping
 
     monkeypatch.setenv("AUDIO_DIR", str(tmp_path))
     monkeypatch.setenv("STORAGE_BACKEND", "local")

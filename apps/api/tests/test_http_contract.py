@@ -10,11 +10,12 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from test_groups import household
 
-import audio_lifecycle
-import audio_store
-import core
 import main
-from http_errors import ErrorResponse
+from data.audio import lifecycle as audio_lifecycle
+from data.audio import storage as audio_store
+from data.database import runtime as core
+from domain.services import fortunes
+from presentation.errors import ErrorResponse
 
 BASE = "/api/v1"
 
@@ -36,7 +37,7 @@ def client(monkeypatch, tmp_path):
                 ),
             )
         with TestClient(
-            main.app,
+            main.create_app(),
             headers={"Origin": core.origin, "X-CSRF-Token": csrf},
             cookies={"session": session, "csrf": csrf},
         ) as api:
@@ -136,10 +137,10 @@ def test_openapi_declares_json_results_and_shared_errors():
                     }
 
 
-def test_cloud_drain_follows_committed_queue_work_and_repair(client, monkeypatch):
+def test_cloud_drain_follows_committed_queue_work_and_repair(client):
     drain = Mock()
-    monkeypatch.setattr(main.housekeeping, "drain", drain)
-    monkeypatch.setattr(main, "cloud", True)
+    client.app.state.drain_audio = drain
+    client.app.state.cloud = True
     add_piece(client, new_event(client, "text_only"))
     drain.assert_not_called()
     path = new_event(client, "required")
@@ -163,13 +164,13 @@ def test_cloud_drain_follows_committed_queue_work_and_repair(client, monkeypatch
     drain.assert_called_once()
 
 
-def test_rolled_back_queue_work_does_not_dispatch(client, monkeypatch):
+def test_rolled_back_queue_work_does_not_dispatch(client):
     drain = Mock()
-    monkeypatch.setattr(main.housekeeping, "drain", drain)
-    monkeypatch.setattr(main, "cloud", True)
+    client.app.state.drain_audio = drain
+    client.app.state.cloud = True
     path = new_event(client, "required")
     with patch.object(
-        main.events, "changed", side_effect=OperationalError(None, None, RuntimeError())
+        fortunes, "changed", side_effect=OperationalError(None, None, RuntimeError())
     ):
         result = client.post(path + "/fortunes", json={"display_text": "Радост!"})
     assert result.status_code == 503

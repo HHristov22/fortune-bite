@@ -3,8 +3,8 @@
 from sqlalchemy import text
 from test_groups import household
 
-import core
-import events
+from data.database import runtime as core
+from presentation.routers import events
 
 
 def test_archive_pages():

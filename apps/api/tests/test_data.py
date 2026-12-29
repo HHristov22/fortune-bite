@@ -8,7 +8,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy.exc import IntegrityError
 
-import core
+from data.database import runtime as core
 from migrations.versions import (
     account_recovery,
     audio_maintenance,

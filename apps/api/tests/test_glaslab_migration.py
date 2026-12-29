@@ -3,8 +3,8 @@
 from pathlib import Path
 from uuid import uuid4
 
-import audio_queue
-import core
+from data.audio import queue as audio_queue
+from data.database import runtime as core
 from migrations.versions import glaslab
 
 

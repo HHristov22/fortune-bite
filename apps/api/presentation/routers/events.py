@@ -1,0 +1,164 @@
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request, Response
+
+from domain.entities.events import (
+    Action,
+    Collect,
+    Edit,
+    Fill,
+    Publish,
+    Revise,
+    SetWriters,
+    Write,
+)
+from domain.interfaces.events import EventLifecycle, EventReader, FortuneRepository
+from domain.services import events, fortunes
+from presentation.dependencies import DB, User
+from presentation.schemas.events import (
+    ArchivePage,
+    CatalogItem,
+    Contributions,
+    Event,
+    Filled,
+    Management,
+)
+
+router = APIRouter(tags=["events"])
+
+
+def repository(request: Request, db: DB):
+    return request.app.state.events(db)
+
+
+Lifecycle = Annotated[EventLifecycle, Depends(repository)]
+Reader = Annotated[EventReader, Depends(repository)]
+Fortunes = Annotated[FortuneRepository, Depends(repository)]
+
+
+@router.get("/groups/{g}/events", response_model=list[Event] | ArchivePage)
+def list_events(
+    g: UUID,
+    repo: Reader,
+    user: User,
+    view: Literal["current", "past"] | None = None,
+    before: UUID | None = None,
+):
+    return events.list_events(repo, g, user["id"], view, before)
+
+
+@router.get("/events/{e}/manage", response_model=Management)
+def management(e: UUID, repo: Reader, user: User):
+    return events.management(repo, e, user["id"])
+
+
+@router.put("/events/{e}/writers", response_model=Event)
+def change_writers(e: UUID, data: SetWriters, repo: Lifecycle, user: User):
+    return events.change_writers(repo, e, user["id"], data)
+
+
+@router.patch("/events/{e}", response_model=Event)
+def edit(e: UUID, data: Edit, repo: Lifecycle, user: User):
+    return events.edit(repo, e, user["id"], data)
+
+
+@router.post("/events/{e}/collect", response_model=Event)
+def collect(e: UUID, data: Collect, repo: Lifecycle, user: User):
+    return events.collect(repo, e, user["id"], data)
+
+
+@router.get("/events/{e}/contributions/me", response_model=Contributions)
+def contributions(e: UUID, repo: Reader, user: User):
+    return events.contributions(repo, e, user["id"])
+
+
+@router.post("/events/{e}/fortunes", status_code=201, response_model=Event)
+def add_fortune(e: UUID, data: Write, repo: Fortunes, user: User):
+    return fortunes.add_fortune(repo, e, user["id"], data)
+
+
+@router.post("/events/{e}/proposals/{p}/approve", response_model=Event)
+def approve(e: UUID, p: UUID, repo: Fortunes, user: User):
+    return fortunes.approve(repo, e, user["id"], p)
+
+
+@router.post("/events/{e}/proposals/{p}/reject", response_model=Event)
+def reject(e: UUID, p: UUID, repo: Fortunes, user: User):
+    return fortunes.reject(repo, e, user["id"], p)
+
+
+@router.delete("/events/{e}/proposals/{p}", response_model=Event)
+def withdraw(e: UUID, p: UUID, repo: Fortunes, user: User):
+    return fortunes.withdraw(repo, e, user["id"], p)
+
+
+@router.patch("/events/{e}/fortunes/{f}", response_model=Event)
+def update_fortune(e: UUID, f: UUID, data: Revise, repo: Fortunes, user: User):
+    return fortunes.update_fortune(repo, e, user["id"], f, data)
+
+
+@router.delete("/events/{e}/fortunes/{f}", response_model=Event)
+def remove_fortune(
+    e: UUID,
+    f: UUID,
+    repo: Fortunes,
+    user: User,
+    if_match: Annotated[str, Header(pattern=r'^(?:[0-9]{1,19}|"[0-9]{1,19}")$')],
+):
+    return fortunes.remove_fortune(repo, e, user["id"], f, int(if_match.strip('"')))
+
+
+@router.get("/events/{e}/catalog")
+def catalog(e: UUID, repo: Reader, user: User) -> list[CatalogItem]:
+    return events.catalog(repo, e, user["id"])
+
+
+@router.post("/events/{e}/fill-builtin", response_model=Filled)
+def fill(e: UUID, data: Fill, repo: Fortunes, user: User):
+    return fortunes.fill(repo, e, user["id"], data)
+
+
+@router.post(
+    "/events/{e}/prepare", response_model=Event, responses={202: {"model": Event}}
+)
+def prepare(e: UUID, data: Action, repo: Lifecycle, user: User, response: Response):
+    result = events.prepare(repo, e, user["id"], data)
+    if result["status"] == "preparing":
+        response.status_code = 202
+    return result
+
+
+@router.post("/events/{e}/text-only", response_model=Event)
+def text_only(e: UUID, data: Action, repo: Lifecycle, user: User):
+    return events.text_only(repo, e, user["id"], data)
+
+
+@router.post("/events/{e}/publish", response_model=Event)
+def publish(e: UUID, data: Publish, repo: Lifecycle, user: User):
+    return events.publish(repo, e, user["id"], data)
+
+
+@router.post("/events/{e}/close", response_model=Event)
+def close(
+    e: UUID,
+    data: Action,
+    repo: Lifecycle,
+    user: User,
+    background: BackgroundTasks,
+    request: Request,
+):
+    result = events.close_event(repo, e, user["id"], data)
+    if result["audio_mode"] == "required":
+        background.add_task(request.app.state.drain_after_close)
+    return result
+
+
+@router.delete("/events/{e}/draft", status_code=204)
+def discard_draft(
+    e: UUID,
+    repo: Lifecycle,
+    user: User,
+    if_match: Annotated[str, Header(pattern=r'^(?:[0-9]{1,19}|"[0-9]{1,19}")$')],
+):
+    return events.discard_draft(repo, e, user["id"], int(if_match.strip('"')))

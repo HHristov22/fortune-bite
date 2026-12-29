@@ -7,7 +7,7 @@
 **/*.wav
 **/*.onnx
 **/model/**
-services/**
+/services/**
 reference/**
 docs/**
 prompts/**

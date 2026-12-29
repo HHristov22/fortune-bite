@@ -9,10 +9,10 @@ import pytest
 from sqlalchemy import create_engine, text
 from test_auth import client, register_account, remove_fixture
 
-import core
-import feedback
-import mail_delivery
-from core import engine, local
+from data.database import runtime as core
+from data.database.runtime import engine, local
+from data.jobs import feedback
+from data.mail import delivery as mail_delivery
 
 path = "/api/v1/feedback"
 owner = "feedback@example.test"
@@ -83,7 +83,7 @@ def ready(ref):
 def test_pair(account, payload, subject, word):
     c, me = account
     request = data(**payload)
-    with patch("mail_delivery.deliver") as deliver:
+    with patch("data.mail.delivery.deliver") as deliver:
         res = c.post(path, json=request)
         assert res.status_code == 202, res.text
         ref = res.json()["reference"]
@@ -209,7 +209,7 @@ def test_invalid(account, monkeypatch):
     finally:
         remove_fixture(profile)
 
-    with patch("mail_delivery.deliver") as deliver:
+    with patch("data.mail.delivery.deliver") as deliver:
         for bad in ["", "bad", feedback.env["SMTP_FROM"]]:
             monkeypatch.setenv("FEEDBACK_TO_EMAIL", bad)
             assert c.post(path, json=valid).status_code == 503
@@ -231,7 +231,7 @@ def test_retry_one(account, target):
             raise smtplib.SMTPDataError(451, b"later")
         accepted.append(delivery_key)
 
-    with patch("mail_delivery.deliver", side_effect=transient):
+    with patch("data.mail.delivery.deliver", side_effect=transient):
         ref = c.post(path, json=data(message="текст")).json()["reference"]
         assert sorted(j["state"] for j in jobs(ref)) == ["pending", "sent"]
         ready(ref)
@@ -245,12 +245,12 @@ def test_retry_one(account, target):
 def test_crash_and_concurrent_retry(account):
     c, _ = account
     body = data(rating=4)
-    with patch("feedback.drain"), ThreadPoolExecutor(2) as pool:
+    with patch("data.jobs.feedback.drain"), ThreadPoolExecutor(2) as pool:
         a, b = pool.map(lambda _: c.post(path, json=body), range(2))
     assert a.status_code == b.status_code == 202 and a.json() == b.json()
     ref = a.json()["reference"]
     assert len(jobs(ref)) == 2
-    with patch("mail_delivery.deliver") as deliver, ThreadPoolExecutor(2) as pool:
+    with patch("data.mail.delivery.deliver") as deliver, ThreadPoolExecutor(2) as pool:
         list(pool.map(lambda _: feedback.drain(), range(2)))
         assert deliver.call_count == 2
         assert c.post(path, json=body).json() == a.json()
@@ -278,7 +278,7 @@ def test_new_submissions_need_only_one_connection_each(account):
             patch.object(core, "engine", small_pool),
             patch.object(feedback, "engine", small_pool),
             patch.object(feedback, "owner_address", side_effect=owner_after_lock),
-            patch("mail_delivery.deliver") as deliver,
+            patch("data.mail.delivery.deliver") as deliver,
             ThreadPoolExecutor(2) as pool,
         ):
             replies = list(
@@ -294,8 +294,8 @@ def test_new_submissions_need_only_one_connection_each(account):
 def test_outbox_write_conflict_rolls_back_quota(account):
     c, me = account
     with (
-        patch("feedback.secrets") as secrets,
-        patch("mail_delivery.deliver") as deliver,
+        patch("domain.services.feedback.secrets") as secrets,
+        patch("data.mail.delivery.deliver") as deliver,
     ):
         # A duplicate receipt number violates UNIQUE(reference, audience).
         secrets.token_hex.return_value = uuid4().hex[:12]
@@ -314,7 +314,7 @@ def test_outbox_write_conflict_rolls_back_quota(account):
 
 def test_interrupted_smtp_delivery_is_unknown_even_at_retry_limits(account):
     c, _ = account
-    with patch("feedback.drain"):
+    with patch("data.jobs.feedback.drain"):
         ref = c.post(path, json=data(rating=5)).json()["reference"]
     with engine.begin() as conn:
         conn.execute(
@@ -326,7 +326,7 @@ def test_interrupted_smtp_delivery_is_unknown_even_at_retry_limits(account):
             """),
             {"ref": ref},
         )
-    with patch("mail_delivery.deliver") as deliver:
+    with patch("data.mail.delivery.deliver") as deliver:
         feedback.drain()
         deliver.assert_not_called()
     pair = jobs(ref)
@@ -344,7 +344,7 @@ def test_timeout_and_permanent_refusal(account, caplog):
             mail_delivery.send_smtp(smtp, Mock(), kwargs["delivery_key"])
         raise smtplib.SMTPRecipientsRefused({me["email"]: (550, b"no")})
 
-    with patch("mail_delivery.deliver", side_effect=unknown) as send:
+    with patch("data.mail.delivery.deliver", side_effect=unknown) as send:
         ref = c.post(path, json=data(message="тайно съобщение")).json()["reference"]
         feedback.drain()
         assert send.call_count == 2
@@ -357,7 +357,9 @@ def test_timeout_and_permanent_refusal(account, caplog):
 
 def test_bounded_retries_and_purge(account):
     c, _ = account
-    with patch("mail_delivery.deliver", side_effect=ConnectionRefusedError) as send:
+    with patch(
+        "data.mail.delivery.deliver", side_effect=ConnectionRefusedError
+    ) as send:
         ref = c.post(path, json=data(rating=2)).json()["reference"]
         for _ in range(6):
             ready(ref)
@@ -381,7 +383,7 @@ def test_bounded_retries_and_purge(account):
 def test_same_inbox_distinct_audiences(account, monkeypatch):
     c, me = account
     monkeypatch.setenv("FEEDBACK_TO_EMAIL", me["email"])
-    with patch("mail_delivery.deliver") as deliver:
+    with patch("data.mail.delivery.deliver") as deliver:
         res = c.post(path, json=data(kind="idea", message="картичка"))
         assert res.status_code == 202
         notice, receipt = deliver.call_args_list
@@ -394,14 +396,14 @@ def test_same_inbox_distinct_audiences(account, monkeypatch):
 
 def test_scheduled_recovery_uses_protected_route(account, monkeypatch):
     c, _ = account
-    with patch("feedback.drain"):
+    with patch("data.jobs.feedback.drain"):
         ref = c.post(path, json=data(message="оценка")).json()["reference"]
     assert len(jobs(ref)) == 2
     key = uuid4().hex
     monkeypatch.setenv("AUDIO_TICK_SECRET", key)
     with (
-        patch("housekeeping.audio_tick", return_value={"failed": []}),
-        patch("mail_delivery.deliver") as deliver,
+        patch("data.jobs.maintenance.audio_tick", return_value={"failed": []}),
+        patch("data.mail.delivery.deliver") as deliver,
     ):
         assert c.get("/api/v1/maintenance/audio-tick").status_code == 403
         deliver.assert_not_called()
@@ -421,7 +423,7 @@ def test_account_scoping(account):
     other, profile = register_account()
     try:
         body = data(rating=2)
-        with patch("mail_delivery.deliver") as mail:
+        with patch("data.mail.delivery.deliver") as mail:
             assert (
                 c.post(path, json=body).json()["reference"]
                 != other.post(path, json=body).json()["reference"]
@@ -429,3 +431,17 @@ def test_account_scoping(account):
             assert mail.call_count == 4
     finally:
         remove_fixture(profile)
+
+
+@pytest.mark.parametrize("failure", ["audio", "feedback"])
+def test_scheduler_attempts_both_queues_on_failure(failure):
+    from data.jobs import maintenance
+
+    with (
+        patch.object(maintenance, "audio_tick", return_value={"failed": []}) as audio,
+        patch.object(feedback, "drain") as mail,
+    ):
+        (audio if failure == "audio" else mail).side_effect = RuntimeError()
+        assert maintenance.tick()["failed"] == [failure]
+        audio.assert_called_once_with()
+        mail.assert_called_once_with()

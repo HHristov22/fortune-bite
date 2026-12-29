@@ -1,0 +1,57 @@
+"""Session timestamps and revocation under PostgreSQL locks."""
+
+from sqlalchemy import func, text
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from data.models.accounts import LoginSession
+
+
+class SessionRepository:
+    def __init__(self, db: Session):
+        self.db = db
+
+    def add(self, uid, token, csrf):
+        # One statement fixes both timestamps, even across a DST change.
+        seen = func.statement_timestamp()
+        self.db.execute(
+            insert(LoginSession).values(
+                user_id=uid,
+                token_digest=token,
+                csrf_digest=csrf,
+                created_at=seen,
+                last_seen_at=seen,
+                expires_at=seen + text("interval '168 hours'"),
+            )
+        )
+
+    def touch(self, sid):
+        # An older request may acquire the session lock after a newer one.
+        return (
+            self.db.scalar(
+                text("""UPDATE sessions SET
+              last_seen_at=greatest(last_seen_at,statement_timestamp()),
+              expires_at=greatest(last_seen_at,statement_timestamp())+interval '168 hours'
+            WHERE id=:s AND revoked_at IS NULL AND expires_at>clock_timestamp()
+              AND last_seen_at>clock_timestamp()-interval '168 hours'
+            RETURNING last_seen_at"""),
+                {"s": sid},
+            )
+            is not None
+        )
+
+    def revoke(self, sid):
+        self.db.execute(
+            text("UPDATE sessions SET revoked_at=now() WHERE id=:id"), {"id": sid}
+        )
+
+    def revoke_all(self, uid):
+        self.db.execute(
+            text(
+                "UPDATE sessions SET revoked_at=now() WHERE user_id=:u AND revoked_at IS NULL"
+            ),
+            {"u": uid},
+        )
+
+    def lock_user(self, uid):
+        self.db.execute(text("SELECT id FROM users WHERE id=:u FOR UPDATE"), {"u": uid})

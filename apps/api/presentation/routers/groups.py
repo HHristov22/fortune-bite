@@ -1,0 +1,163 @@
+"""Authenticated table, member and invitation HTTP endpoints."""
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
+
+from domain.entities.groups import TableSettings
+from domain.services.groups import GroupService
+from presentation.dependencies import DB, User
+from presentation.inbox import inbox_events
+from presentation.schemas.groups import (
+    ArchivedGroup,
+    AudioOverview,
+    CodeInfo,
+    DrawCount,
+    EditSettings,
+    Group,
+    Incoming,
+    Issued,
+    Join,
+    Joined,
+    Member,
+    NewCode,
+    NewGroup,
+    NewTable,
+    Outgoing,
+    Recipient,
+    Removal,
+)
+
+router = APIRouter(tags=["groups"])
+
+
+def get_groups(request: Request, db: DB) -> GroupService:
+    return request.app.state.groups(db)
+
+
+Groups = Annotated[GroupService, Depends(get_groups)]
+
+
+@router.get("/groups", response_model=list[Group])
+def list_groups(service: Groups, user: User):
+    return service.groups(user["id"])
+
+
+@router.get("/groups/archived", response_model=list[ArchivedGroup])
+def archived_groups(service: Groups, user: User):
+    return service.archived(user["id"])
+
+
+@router.delete("/groups/{g}", status_code=204)
+def delete_group(g: UUID, service: Groups, user: User):
+    service.delete(g, user["id"])
+
+
+@router.get("/groups/{g}", response_model=Group)
+def get_group(g: UUID, service: Groups, user: User):
+    return service.get(g, user["id"])
+
+
+@router.get("/groups/{g}/counts", response_model=list[DrawCount])
+def draw_counts(g: UUID, service: Groups, user: User, event_id: UUID | None = None):
+    return service.counts(g, user["id"], event_id)
+
+
+@router.post("/groups", status_code=201, response_model=NewGroup)
+def create_group(data: NewTable, service: Groups, user: User):
+    return service.create(user["id"], TableSettings(**data.model_dump()))
+
+
+@router.patch("/groups/{g}", response_model=Group)
+def update_group(g: UUID, data: EditSettings, service: Groups, user: User):
+    return service.rename(g, user["id"], data.name)
+
+
+@router.post("/groups/{g}/codes", status_code=201, response_model=Issued)
+def create_code(g: UUID, service: Groups, user: User, data: NewCode | None = None):
+    return service.invitations.create_code(g, user["id"])
+
+
+@router.get("/groups/{g}/codes", response_model=list[CodeInfo])
+def list_codes(g: UUID, service: Groups, user: User):
+    return service.invitations.codes(g, user["id"])
+
+
+@router.delete("/groups/{g}/codes/{i}", status_code=204)
+def revoke_code(g: UUID, i: UUID, service: Groups, user: User):
+    service.invitations.revoke_code(g, i, user["id"])
+
+
+@router.post("/groups/join")
+def join(data: Join, service: Groups, user: User) -> Joined:
+    return Joined(group_id=service.invitations.join(user["id"], data.code))
+
+
+@router.get("/groups/{g}/members", response_model=list[Member])
+def members(g: UUID, service: Groups, user: User):
+    return service.memberships.members(g, user["id"])
+
+
+@router.delete("/groups/{g}/membership", status_code=204)
+def leave_group(g: UUID, service: Groups, user: User):
+    service.memberships.leave(g, user["id"])
+
+
+@router.patch("/groups/{g}/members/{u}", status_code=204)
+def remove_member(g: UUID, u: UUID, data: Removal, service: Groups, user: User):
+    service.memberships.remove(g, user["id"], u)
+
+
+@router.post("/groups/{g}/invitations", status_code=201, response_model=Outgoing)
+def invite(g: UUID, data: Recipient, service: Groups, user: User):
+    return service.invitations.invite(g, user["id"], data.username)
+
+
+@router.get("/invitations", response_model=list[Incoming])
+def inbox(service: Groups, user: User):
+    return service.invitations.incoming(user["id"])
+
+
+@router.get(
+    "/invitations/stream",
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "description": "Refresh the signed-in user's inbox on each sync event.",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        }
+    },
+)
+async def invitation_stream(user: User, request: Request):
+    return StreamingResponse(
+        inbox_events(str(user["id"]), request.app.state.inbox_subscription),
+        media_type="text/event-stream",
+        headers={"X-Accel-Buffering": "no", "Cache-Control": "private, no-store"},
+    )
+
+
+@router.get("/groups/{g}/invitations", response_model=list[Outgoing])
+def sent(g: UUID, service: Groups, user: User):
+    return service.invitations.outgoing(g, user["id"])
+
+
+@router.delete("/groups/{g}/invitations/{i}", status_code=204)
+def revoke_invitation(g: UUID, i: UUID, service: Groups, user: User):
+    service.invitations.revoke(g, i, user["id"])
+
+
+@router.post("/invitations/{i}/accept")
+def accept_invitation(i: UUID, service: Groups, user: User) -> Joined:
+    return Joined(group_id=service.invitations.respond(i, user["id"], accept=True))
+
+
+@router.post("/invitations/{i}/decline", status_code=204)
+def decline_invitation(i: UUID, service: Groups, user: User):
+    service.invitations.respond(i, user["id"], accept=False)
+
+
+@router.get("/groups/{g}/audio-status", response_model=AudioOverview)
+def audio_overview(g: UUID, service: Groups, user: User):
+    return service.audio_overview(g, user["id"])

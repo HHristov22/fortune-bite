@@ -7,7 +7,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certi
 WORKDIR /opt/fortune/apps/api
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project --no-cache
-COPY --chmod=0444 core.py mail_delivery.py audio_identity.py audio_lifecycle.py speech_text.py audio_queue.py audio_store.py audio_worker.py ./
+COPY config/ config/
+COPY data/ data/
+COPY domain/ domain/
+COPY --chmod=0444 audio_worker.py ./
 USER runner
 ENTRYPOINT ["/opt/fortune/apps/api/.venv/bin/python", "-m", "audio_worker"]
 CMD ["run"]

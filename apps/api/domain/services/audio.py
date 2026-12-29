@@ -1,0 +1,94 @@
+from domain.errors import ErrorKind, fail
+from domain.interfaces.audio import AudioRepository, RecordingReader
+from domain.policies.recordings import matches_fingerprint
+
+
+class AudioService:
+    def __init__(self, repo: AudioRepository, recordings: RecordingReader):
+        self.recordings = recordings
+        self.repo = repo
+
+    def voices(self):
+        voices = self.repo.voices()
+        samples = self.recordings.samples()
+        return [
+            (row["id"], row["label"], self.recordings.sample_key(row["id"]) in samples)
+            for row in voices
+        ]
+
+    def sample(self, v):
+        if not self.repo.active(v):
+            fail(
+                ErrorKind.NOT_FOUND,
+                "voice_missing",
+                "Този глас вече не е в списъка. Избери друг.",
+            )
+
+        return self.recordings.sample_key(v)
+
+    def member(self, e, u, lock=False):
+        row = self.repo.member(e, u, lock)
+        if not row:
+            fail(ErrorKind.NOT_FOUND, "event_missing", "Тази баница не е достъпна.")
+        if lock and (
+            row["status"] == "closed"
+            or (row["ends_at"] and row["ends_at"] <= self.repo.now())
+        ):
+            fail(ErrorKind.CONFLICT, "invalid_state", "Баницата вече е прибрана.")
+        return row
+
+    def schedule(self, e, u):
+        self.member(e, u, lock=True)
+        self.repo.schedule(u)
+
+    def preparation(self, e, u):
+        event = self.member(e, u)
+        items = []
+        for row in self.repo.versions(e):
+            status = row["status"] if matches_fingerprint(row) else "missing"
+            preview = status == "ready" and (
+                event["role"] == "owner" or row["author_id"] == u
+            )
+            items.append((row["fortune_id"], status, row["last_error_code"], preview))
+        return event, items
+
+    def retry(self, e, f, u):
+        event = self.member(e, u, lock=True)
+        for r in self.repo.versions(e):
+            if (
+                event["status"] in ("preparing", "ready", "scheduled", "open")
+                and r["fortune_id"] == f
+                and r["status"] == "failed"
+                and matches_fingerprint(r)
+            ):
+                self.repo.reset(r["asset_id"])
+                return
+        fail(
+            ErrorKind.CONFLICT,
+            "stale_job",
+            "Състоянието на записа се промени. Обнови страницата.",
+        )
+
+    def preview(self, e, f, u):
+        event = self.member(e, u)
+        if event["role"] != "owner" and not self.repo.authored(e, f, u):
+            fail(ErrorKind.NOT_FOUND, "audio_missing", "Няма такъв запис.")
+        return self.playback(e, f)
+
+    def mine(self, e, u, draw_id):
+        f = self.repo.received(e, u, draw_id)
+        if not f:
+            fail(ErrorKind.NOT_FOUND, "audio_missing", "Няма такъв запис.")
+        return self.playback(e, f)
+
+    def playback(self, e, f):
+        for row in self.repo.versions(e, f):
+            if (
+                row["fortune_id"] == f
+                and row["status"] == "ready"
+                and matches_fingerprint(row)
+            ):
+                if not self.repo.available(e):
+                    fail(ErrorKind.NOT_FOUND, "audio_missing", "Няма такъв запис.")
+                return row["object_key"], lambda row=row: self.repo.repair(e, row)
+        fail(ErrorKind.NOT_FOUND, "audio_missing", "Няма готов запис.")
