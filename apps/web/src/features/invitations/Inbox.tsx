@@ -1,13 +1,14 @@
+import { useChange } from "../changes";
 import { incoming, answerInvitation } from "./api";
 import { useNavigate } from "react-router-dom";
-import { useData, useAction } from "../../shared/api/client";
+import { useData } from "../../shared/api/client";
 import { Back, Feedback } from "../../shared/components/ui";
 import { date } from "../../shared/time";
 
 export function Inbox() {
   const inbox = useData(incoming);
   const nav = useNavigate();
-  const answer = useAction(answerInvitation, (r) => {
+  const answer = useChange(answerInvitation, (r) => {
     if (r) nav("/groups/" + r.group_id);
   });
   return (

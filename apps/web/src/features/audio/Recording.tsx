@@ -1,12 +1,14 @@
+import { useChange } from "../changes";
 import { retryRecording } from "./api";
 import type { components } from "../../api/generated/types";
-import { useAction } from "../../shared/api/client";
 import { Feedback } from "../../shared/components/ui";
 import { Listen } from "./Listen";
 
 type Item = components["schemas"]["Item"];
 export function Recording({ item, eventId }: { item: Item; eventId: string }) {
-  const retry = useAction(() => retryRecording(eventId, item.fortune_id));
+  const retry = useChange((_, refresh) =>
+    retryRecording(eventId, item.fortune_id, refresh),
+  );
   if (item.preview_url)
     return (
       <div className="mt-3">

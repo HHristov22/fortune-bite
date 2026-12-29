@@ -1,15 +1,15 @@
+import { useChange } from "../changes";
 import { deleteGroup, type Group } from "./api";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Trash2 } from "lucide-react";
-import { useAction } from "../../shared/api/client";
 import { Feedback, Modal } from "../../shared/components/ui";
 
 export function DeleteTable({ group }: { group: Pick<Group, "id" | "name"> }) {
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
-  const remove = useAction(
-    () => deleteGroup(group.id),
+  const remove = useChange(
+    (_, refresh) => deleteGroup(group.id, refresh),
     () => {
       setOpen(false);
       nav("/groups", { replace: true });

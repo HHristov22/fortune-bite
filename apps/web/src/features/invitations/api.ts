@@ -1,5 +1,5 @@
 import { read, write } from "../../shared/api/endpoints";
-import { refreshKeys } from "../../shared/api/refresh";
+import type { Refresh } from "../changes";
 
 export function openInboxStream() {
   return new EventSource("/api/v1" + read("/invitations/stream").path);
@@ -7,20 +7,19 @@ export function openInboxStream() {
 export const incoming = read("/invitations");
 export const outgoing = (g: string) =>
   read("/groups/{g}/invitations", { path: { g } });
-const refreshMembership = refreshKeys(incoming.path, "/groups", "/history");
 
-export function invite(g: string, username: string) {
+export function invite(g: string, username: string, refresh: Refresh) {
   return write("post", "/groups/{g}/invitations", {
     path: { g },
     body: { username },
-    refresh: refreshKeys(outgoing(g).path),
+    refresh: refresh({ kind: "invite", group: g }),
   });
 }
 
-export function revoke(g: string, i: string) {
+export function revoke(g: string, i: string, refresh: Refresh) {
   return write("delete", "/groups/{g}/invitations/{i}", {
     path: { g, i },
-    refresh: refreshKeys(outgoing(g).path),
+    refresh: refresh({ kind: "invite", group: g }),
   });
 }
 
@@ -28,27 +27,30 @@ export function issueCode(g: string) {
   return write("post", "/groups/{g}/codes", { path: { g } });
 }
 
-export function joinGroup(code: string) {
+export function joinGroup(code: string, refresh: Refresh) {
   return write("post", "/groups/join", {
     body: { code },
-    refresh: refreshMembership,
+    refresh: refresh({ kind: "join" }),
   });
 }
 
-export async function answerInvitation({
-  id: i,
-  accept,
-}: {
-  id: string;
-  accept: boolean;
-}) {
+export async function answerInvitation(
+  {
+    id: i,
+    accept,
+  }: {
+    id: string;
+    accept: boolean;
+  },
+  refresh: Refresh,
+) {
   return accept
     ? write("post", "/invitations/{i}/accept", {
         path: { i },
-        refresh: refreshMembership,
+        refresh: refresh({ kind: "join" }),
       })
     : write("post", "/invitations/{i}/decline", {
         path: { i },
-        refresh: refreshKeys(incoming.path),
+        refresh: refresh({ kind: "decline" }),
       });
 }

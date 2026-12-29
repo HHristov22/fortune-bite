@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { VoicePicker } from "../audio/VoicePicker";
-import { calendarDay, lastDay } from "../../shared/time";
+import { calendarDay } from "../../shared/time";
 import type { Management } from "../../shared/api/events";
 
-export function Deadline({ endsAt }: { endsAt?: string | null }) {
+export function Deadline() {
   return (
     <label>
       Кога ще вдигнем трапезата?
@@ -12,8 +12,9 @@ export function Deadline({ endsAt }: { endsAt?: string | null }) {
         name="ends_on"
         min={calendarDay()}
         required
-        defaultValue={endsAt ? lastDay(endsAt) : calendarDay(new Date(), 7)}
+        defaultValue={calendarDay(new Date(), 7)}
       />
+      <small>След записване датата не може да се променя.</small>
     </label>
   );
 }

@@ -1,3 +1,4 @@
+import { INVITATION_HOURS } from "../../api/generated/limits";
 import { issueCode } from "./api";
 import { lazy, Suspense, useState } from "react";
 import { Share2, QrCode } from "lucide-react";
@@ -26,7 +27,7 @@ function Issued({ code, close }: { code: string; close: () => void }) {
   return (
     <Modal title="Код за трапезата" onClose={close}>
       <div className="stack">
-        <p>Поканата е активна 24 часа.</p>
+        <p>Поканата е активна {INVITATION_HOURS} часа.</p>
         <div className="row">
           <strong className="text-xl">{code}</strong>
           <Clipboard value={code} />

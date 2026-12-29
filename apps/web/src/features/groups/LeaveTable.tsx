@@ -1,8 +1,9 @@
+import { useChange } from "../changes";
 import { groupMembers, leaveGroup } from "./api";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { LogOut } from "lucide-react";
-import { useData, useAction } from "../../shared/api/client";
+import { useData } from "../../shared/api/client";
 import { Feedback, Modal } from "../../shared/components/ui";
 
 export function LeaveTable({
@@ -18,8 +19,8 @@ export function LeaveTable({
   const [open, setOpen] = useState(false);
   const members = useData(groupMembers(groupId), undefined, host && open);
   const alone = host && members.data?.length === 1;
-  const leave = useAction(
-    () => leaveGroup(groupId),
+  const leave = useChange(
+    (_, refresh) => leaveGroup(groupId, refresh),
     () => nav("/groups", { replace: true }),
   );
   const close = () => {

@@ -1,7 +1,7 @@
 import type { components } from "../../api/generated/types";
 import { read, write } from "../../shared/api/endpoints";
 
-export const account = read("/me");
+export const account = read("/me", { anonymous: true });
 export const logout = () => write("post", "/auth/logout", {});
 export const logoutAll = () => write("post", "/auth/logout-all", {});
 export const recordActivity = () => write("post", "/auth/activity", {});
@@ -10,7 +10,7 @@ export function login(
   body: components["schemas"]["Login"],
   signal: AbortSignal,
 ) {
-  return write("post", "/auth/login", { body, signal });
+  return write("post", "/auth/login", { body, signal, anonymous: true });
 }
 
 export function startSignup(
@@ -42,7 +42,7 @@ export function recoverByKey(
   body: components["schemas"]["Recover"],
   signal: AbortSignal,
 ) {
-  return write("post", "/auth/recover", { body, signal });
+  return write("post", "/auth/recover", { body, signal, anonymous: true });
 }
 
 export function startRelease(email: string) {

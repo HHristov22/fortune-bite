@@ -1,7 +1,8 @@
+import { useAccountCache } from "../authentication/queries";
 import { editProfile, type Profile } from "./api";
 import { useState } from "react";
 import { PasswordField } from "../../shared/components/PasswordField";
-import { ApiError, client, useAction } from "../../shared/api/client";
+import { ApiError, useAction } from "../../shared/api/client";
 import { EmailRelease } from "../authentication/EmailRelease";
 import { Feedback } from "../../shared/components/ui";
 
@@ -14,6 +15,7 @@ export function Details({
   required: boolean;
   done: () => void;
 }) {
+  const account = useAccountCache();
   const [released, setReleased] = useState(false);
   const update = useAction(
     async (data: FormData) => {
@@ -27,7 +29,7 @@ export function Details({
       });
     },
     (profile) => {
-      client.setQueryData(["/me"], profile);
+      account.replace(profile);
       done();
     },
   );

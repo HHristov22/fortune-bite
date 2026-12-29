@@ -1,15 +1,16 @@
-import { useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { client, ApiError, useAction } from "../../shared/api/client";
+import { useEffect, useCallback } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ApiError, useAction } from "../../shared/api/client";
 import { useReadableData } from "../../shared/api/requestPolicy";
 import { account as profile, logout as signOut } from "./api";
 import { useActivity } from "./useActivity";
 
-function endSession() {
-  client.clear();
-  window.location.replace("/");
-}
 export function useSession() {
+  const client = useQueryClient();
+  const endSession = useCallback(() => {
+    client.clear();
+    window.location.replace("/");
+  }, [client]);
   const account = useQuery({
     queryKey: [profile.path],
     queryFn: async ({ signal }) => {
@@ -38,6 +39,6 @@ export function useSession() {
       window.removeEventListener("session-ended", endSession);
       window.removeEventListener("pageshow", restore);
     };
-  }, []);
+  }, [client, endSession]);
   return { me, logout, error, refetch, isPending };
 }

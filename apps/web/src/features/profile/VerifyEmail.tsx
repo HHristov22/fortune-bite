@@ -1,12 +1,14 @@
+import { useAccountCache } from "../authentication/queries";
 import { useCountdown } from "../../shared/hooks/useCountdown";
 import { requestChallenge, verifyAddress, type Profile } from "./api";
 import { useState } from "react";
 import { PasswordField } from "../../shared/components/PasswordField";
-import { client, useAction } from "../../shared/api/client";
+import { useAction } from "../../shared/api/client";
 import { Feedback, Modal } from "../../shared/components/ui";
 import type { components } from "../../api/generated/types";
 
 export function VerifyEmail({ me, close }: { me: Profile; close: () => void }) {
+  const account = useAccountCache();
   const [challenge, setChallenge] =
     useState<components["schemas"]["Challenge"]>();
   const [remaining, setRemaining] = useCountdown(0);
@@ -20,7 +22,7 @@ export function VerifyEmail({ me, close }: { me: Profile; close: () => void }) {
       return verifyAddress(challenge.challenge_id, code);
     },
     (profile) => {
-      client.setQueryData(["/me"], profile);
+      account.replace(profile);
       close();
     },
   );

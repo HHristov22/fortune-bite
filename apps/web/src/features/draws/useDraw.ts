@@ -1,7 +1,8 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useChange } from "../changes";
 import { myDraws, drawFortune } from "./api";
 import { useEffect, useRef, useState } from "react";
 import type { components } from "../../api/generated/types";
-import { client, useAction } from "../../shared/api/client";
 import { isTransient, useTableData } from "../../shared/api/requestPolicy";
 
 type Personal = components["schemas"]["Personal"];
@@ -39,6 +40,7 @@ function recordResult(old: Personal | undefined, result: Result) {
 // The workspace is keyed by account and the draw by event. Retain the same
 // request across retries and reloads until either endpoint confirms the result.
 export function useDraw(eventId: string, userId: string) {
+  const client = useQueryClient();
   const resource = myDraws(eventId);
   const { path } = resource;
   const me = useTableData(resource, 5000);
@@ -53,9 +55,9 @@ export function useDraw(eventId: string, userId: string) {
     };
   }, [key]);
 
-  const { mutate, data, error, isPending, reset } = useAction(
-    async (request_id: string) => {
-      const send = () => drawFortune(eventId, request_id);
+  const { mutate, data, error, isPending, reset } = useChange(
+    async (request_id: string, refresh) => {
+      const send = () => drawFortune(eventId, request_id, refresh);
       try {
         return await send();
       } catch (failure) {
@@ -84,7 +86,7 @@ export function useDraw(eventId: string, userId: string) {
     } else if (!error || isTransient(error)) return;
     storePending(key, null);
     pending.current = null;
-  }, [me.data, me.error, data, error, key, path, reset]);
+  }, [me.data, me.error, data, error, key, path, reset, client]);
 
   function draw() {
     const id = (pending.current ??= crypto.randomUUID());

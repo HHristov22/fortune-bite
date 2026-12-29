@@ -1,10 +1,11 @@
+import { useChange } from "../changes";
+import { MAX_FORTUNES } from "../../api/generated/limits";
 import { removeFortune } from "./api";
 import { usePreparation } from "../audio/usePreparation";
 import { Recording } from "../audio/Recording";
 import { AddFortunes, Editor } from "./FortuneEditor";
 import { authorLabel } from "../../shared/authorLabel";
 import { useState } from "react";
-import { useAction } from "../../shared/api/client";
 import { Feedback } from "../../shared/components/ui";
 import type { Celebration, Management, Fortune } from "../../shared/api/events";
 
@@ -12,7 +13,9 @@ function Counter({ event: e }: { event: Celebration }) {
   return (
     <div className="stack" aria-live="polite">
       <b>Добавени късмети · {e.count}</b>
-      {e.count >= 200 && <p>Баницата е пълна. В нея има 200 късмета.</p>}
+      {e.count >= MAX_FORTUNES && (
+        <p>Баницата е пълна. В нея има {MAX_FORTUNES} късмета.</p>
+      )}
     </div>
   );
 }
@@ -34,8 +37,8 @@ export function Writings({
     recordings.data?.items.map((item) => [item.fortune_id, item]),
   );
   const [edit, set] = useState<Fortune>();
-  const remove = useAction((f: Fortune) =>
-    removeFortune(e.id, f.id, f.content_version),
+  const remove = useChange((f: Fortune, refresh) =>
+    removeFortune(e.id, f.id, f.content_version, refresh),
   );
   return (
     <section className="card stack fortune-box">

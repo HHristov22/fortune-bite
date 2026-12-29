@@ -1,16 +1,18 @@
-import { changeWriters } from "./api";
+import { useQueryClient } from "@tanstack/react-query";
+import { useChange } from "../changes";
+import { changeWriters, management } from "./api";
 import { useState } from "react";
-import { client, useAction } from "../../shared/api/client";
 import type { Management } from "../../shared/api/events";
 import { Feedback, Modal } from "../../shared/components/ui";
 
 type Rules = Pick<Management, "writer_mode" | "is_owner">;
 
-export function useWriters(e: Rules) {
-  const [mode, setMode] = useState(e.writer_mode);
+export function useWriters(e: Rules, stale = false) {
+  const [selected, setMode] = useState(e.writer_mode);
+  const mode = stale ? e.writer_mode : selected;
   const rules = { writer_mode: mode };
   const field = (
-    <fieldset className="stack">
+    <fieldset className="stack" disabled={stale}>
       {e.is_owner ? (
         <label>
           Как да добавяме късмети?
@@ -34,7 +36,7 @@ export function useWriters(e: Rules) {
       </p>
     </fieldset>
   );
-  return { rules, field };
+  return { rules, field, reset: () => setMode(e.writer_mode) };
 }
 
 export function ChangeWriters({
@@ -44,15 +46,23 @@ export function ChangeWriters({
   event: Management;
   close: () => void;
 }) {
-  const { rules, field } = useWriters(e);
-  const save = useAction(
-    () =>
-      changeWriters(e.id, {
-        expected_version: e.version,
-        ...rules,
-      }),
+  const client = useQueryClient();
+  // A poll is not consent to apply an older choice to a newer version.
+  const [version, setVersion] = useState(e.version);
+  const stale = version !== e.version;
+  const { rules, field, reset } = useWriters(e, stale);
+  const save = useChange(
+    (_, refresh) =>
+      changeWriters(
+        e.id,
+        {
+          expected_version: version,
+          ...rules,
+        },
+        refresh,
+      ),
     (saved) => {
-      const queryKey = ["/events/" + e.id + "/manage"];
+      const queryKey = [management(e.id).path];
       void client.cancelQueries({ queryKey });
       client.setQueryData<Management>(queryKey, (current) =>
         current && saved.version >= current.version
@@ -69,9 +79,29 @@ export function ChangeWriters({
         {e.proposals.length > 0 && rules.writer_mode === "all" && (
           <p>Вече изпратените предложения ще изчакат решението ти.</p>
         )}
-        <Feedback error={save.error} />
+        {stale ? (
+          <>
+            <p role="alert">
+              Настройките се промениха. В момента е избрано „
+              {e.writer_mode === "review" ? "С моето одобрение" : "Свободно"}“.
+            </p>
+            <button
+              type="button"
+              disabled={save.isPending}
+              onClick={() => {
+                save.reset();
+                reset();
+                setVersion(e.version);
+              }}
+            >
+              Разбрах
+            </button>
+          </>
+        ) : (
+          <Feedback error={save.error} />
+        )}
         <button
-          disabled={save.isPending}
+          disabled={save.isPending || stale}
           onClick={() => save.mutate(undefined)}
         >
           Запази избора

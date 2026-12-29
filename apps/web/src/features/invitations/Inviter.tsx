@@ -1,7 +1,8 @@
+import { useChange } from "../changes";
 import { outgoing, invite, revoke as revokeInvitation } from "./api";
 import { useState } from "react";
 import { UserPlus } from "lucide-react";
-import { useData, useAction } from "../../shared/api/client";
+import { useData } from "../../shared/api/client";
 import { Feedback, Modal } from "../../shared/components/ui";
 import { Codes } from "./InvitationCode";
 
@@ -28,12 +29,12 @@ export function Inviter({ groupId }: { groupId: string }) {
 function InviteByName({ groupId }: { groupId: string }) {
   const list = useData(outgoing(groupId));
   const [name, setName] = useState("");
-  const send = useAction(
-    (username: string) => invite(groupId, username),
+  const send = useChange(
+    (username: string, refresh) => invite(groupId, username, refresh),
     () => setName(""),
   );
-  const revoke = useAction(
-    (id: string) => revokeInvitation(groupId, id),
+  const revoke = useChange(
+    (id: string, refresh) => revokeInvitation(groupId, id, refresh),
     () => send.reset(),
   );
   return (

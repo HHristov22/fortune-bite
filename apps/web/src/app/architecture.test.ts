@@ -36,6 +36,8 @@ test("shared code is independent and only the application composes routes", () =
       if (dependency === "shared/api/http")
         expect(file, edge).toMatch(/^shared\/api\//);
     }
+    if (file !== "main")
+      expect(source, file).not.toMatch(/\bnew\s+QueryClient\s*\(/);
     if (file !== "shared/api/http")
       expect(source, file).not.toMatch(/\bfetch\s*\(/);
   }
@@ -64,4 +66,15 @@ test("modules and features have no circular dependencies", () => {
     done.add(file);
   }
   for (const file of graph.keys()) visit(file, []);
+});
+
+test("only the entry point creates the query client and shared transport is route agnostic", () => {
+  for (const [file, source] of modules) {
+    if (file !== "main")
+      expect(source, file).not.toMatch(/\bnew\s+QueryClient\s*\(/);
+    if (file.startsWith("shared/api/"))
+      expect(source, file).not.toMatch(
+        /["'`]\/(?:auth|me|events|groups|history|invitations|voices|feedback)\b/,
+      );
+  }
 });

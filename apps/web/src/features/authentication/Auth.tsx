@@ -1,10 +1,11 @@
+import { useAccountCache } from "./queries";
 import { startSignup, completeSignup, login } from "./api";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ArrowRight, X } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ApiError, client } from "../../shared/api/client";
+import { ApiError } from "../../shared/api/client";
 import { EmailRelease } from "./EmailRelease";
 import { Feedback } from "../../shared/components/ui";
 import { CredentialsFields } from "./CredentialsFields";
@@ -25,6 +26,7 @@ export function Auth({
   signup: boolean;
   onCreated?: () => void;
 }) {
+  const account = useAccountCache();
   const {
     register,
     handleSubmit,
@@ -105,7 +107,7 @@ export function Auth({
         { identifier: data.identifier ?? "", password: data.password },
         beginRequest(),
       );
-      await client.invalidateQueries({ queryKey: ["/me"] });
+      await account.reload();
     } catch (e) {
       if (signup && e instanceof ApiError && e.status === 409 && data.email)
         setConflict(data.email);
@@ -165,7 +167,7 @@ export function Auth({
               beginRequest(),
             );
             onCreated?.();
-            await client.invalidateQueries({ queryKey: ["/me"] });
+            await account.reload();
           }}
         />
       ) : recover === "email" ? (

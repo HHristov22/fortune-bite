@@ -1,7 +1,8 @@
+import { useChange } from "../changes";
+import { MAX_FORTUNES } from "../../api/generated/limits";
 import { reviewProposal } from "./api";
 import { useState } from "react";
 import { Check, X } from "lucide-react";
-import { useAction } from "../../shared/api/client";
 import type { Management } from "../../shared/api/events";
 import { Feedback } from "../../shared/components/ui";
 
@@ -12,13 +13,13 @@ type Review = Pick<
 type Decision = { id: string; action: "approve" | "reject" | "withdraw" };
 
 export function Proposals({ event: e }: { event: Review }) {
-  const review = useAction(({ id, action }: Decision) => {
-    return reviewProposal(e.id, id, action);
+  const review = useChange(({ id, action }: Decision, refresh) => {
+    return reviewProposal(e.id, id, action, refresh);
   });
   const [expanded, setExpanded] = useState(false);
   if (!e.proposals.length) return null;
   const shown = expanded ? e.proposals : e.proposals.slice(0, 3);
-  const full = e.count >= 200;
+  const full = e.count >= MAX_FORTUNES;
   return (
     <section className="card stack">
       <h2>

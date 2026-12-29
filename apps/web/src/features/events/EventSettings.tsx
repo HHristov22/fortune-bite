@@ -1,8 +1,9 @@
-import { editEvent, closeEvent } from "./api";
+import { useChange } from "../changes";
+import { editEvent, closeEvent, resumeDraft } from "./api";
+import { Schedule } from "./EventHeading";
 import { Deadline, Reading } from "./TableFields";
 import { useState } from "react";
 import { Settings2 } from "lucide-react";
-import { useAction } from "../../shared/api/client";
 import { Feedback } from "../../shared/components/ui";
 import { ChangeWriters } from "./Writers";
 import type { Management } from "../../shared/api/events";
@@ -21,36 +22,63 @@ export function WriterPolicy({ event: e }: { event: Management }) {
 }
 
 export function EventSettings({ event: e }: { event: Management }) {
-  const save = useAction((data: FormData) =>
-    editEvent(e.id, {
-      expected_version: e.version,
-      ends_on: String(data.get("ends_on")),
-      audio_mode:
-        data.get("audio_mode") === "text_only" ? "text_only" : "required",
-      voice_id: data.has("voice_id") ? String(data.get("voice_id")) : undefined,
-    }),
+  const save = useChange((data: FormData, refresh) =>
+    editEvent(
+      e.id,
+      {
+        expected_version: e.version,
+        ends_on: data.has("ends_on") ? String(data.get("ends_on")) : undefined,
+        audio_mode: data.has("audio_mode")
+          ? data.get("audio_mode") === "text_only"
+            ? "text_only"
+            : "required"
+          : undefined,
+        voice_id: data.has("voice_id")
+          ? String(data.get("voice_id"))
+          : undefined,
+      },
+      refresh,
+    ),
   );
-  const close = useAction(() => closeEvent(e.id, e.version));
+  const undated = e.status === "draft" && !e.ends_at;
+  const resume = useChange((_, refresh) =>
+    resumeDraft(e.id, e.version, refresh),
+  );
+  const close = useChange((_, refresh) => closeEvent(e.id, e.version, refresh));
   return (
     <section className="card stack">
       <h2>Настройки на баницата</h2>
-      <form
-        key={[e.ends_at, e.voice_id, e.audio_mode].join(":")}
-        className="stack"
-        onChange={() => save.reset()}
-        onSubmit={(ev) => {
-          ev.preventDefault();
-          if (!save.isPending) save.mutate(new FormData(ev.currentTarget));
-        }}
-      >
-        <Deadline endsAt={e.ends_at} />
-        {e.count === 0 && <Reading event={e} />}
-        <Feedback
-          error={save.error}
-          success={save.isSuccess ? "Промените са запазени." : ""}
-        />
-        <button disabled={save.isPending}>Запази настройките</button>
-      </form>
+      <Schedule event={e} />
+      {(undated || e.count === 0) && (
+        <form
+          key={[e.ends_at, e.voice_id, e.audio_mode].join(":")}
+          className="stack"
+          onChange={() => save.reset()}
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            if (!save.isPending) save.mutate(new FormData(ev.currentTarget));
+          }}
+        >
+          {undated && <Deadline />}
+          {e.count === 0 && <Reading event={e} />}
+          <Feedback
+            error={save.error}
+            success={save.isSuccess ? "Промените са запазени." : ""}
+          />
+          <button disabled={save.isPending}>Запази настройките</button>
+        </form>
+      )}
+      {e.status === "draft" && e.ends_at && (
+        <>
+          <Feedback error={resume.error} />
+          <button
+            disabled={resume.isPending || save.isPending}
+            onClick={() => resume.mutate(undefined)}
+          >
+            Продължи с тази дата
+          </button>
+        </>
+      )}
       <WriterPolicy event={e} />
       <p>
         Опитаха баницата · {e.drawn_count} от {e.member_count}

@@ -1,7 +1,8 @@
+import { useAccountCache } from "../authentication/queries";
 import { changeAvatar, type Profile } from "./api";
 import { useState } from "react";
 import { Avatar, AvatarPicker } from "../../shared/components/Avatar";
-import { client, useAction } from "../../shared/api/client";
+import { useAction } from "../../shared/api/client";
 import { Clipboard, Feedback, Modal } from "../../shared/components/ui";
 import { Security } from "./Security";
 import { Details } from "./Details";
@@ -9,12 +10,13 @@ import { VerifyEmail } from "./VerifyEmail";
 import "./profile.css";
 
 export function ProfilePage({ me }: { me: Profile }) {
+  const account = useAccountCache();
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const incomplete = !me.gender || !me.email;
   const [choice, choose] = useState<number>();
   const save = useAction(changeAvatar, (profile) => {
-    client.setQueryData(["/me"], profile);
+    account.replace(profile);
     choose(undefined);
   });
 

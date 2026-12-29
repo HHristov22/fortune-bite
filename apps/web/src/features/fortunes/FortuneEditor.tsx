@@ -1,6 +1,7 @@
+import { useChange } from "../changes";
+import { MAX_FORTUNES } from "../../api/generated/limits";
 import { useState } from "react";
 import { BookOpen, Plus } from "lucide-react";
-import { useAction } from "../../shared/api/client";
 import { addFortune, editFortune } from "./api";
 import type { components } from "../../api/generated/types";
 import type { Celebration } from "../../shared/api/events";
@@ -14,7 +15,7 @@ export function AddFortunes({ event: e }: { event: Celebration }) {
   const [mode, show] = useState<"editor" | "catalog">();
   const eventId = e.id;
   const review = e.writer_mode === "review" && !e.is_owner;
-  if (!e.can_write || e.count >= 200 || e.read_only) return null;
+  if (!e.can_write || e.count >= MAX_FORTUNES || e.read_only) return null;
   return (
     <>
       <button onClick={() => show("editor")}>
@@ -35,7 +36,7 @@ export function AddFortunes({ event: e }: { event: Celebration }) {
           eventId={eventId}
           version={e.version}
           review={review}
-          capacity={200 - e.count}
+          capacity={MAX_FORTUNES - e.count}
           dismiss={() => show("editor")}
           done={() => show(undefined)}
         />
@@ -64,20 +65,29 @@ export function Editor({
     review,
     withAudio,
   );
-  const save = useAction(() => {
+  const save = useChange((_, refresh) => {
     const body = {
       display_text: display,
       expected_audio_mode: intent.withAudio ? "required" : "text_only",
     } as const;
     return item
-      ? editFortune(eventId, item.id, {
-          ...body,
-          content_version: item.content_version,
-        })
-      : addFortune(eventId, {
-          ...body,
-          expected_approval: intent.review,
-        });
+      ? editFortune(
+          eventId,
+          item.id,
+          {
+            ...body,
+            content_version: item.content_version,
+          },
+          refresh,
+        )
+      : addFortune(
+          eventId,
+          {
+            ...body,
+            expected_approval: intent.review,
+          },
+          refresh,
+        );
   }, onDone);
   return (
     <Modal

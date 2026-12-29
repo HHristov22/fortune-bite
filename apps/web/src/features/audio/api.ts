@@ -1,5 +1,5 @@
 import { read, write } from "../../shared/api/endpoints";
-import { refreshEvent } from "../../shared/api/refresh";
+import type { Refresh } from "../changes";
 
 export const voices = read("/voices");
 export const preparation = (e: string) =>
@@ -10,10 +10,10 @@ export function processAudio(e: string) {
   return write("post", "/events/{e}/process", { path: { e } });
 }
 
-export function retryRecording(e: string, f: string) {
+export function retryRecording(e: string, f: string, refresh: Refresh) {
   return write("post", "/events/{e}/fortunes/{f}/retry", {
     path: { e, f },
     body: {},
-    refresh: refreshEvent(e, "contents"),
+    refresh: refresh({ kind: "contents", event: e }),
   });
 }

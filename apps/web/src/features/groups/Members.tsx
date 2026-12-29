@@ -1,11 +1,14 @@
+import { useChange } from "../changes";
 import { groupMembers, removeMember } from "./api";
 import { Person } from "../../shared/components/Avatar";
-import { useData, useAction } from "../../shared/api/client";
+import { useData } from "../../shared/api/client";
 import { Feedback } from "../../shared/components/ui";
 
 export function Members({ groupId }: { groupId: string }) {
   const members = useData(groupMembers(groupId));
-  const remove = useAction((id: string) => removeMember(groupId, id));
+  const remove = useChange((id: string, refresh) =>
+    removeMember(groupId, id, refresh),
+  );
   return (
     <section className="card stack">
       <h2>На трапезата</h2>

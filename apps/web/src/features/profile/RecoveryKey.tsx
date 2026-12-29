@@ -1,10 +1,11 @@
+import { useAccountCache } from "../authentication/queries";
 import { issueRecoveryKey } from "./api";
 import { useState } from "react";
 import { PasswordField } from "../../shared/components/PasswordField";
-import { client } from "../../shared/api/client";
 import { Clipboard, Feedback, Modal } from "../../shared/components/ui";
 
 export function RecoveryKey({ username }: { username: string }) {
+  const account = useAccountCache();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [key, setKey] = useState("");
@@ -46,7 +47,7 @@ export function RecoveryKey({ username }: { username: string }) {
                     String(new FormData(ev.currentTarget).get("password")),
                   );
                   setKey(result.recovery_key);
-                  void client.invalidateQueries({ queryKey: ["/me"] });
+                  void account.reload();
                 } catch (err) {
                   setError(err as Error);
                 } finally {

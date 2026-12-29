@@ -1,9 +1,9 @@
+import { useChange } from "../changes";
 import { createGroup, renameGroup, type Group } from "./api";
 import { Options } from "./Defaults";
 import { Deadline, Reading } from "../events/TableFields";
 import { useWriters } from "../events/Writers";
 import { useNavigate } from "react-router-dom";
-import { useAction } from "../../shared/api/client";
 import { Back, Feedback } from "../../shared/components/ui";
 import { kinds } from "./GroupSummary";
 
@@ -13,24 +13,27 @@ export function SettingsForm({ group: g }: { group?: Group }) {
     is_owner: true,
     writer_mode: "review",
   });
-  const save = useAction(async (form: FormData) => {
+  const save = useChange(async (form: FormData, refresh) => {
     const name = String(form.get("name")).trim();
     if (g) {
-      await renameGroup(g.id, name);
+      await renameGroup(g.id, name, refresh);
       return;
     }
     const kind = form.get("kind");
     if (kind !== "family" && kind !== "friends" && kind !== "community")
       throw new Error("Избери кого ще поканиш.");
-    const created = await createGroup({
-      name,
-      kind,
-      ...rules,
-      ends_on: String(form.get("ends_on")),
-      audio_mode:
-        form.get("audio_mode") === "text_only" ? "text_only" : "required",
-      default_voice_id: String(form.get("voice_id") ?? "lora"),
-    });
+    const created = await createGroup(
+      {
+        name,
+        kind,
+        ...rules,
+        ends_on: String(form.get("ends_on")),
+        audio_mode:
+          form.get("audio_mode") === "text_only" ? "text_only" : "required",
+        default_voice_id: String(form.get("voice_id") ?? "lora"),
+      },
+      refresh,
+    );
     nav("/groups/" + created.id, { replace: true });
   });
   return (

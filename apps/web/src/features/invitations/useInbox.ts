@@ -1,10 +1,12 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { client, useData } from "../../shared/api/client";
+import { useData } from "../../shared/api/client";
 import { incoming, openInboxStream } from "./api";
 
 // An opaque SSE signal prompts a fresh, session-scoped inbox read. Fall back
 // to periodic reads when streams are unavailable. A reconnect always syncs.
 export function useInbox() {
+  const client = useQueryClient();
   const [live, setLive] = useState(false);
   const inbox = useData(incoming, live ? undefined : 20000);
   useEffect(() => {
@@ -42,6 +44,6 @@ export function useInbox() {
       window.removeEventListener("pagehide", disconnect);
       disconnect();
     };
-  }, []);
+  }, [client]);
   return inbox.data;
 }

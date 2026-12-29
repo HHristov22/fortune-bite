@@ -1,6 +1,6 @@
 import type { components } from "../../api/generated/types";
 import { read, write } from "../../shared/api/endpoints";
-import { refreshKeys } from "../../shared/api/refresh";
+import type { Refresh } from "../changes";
 
 export type Group = components["schemas"]["Group"];
 type NewTable = components["schemas"]["NewTable"];
@@ -11,50 +11,39 @@ export const group = (g: string) => read("/groups/{g}", { path: { g } });
 export const groupMembers = (g: string) =>
   read("/groups/{g}/members", { path: { g } });
 
-export function createGroup(body: NewTable) {
-  return write("post", "/groups", { body, refresh: refreshKeys(groups.path) });
+export function createGroup(body: NewTable, refresh: Refresh) {
+  return write("post", "/groups", {
+    body,
+    refresh: refresh({ kind: "create" }),
+  });
 }
 
-export function renameGroup(g: string, name: string) {
+export function renameGroup(g: string, name: string, refresh: Refresh) {
   return write("patch", "/groups/{g}", {
     path: { g },
     body: { name },
-    refresh: refreshKeys(groups.path, group(g).path, "/history"),
+    refresh: refresh({ kind: "rename", group: g }),
   });
 }
 
-export function deleteGroup(g: string) {
+export function deleteGroup(g: string, refresh: Refresh) {
   return write("delete", "/groups/{g}", {
     path: { g },
-    refresh: refreshKeys(groups.path, group(g).path, archives.path, "/history"),
+    refresh: refresh({ kind: "delete", group: g }),
   });
 }
 
-export function leaveGroup(g: string) {
+export function leaveGroup(g: string, refresh: Refresh) {
   return write("delete", "/groups/{g}/membership", {
     path: { g },
-    refresh(cache, conflict) {
-      const keys = [groups.path, group(g).path, "/history"];
-      // A member leaving in another tab may have made this owner the last member.
-      if (conflict) keys.push(groupMembers(g).path);
-      refreshKeys(...keys)(cache, conflict);
-    },
+    refresh: refresh({ kind: "leave", group: g }),
   });
 }
 
-export function removeMember(g: string, u: string) {
-  const base = group(g).path;
+export function removeMember(g: string, u: string, refresh: Refresh) {
   return write("patch", "/groups/{g}/members/{u}", {
     path: { g, u },
     body: { action: "remove" },
-    refresh(cache) {
-      void cache.invalidateQueries({
-        predicate: ({ queryKey: [key] }) =>
-          typeof key === "string" &&
-          (key === base + "/members" ||
-            key === base + "/invitations" ||
-            key.startsWith(base + "/counts?")),
-      });
-    },
+    refresh: refresh({ kind: "member", group: g }),
   });
 }

@@ -1,5 +1,6 @@
 import { write } from "../shared/api/endpoints";
-import { refreshEvent } from "../shared/api/refresh";
+import { bindRefresh } from "../features/changes";
+import { queryRules } from "./updates";
 import {
   createGroup,
   deleteGroup,
@@ -17,7 +18,9 @@ import { recordActivity } from "../features/authentication/api";
 import { changeWriters, closeEvent } from "../features/events/api";
 import { drawFortune } from "../features/draws/api";
 import { afterEach, expect, test, vi } from "vitest";
-import { client } from "../shared/api/client";
+import { QueryClient } from "@tanstack/react-query";
+const client = new QueryClient();
+const refresh = bindRefresh(client, queryRules);
 
 afterEach(() => {
   client.clear();
@@ -66,22 +69,22 @@ test.each([
   ["generate a code", () => issueCode("a"), []],
   [
     "send an invitation",
-    () => invite("a", "abc1234"),
+    () => invite("a", "abc1234", refresh),
     ["/groups/a/invitations"],
   ],
   [
     "decline an invitation",
-    () => answerInvitation({ id: "i", accept: false }),
+    () => answerInvitation({ id: "i", accept: false }, refresh),
     ["/invitations"],
   ],
   [
     "accept an invitation",
-    () => answerInvitation({ id: "i", accept: true }),
+    () => answerInvitation({ id: "i", accept: true }, refresh),
     ["/invitations", "/groups", "/history::", "/history:1:", "/history:2:"],
   ],
   [
     "delete a group",
-    () => deleteGroup("a"),
+    () => deleteGroup("a", refresh),
     [
       "/groups",
       "/groups/a",
@@ -94,13 +97,16 @@ test.each([
   [
     "create a group",
     () =>
-      createGroup({
-        name: "Дом",
-        kind: "family",
-        writer_mode: "review",
-        audio_mode: "required",
-        default_voice_id: "lora",
-      }),
+      createGroup(
+        {
+          name: "Дом",
+          kind: "family",
+          writer_mode: "review",
+          audio_mode: "required",
+          default_voice_id: "lora",
+        },
+        refresh,
+      ),
     ["/groups"],
   ],
   ["process audio", () => processAudio("1"), []],
@@ -113,7 +119,7 @@ test.each([
 
 test("draw refreshes only the relevant counts, event, table and history", async () => {
   const changed = cache();
-  await drawFortune("1", "request-id");
+  await drawFortune("1", "request-id", refresh);
   expect(changed()).toEqual(
     [
       "/events/1/manage",
@@ -133,7 +139,7 @@ test("draw refreshes only the relevant counts, event, table and history", async 
 test("version conflict refreshes the editor without refreshing other events or the inbox", async () => {
   const changed = cache(409);
   await expect(
-    changeWriters("1", { expected_version: 1, writer_mode: "review" }),
+    changeWriters("1", { expected_version: 1, writer_mode: "review" }, refresh),
   ).rejects.toMatchObject({
     status: 409,
   });
@@ -146,7 +152,7 @@ test("version conflict refreshes the editor without refreshing other events or t
 
 test("removing a guest refreshes the member list, revoked invites and portion counts for that table only", async () => {
   const changed = cache();
-  await removeMember("a", "user");
+  await removeMember("a", "user", refresh);
   expect(changed()).toEqual([
     "/groups/a/counts?event_id=1",
     "/groups/a/invitations",
@@ -158,11 +164,15 @@ test("a guest catalog suggestion refreshes the same table and its picker", async
   const changed = cache();
   client.setQueryData(["/events/1/catalog"], []);
   client.setQueryData(["/events/2/catalog"], []);
-  await fillFromCatalog("1", {
-    expected_approval: true,
-    builtin_ids: ["a"],
-    expected_version: 1,
-  });
+  await fillFromCatalog(
+    "1",
+    {
+      expected_approval: true,
+      builtin_ids: ["a"],
+      expected_version: 1,
+    },
+    refresh,
+  );
   expect(changed()).toContain("/events/1/catalog");
   expect(changed()).toContain("/events/1/manage");
   expect(changed()).not.toContain("/events/2/catalog");
@@ -170,7 +180,7 @@ test("a guest catalog suggestion refreshes the same table and its picker", async
 
 test("a failed request unrelated to a version conflict does not trigger a retry storm", async () => {
   const changed = cache(429);
-  await expect(drawFortune("1", "request-id")).rejects.toMatchObject({
+  await expect(drawFortune("1", "request-id", refresh)).rejects.toMatchObject({
     status: 429,
   });
   expect(changed()).toEqual([]);
@@ -186,12 +196,12 @@ test.each(["publish", "close"])(
         pages: [],
       });
     }
-    if (action === "close") await closeEvent("1", 1);
+    if (action === "close") await closeEvent("1", 1, refresh);
     else
       await write("post", "/events/{e}/publish", {
         path: { e: "1" },
         body: { expected_version: 1, mode: "now" },
-        refresh: refreshEvent("1", "settings"),
+        refresh: refresh({ event: "1", kind: "settings" }),
       });
     expect(changed().filter((key) => key.includes("?view="))).toEqual(
       action === "close"
@@ -203,7 +213,7 @@ test.each(["publish", "close"])(
 
 test("a conflicting leave reloads membership before another attempt", async () => {
   const changed = cache(409);
-  await expect(leaveGroup("a")).rejects.toMatchObject({ status: 409 });
+  await expect(leaveGroup("a", refresh)).rejects.toMatchObject({ status: 409 });
   expect(changed()).toContain("/groups/a/members");
   expect(changed()).not.toContain("/groups/b");
 });
@@ -213,7 +223,7 @@ test("fortune removal binds the event and version to the request and refreshes t
   client.setQueryData(["/events/1/catalog"], []);
   const fetch = vi.fn(async () => new Response(null, { status: 204 }));
   vi.stubGlobal("fetch", fetch);
-  await removeFortune("1", "f", 7);
+  await removeFortune("1", "f", 7, refresh);
   expect(fetch).toHaveBeenCalledWith(
     "/api/v1/events/1/fortunes/f",
     expect.objectContaining({ method: "DELETE", headers: expect.any(Headers) }),

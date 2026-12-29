@@ -1,7 +1,7 @@
+import { useAccountCache } from "./queries";
 import { recoverByKey } from "./api";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { client } from "../../shared/api/client";
 import { PasswordField } from "../../shared/components/PasswordField";
 import { Feedback } from "../../shared/components/ui";
 import { emailInput } from "./schema";
@@ -15,6 +15,7 @@ export function KeyRecovery({
   back: () => void;
   byEmail: () => void;
 }) {
+  const account = useAccountCache();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error>();
   const nav = useNavigate();
@@ -39,7 +40,7 @@ export function KeyRecovery({
             },
             controller.current.signal,
           );
-          await client.invalidateQueries({ queryKey: ["/me"] });
+          await account.reload();
           nav("/groups", { replace: true });
         } catch (err) {
           setError(err as Error);

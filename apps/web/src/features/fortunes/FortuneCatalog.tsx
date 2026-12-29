@@ -1,7 +1,8 @@
+import { useChange } from "../changes";
 import { catalog as eventCatalog, fillFromCatalog } from "./api";
 import { useRef, useState } from "react";
 import { Search } from "lucide-react";
-import { useAction, useData } from "../../shared/api/client";
+import { useData } from "../../shared/api/client";
 import { Feedback, Modal } from "../../shared/components/ui";
 import { useFortuneIntent } from "./useFortuneIntent";
 
@@ -35,13 +36,17 @@ export function FortuneCatalog({
     .map((item) => item.id);
   const full = ids.length >= capacity;
   const { intent, changed, confirmChange } = useFortuneIntent(review);
-  const save = useAction(
-    () =>
-      fillFromCatalog(eventId, {
-        expected_version: version,
-        expected_approval: intent.review,
-        builtin_ids: ids,
-      }),
+  const save = useChange(
+    (_, refresh) =>
+      fillFromCatalog(
+        eventId,
+        {
+          expected_version: version,
+          expected_approval: intent.review,
+          builtin_ids: ids,
+        },
+        refresh,
+      ),
     done,
   );
   function toggle(id: string, checked: boolean) {

@@ -1,9 +1,11 @@
 import type { components } from "../../api/generated/types";
 import { read, write } from "../../shared/api/endpoints";
-import { refreshEvent } from "../../shared/api/refresh";
+import type { Refresh } from "../changes";
 
-export const management = (e: string) =>
-  read("/events/{e}/manage", { path: { e } });
+export const management = (e: string) => ({
+  ...read("/events/{e}/manage", { path: { e } }),
+  stopPolling: (event: components["schemas"]["Management"]) => event.read_only,
+});
 export const archivedFortunes = (e: string) =>
   read("/events/{e}/archive", { path: { e } });
 export const countsFor = (g: string, event_id: string) =>
@@ -45,26 +47,47 @@ export function pastEvents(g: string, before?: string) {
 export function changeWriters(
   e: string,
   body: components["schemas"]["SetWriters"],
+  refresh: Refresh,
 ) {
   return write("put", "/events/{e}/writers", {
     path: { e },
     body,
-    refresh: refreshEvent(e, "writers"),
+    refresh: refresh({ kind: "writers", event: e }),
   });
 }
 
-export function editEvent(e: string, body: components["schemas"]["Edit"]) {
+export function editEvent(
+  e: string,
+  body: components["schemas"]["Edit"],
+  refresh: Refresh,
+) {
   return write("patch", "/events/{e}", {
     path: { e },
     body,
-    refresh: refreshEvent(e, "settings"),
+    refresh: refresh({ kind: "settings", event: e }),
   });
 }
 
-export function closeEvent(e: string, expected_version: number) {
+export function closeEvent(
+  e: string,
+  expected_version: number,
+  refresh: Refresh,
+) {
   return write("post", "/events/{e}/close", {
     path: { e },
     body: { expected_version },
-    refresh: refreshEvent(e, "close"),
+    refresh: refresh({ kind: "close", event: e }),
+  });
+}
+
+export function resumeDraft(
+  e: string,
+  expected_version: number,
+  refresh: Refresh,
+) {
+  return write("post", "/events/{e}/collect", {
+    path: { e },
+    body: { expected_version, confirm: false, draft: false },
+    refresh: refresh({ kind: "settings", event: e }),
   });
 }

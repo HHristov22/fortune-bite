@@ -1,8 +1,8 @@
+import { useAccountCache } from "./queries";
 import { useCountdown } from "../../shared/hooks/useCountdown";
 import { startReset, verifyReset } from "./api";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { client } from "../../shared/api/client";
 import { PasswordField } from "../../shared/components/PasswordField";
 import { Feedback } from "../../shared/components/ui";
 import { emailInput, type Challenge } from "./schema";
@@ -16,6 +16,7 @@ export function Recovery({
   initial?: string;
   byKey: () => void;
 }) {
+  const account = useAccountCache();
   const [address, setAddress] = useState(() => emailInput(initial));
   const [challenge, setChallenge] = useState<Challenge>();
   const [busy, setBusy] = useState(false);
@@ -47,7 +48,7 @@ export function Recovery({
           },
           controller.signal,
         );
-        await client.invalidateQueries({ queryKey: ["/me"] });
+        await account.reload();
         nav("/groups", { replace: true });
       }
     } catch (e) {

@@ -61,19 +61,25 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
   const reader = page.getByLabel("Кой ще прочете късметите?");
   await link(page, "Управление").click();
   await expect(button(page, "С моето одобрение")).toBeVisible();
-  const nextDate = new Date(Date.now() + 3 * 86400000)
-    .toISOString()
-    .slice(0, 10);
-  await deadline.fill(nextDate);
+  const lastDay = new Date(writes[0].postDataJSON().ends_on).toLocaleDateString(
+    "bg-BG",
+    { dateStyle: "long", timeZone: "UTC" },
+  );
+  await expect(deadline).toHaveCount(0);
+  const schedule = page.getByText("До " + lastDay + " включително");
+  await expect(schedule).toBeVisible();
   await reader.selectOption("yavor");
   const saved = page.waitForResponse(
     (r) =>
       r.request().method() === "PATCH" && /\/events\/[a-f0-9-]+$/.test(r.url()),
   );
   await button(page, "Запази настройките").click();
-  expect((await saved).ok()).toBe(true);
+  const response = await saved;
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON()).not.toHaveProperty("ends_on");
   await page.reload();
-  await expect(deadline).toHaveValue(nextDate);
+  await expect(deadline).toHaveCount(0);
+  await expect(schedule).toBeVisible();
   await expect(reader).toHaveValue("yavor");
   await expect(reader.getByRole("option")).toHaveText(["Лора", "Явор"]);
   await link(page, "Към трапезата").click();
@@ -91,7 +97,8 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
   );
   await expect(page.getByText("Баницата е на трапезата!")).toBeVisible();
   await link(page, "Управление").click();
-  await expect(deadline).toHaveValue(nextDate);
+  await expect(deadline).toHaveCount(0);
+  await expect(schedule).toBeVisible();
   await expect(reader).toHaveCount(0);
   await expect(button(page, "Прибери баницата")).toBeVisible();
   await link(page, "Към трапезата").click();
@@ -166,7 +173,7 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
   await expect(counts.getByRole("cell")).toHaveText(["0"]);
 });
 
-test("an unavailable current voice does not prevent a deadline-only change", async ({
+test("an unavailable current voice is retained without resending the deadline", async ({
   page,
 }) => {
   await account(page, ["Яна", "Кирилова", "Николова"]);
@@ -184,10 +191,12 @@ test("an unavailable current voice does not prevent a deadline-only change", asy
   );
   await link(page, "Управление").click();
   await expect(
-    page.getByText(/Текущият глас вече не е достъпен/),
+    page.getByText(
+      "Текущият глас вече не е достъпен. Можеш да го запазиш или да избереш друг глас.",
+      { exact: true },
+    ),
   ).toBeVisible();
-  const next = new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10);
-  await page.getByLabel("Кога ще вдигнем трапезата?").fill(next);
+  await expect(page.locator("[name=ends_on]")).toHaveCount(0);
   const updated = page.waitForResponse(
     (r) =>
       r.request().method() === "PATCH" && /\/events\/[a-f0-9-]+$/.test(r.url()),
@@ -198,5 +207,6 @@ test("an unavailable current voice does not prevent a deadline-only change", asy
   expect(response.request().postDataJSON()).not.toHaveProperty("voice_id");
   expect((await response.json()).voice_id).toBe("lora");
   await page.reload();
-  await expect(page.getByLabel("Кога ще вдигнем трапезата?")).toHaveValue(next);
+  expect(response.request().postDataJSON()).not.toHaveProperty("ends_on");
+  await expect(page.getByText(/^До .* включително$/)).toBeVisible();
 });
