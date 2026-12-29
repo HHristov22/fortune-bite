@@ -1,33 +1,21 @@
 #!/bin/sh
-# Exercise a real PostgreSQL outage without stopping the application's database.
+# Only this disposable container may be migrated, pruned or stopped.
 set -eu
 cd "$(dirname "$0")/../apps/api"
-export POSTGRES_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-export POSTGRES_HOST=127.0.0.1 POSTGRES_USER=postgres POSTGRES_DB=postgres
-cid=$(docker run --rm -d -e POSTGRES_PASSWORD -p 127.0.0.1::5432 postgres:17)
+unset VERCEL VERCEL_ENV DATABASE_URL DATABASE_URL_UNPOOLED
+export PYTHON_DOTENV_DISABLED=1 APP_ENV=development APP_ORIGIN=http://localhost:5189
+export POSTGRES_HOST=127.0.0.1 POSTGRES_USER=postgres
+name="fb_outage_$$"
+POSTGRES_PASSWORD=$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')
+export POSTGRES_PASSWORD POSTGRES_DB="$name"
+cid=$(docker run --rm -d -e POSTGRES_PASSWORD -e POSTGRES_DB -p 127.0.0.1::5432 postgres:17)
 trap 'docker stop "$cid" >/dev/null 2>&1 || true' EXIT
-export POSTGRES_PORT=$(docker port "$cid" 5432/tcp | cut -d: -f2)
-export APP_ENV=development
 for attempt in $(seq 1 30); do
-    docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null && break
+    if docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres -d "$name" >/dev/null; then
+        uv run --locked --no-env-file python -I ../../scripts/outage_check.py "$cid" "$name"
+        exit 0
+    fi
     sleep 1
 done
-uv run alembic upgrade head
-uv run alembic upgrade head
-uv run python - "$cid" <<'PY'
-import subprocess
-import sys
-import time
-from fastapi.testclient import TestClient
-from main import app
-from data.jobs.maintenance import prune
-
-with TestClient(app) as c:
-    prune()
-    assert c.get("/api/v1/ready").status_code == 200
-    subprocess.run(["docker","stop",sys.argv[1]],check=True,stdout=subprocess.DEVNULL)
-    start=time.monotonic()
-    assert c.get("/api/v1/health").status_code == 200
-    assert c.get("/api/v1/ready").status_code == 503
-    print("Offline health=200, ready=503, elapsed ms",round((time.monotonic()-start)*1000))
-PY
+echo "Temporary PostgreSQL did not become ready" >&2
+exit 1
