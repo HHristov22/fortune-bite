@@ -48,6 +48,7 @@ jobs:
         run: |
           npm ci
           npm run check
+          ../../scripts/check_sdk.sh
           npm test
           npm run build
           python3 ../../scripts/check_bundle.py
