@@ -412,7 +412,8 @@ def test_delete_preserves_only_received_text_and_retires_audio(family):
     assert guest.get("/history").json()[0]["audio_url"]
     assert owner.delete("/groups/" + group["id"]).status_code == 204
     [memory] = guest.get("/history").json()
-    assert memory["title"] == group["name"]
+    # Membership is gone and the last title may postdate the recipient's access.
+    assert memory["title"] == memory["group_name"] == "Трапеза"
     assert memory["display_text"] == "Успех"
     assert memory["author_name"] == "Тест Потребител"
     assert not memory["accessible"] and memory["audio_url"] is None
@@ -561,10 +562,9 @@ def test_active_group_counts_and_reentry(family, depart):
         outsider.post("/invitations/" + invitation["id"] + "/accept").status_code == 409
     )
     assert member.get(path).status_code == 404
-    with core.engine.begin() as conn:
-        conn.execute(text("UPDATE groups SET name='Нов кръг' WHERE id=:g"), params)
+    assert owner.patch(path, json={"name": "Нов кръг"}).is_success
     history = member.get("/history").json()
-    assert history[0]["group_name"] == "Трапеза"
+    assert history[0]["title"] == history[0]["group_name"] == "Трапеза"
     assert len(history) == 1 and history[0]["display_text"] == "Успех"
     assert not history[0]["accessible"] and history[0]["audio_url"] is None
     assert member.get(scoped).status_code == 404
@@ -573,7 +573,9 @@ def test_active_group_counts_and_reentry(family, depart):
     code = owner.post(path + "/codes", json={}).json()["code"]
     assert member.post("/groups/join", json={"code": code}).is_success
     assert member.get(path).json()["role"] == "member"
-    assert member.get("/history").json()[0]["group_name"] == "Нов кръг"
+    [visible] = member.get("/history").json()
+    assert visible["title"] == visible["group_name"] == "Нов кръг"
+    assert visible["accessible"]
     assert outsider.get("/invitations").json() == []
     assert sorted(r["draw_count"] for r in member.get(scoped).json()) == [0, 0, 1]
     with core.engine.connect() as conn:

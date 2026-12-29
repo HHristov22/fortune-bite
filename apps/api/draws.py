@@ -120,29 +120,29 @@ def history(
     draw: UUID | None = None,
     limit: int = Query(40, ge=1, le=100),
 ) -> list[History]:
-    # An operational draw is optional. Only link back while access still exists.
+    # Live and archived titles are shared, not snapshots from the day of a draw.
+    # Both may contain a rename that happened after the recipient left.
     return (
         db.execute(
             text("""
     SELECT p.draw_id,p.event_id,coalesce(f.display_text,p.archived_text) AS display_text,
       p.source,p.drawn_at,a.first_name || ' ' || a.last_name AS author_name,
-      coalesce(e.title,o.title) AS title,
-      coalesce(CASE WHEN m.user_id IS NOT NULL THEN g.name END,
-               o.legacy_group_name,'Трапеза') AS group_name,
-      (g.archived_at IS NULL AND m.user_id IS NOT NULL AND d.id IS NOT NULL
+      CASE WHEN m.user_id IS NOT NULL THEN coalesce(e.title,o.title) ELSE 'Трапеза' END AS title,
+      CASE WHEN m.user_id IS NOT NULL THEN g.name ELSE 'Трапеза' END AS group_name,
+      (m.user_id IS NOT NULL AND d.id IS NOT NULL
        AND coalesce(e.purge_after,e.ends_at+interval '2160 hours','infinity')>clock_timestamp()) AS accessible,
-      CASE WHEN g.archived_at IS NULL AND m.user_id IS NOT NULL AND d.id IS NOT NULL
+      CASE WHEN m.user_id IS NOT NULL AND d.id IS NOT NULL
         AND e.audio_mode='required' AND e.status IN ('open','scheduled') AND e.ends_at>clock_timestamp()
         THEN '/api/v1/events/' || e.id || '/me/audio?draw_id=' || d.id END AS audio_url,
       CASE WHEN e.status IN ('open','scheduled') AND e.audio_mode='required' AND e.ends_at>clock_timestamp()
-        AND m.user_id IS NOT NULL AND g.archived_at IS NULL THEN e.ends_at END AS available_until
+        AND m.user_id IS NOT NULL THEN e.ends_at END AS available_until
     FROM personal_fortunes p
     LEFT JOIN fortunes f ON f.event_id=p.event_id AND f.id=p.fortune_id
     LEFT JOIN archived_occasions o ON o.id=p.archive_id
     LEFT JOIN users a ON a.id=p.author_id AND a.disabled_at IS NULL
     LEFT JOIN draws d ON d.id=p.draw_id AND d.user_id=p.recipient_id AND d.hidden_at IS NULL
     LEFT JOIN events e ON e.id=f.event_id
-    LEFT JOIN groups g ON g.id=coalesce(e.group_id,o.group_id)
+    LEFT JOIN groups g ON g.id=coalesce(e.group_id,o.group_id) AND g.archived_at IS NULL
     LEFT JOIN memberships m ON m.group_id=g.id AND m.user_id=p.recipient_id AND m.status='active'
     WHERE p.recipient_id=:u AND (CAST(:event AS uuid) IS NULL OR p.event_id=:event)
       AND (CAST(:draw AS uuid) IS NULL OR p.draw_id=:draw)

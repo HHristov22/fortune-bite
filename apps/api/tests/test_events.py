@@ -107,6 +107,31 @@ def remove_member(party, actor):
     assert result.status_code == 204
 
 
+@pytest.mark.parametrize("removed", [True, False])
+def test_rename_after_departure_stays_private_even_after_deletion(party, removed):
+    clients, _, group, path = party
+    host, former = start(party), clients["guest"]
+    check(write(host, path, "Успех!"), 201)
+    draw = check(former.post(path + "/draw", json={}), 201)
+    if removed:
+        remove_member(party, "guest")
+    else:
+        assert former.delete(group + "/membership").status_code == 204
+    check(host.patch(group, json={"name": "Новото име"}))
+
+    def assert_private():
+        [result] = check(former.get("/history"))
+        assert result["title"] == result["group_name"] == "Трапеза"
+        assert not result["accessible"] and result["audio_url"] is None
+        assert result["draw_id"] == draw["draw_id"]
+        assert result["display_text"] == draw["display_text"]
+        assert result["author_name"] == draw["author_name"]
+
+    assert_private()
+    assert host.delete(group).status_code == 204
+    assert_private()
+
+
 def test_mixed_and_visibility(party):
     clients, ids, group, path = party
     host, member, friend = clients["maria"], clients["hristo"], clients["yana"]
