@@ -4,6 +4,7 @@ import argparse
 import json
 import time
 from contextlib import contextmanager
+from typing import TypedDict
 
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import text
@@ -11,6 +12,7 @@ from sqlalchemy import text
 from data.audio.lifecycle import flush_retired
 from data.database.runtime import engine
 from data.jobs import audio as worker
+from data.projections import project
 from domain.policies.sessions import IDLE_SECONDS
 
 EXPIRY = {
@@ -30,13 +32,32 @@ EXPIRED_DRAFT = (
 )
 
 
-def measure_drafts():
+class DraftCounts(TypedDict):
+    drafts: int
+    undated_drafts: int
+    oldest_undated_days: int
+    fortunes: int
+    proposals: int
+    text_bytes: int
+    proposal_bytes: int
+    undated_text_bytes: int
+
+
+class DraftReport(DraftCounts):
+    recordings: int
+    measured_audio_bytes: int
+    missing: int
+    unavailable: int
+
+
+def measure_drafts() -> DraftReport:
     """On-demand measurement. Never fetch MP3 bodies or keep a DB lock during S3 calls."""
     with engine.connect() as conn:
         conn.exec_driver_sql(
             "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
         )
-        stats = dict(
+        counts = project(
+            DraftCounts,
             conn.execute(
                 text(f"""
             WITH candidates AS (
@@ -61,7 +82,7 @@ def measure_drafts():
             FROM sizes""")
             )
             .mappings()
-            .one()
+            .one(),
         )
         keys = conn.scalars(
             text(f"""
@@ -69,7 +90,9 @@ def measure_drafts():
             JOIN (SELECT id FROM events WHERE {EXPIRED_DRAFT}) e ON e.id=a.event_id
             WHERE a.object_key IS NOT NULL""")
         ).all()
-    stats.update(recordings=len(keys), measured_audio_bytes=0, missing=0, unavailable=0)
+    stats = DraftReport(
+        **counts, recordings=len(keys), measured_audio_bytes=0, missing=0, unavailable=0
+    )
     for key in keys:
         try:
             stats["measured_audio_bytes"] += worker.store.size(key)
@@ -80,7 +103,21 @@ def measure_drafts():
     return stats
 
 
-def report():
+class RetentionReport(TypedDict):
+    rate_limits: int
+    otp_challenges: int
+    sessions: int
+    invites: int
+    personal_invites: int
+    audit_log: int
+    jobs: int
+    audio_assets: int
+    events: int
+    retired_objects: int
+    expired_unpublished: int
+
+
+def report() -> RetentionReport:
     with engine.connect() as conn:
         counts = {
             name: conn.scalar(text(f"select count(*) from {name} where {where}"))
@@ -94,7 +131,7 @@ def report():
         counts["expired_unpublished"] = conn.scalar(
             text(f"select count(*) from events where {EXPIRED_DRAFT}")
         )
-        return counts
+        return project(RetentionReport, counts)
 
 
 def prune():
@@ -150,7 +187,7 @@ def scan(*, resume_only=False):
             worker.cleanup(resume_only=resume_only)
 
 
-def queue_metrics():
+def queue_metrics() -> worker.QueueMetrics:
     return worker.queue_metrics()
 
 

@@ -1,9 +1,17 @@
 """Challenge expiry, lookup and one-time consumption in PostgreSQL."""
 
+from typing import TypedDict
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+
+from data.projections import optional_scalar, project_optional
+
+
+class _PendingChallenge(TypedDict):
+    code_digest: bytes
+    release_binding: bytes | None
 
 
 class ChallengeRepository:
@@ -45,26 +53,33 @@ class ChallengeRepository:
         )
 
     def account_id(self, cid: UUID) -> UUID | None:
-        return self.db.scalar(
+        uid = self.db.scalar(
             text("SELECT reset_user_id FROM otp_challenges WHERE id=:id"),
             {"id": cid},
         )
+        return optional_scalar(UUID, uid)
 
     def pending(self, cid: UUID, uid: UUID) -> tuple[bytes, bytes | None] | None:
-        row = self.db.execute(
-            text("""SELECT code_digest,release_binding FROM otp_challenges WHERE id=:id AND reset_user_id=:uid
+        row = (
+            self.db.execute(
+                text("""SELECT code_digest,release_binding FROM otp_challenges WHERE id=:id AND reset_user_id=:uid
             AND revoked_at IS NULL AND consumed_at IS NULL AND attempts<5 AND expires_at>clock_timestamp() FOR UPDATE"""),
-            {"id": cid, "uid": uid},
-        ).first()
-        return (row.code_digest, row.release_binding) if row else None
+                {"id": cid, "uid": uid},
+            )
+            .mappings()
+            .first()
+        )
+        pending = project_optional(_PendingChallenge, row)
+        return (pending["code_digest"], pending["release_binding"]) if pending else None
 
     def pending_signup(self, cid: UUID, binding: bytes) -> bytes | None:
-        return self.db.scalar(
+        digest = self.db.scalar(
             text("""SELECT code_digest FROM otp_challenges
             WHERE id=:id AND signup_binding=:binding AND revoked_at IS NULL AND consumed_at IS NULL
               AND attempts<5 AND expires_at>clock_timestamp() FOR UPDATE"""),
             {"id": cid, "binding": binding},
         )
+        return optional_scalar(bytes, digest)
 
     def increment_attempts(self, cid: UUID) -> None:
         self.db.execute(

@@ -1,5 +1,6 @@
 from fastapi import APIRouter, BackgroundTasks, Request
 
+from domain.services.feedback import FeedbackService
 from presentation.dependencies import DB, User
 from presentation.schemas.feedback import FeedbackInput, Receipt
 
@@ -27,7 +28,8 @@ def submit(
     background: BackgroundTasks,
     request: Request,
 ) -> Receipt:
-    reference, key = request.app.state.feedback(db).submit(user, data.to_domain())
+    service: FeedbackService = request.app.state.feedback(db)
+    reference, key = service.submit(user, data.to_domain())
     if key is not None:
         # The request commits before the scheduled wakeup.
         background.add_task(request.app.state.deliver_feedback, key)

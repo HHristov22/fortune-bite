@@ -8,9 +8,10 @@ from pydantic import ValidationError
 
 from data.jobs import feedback
 from data.mail.delivery import IDEMPOTENT_BACKENDS
+from data.projections import ProjectionError
 from data.repositories.feedback import PostgresFeedbackOutbox
 from domain.entities.feedback import Feedback
-from domain.interfaces.feedback import FeedbackOutbox
+from domain.interfaces.feedback import FeedbackOutbox, Submission
 from domain.policies.delivery import prior_outcome
 from presentation.schemas.feedback import FeedbackInput
 
@@ -48,6 +49,18 @@ def test_conversion_preserves_the_original_receipt_text():
     }
     request = FeedbackInput.model_validate(body)
     assert request.to_domain().message == request.message == "\x1cИдея\x1f"
+
+
+def test_receipt_columns_are_identified_by_name_and_missing_fields_are_rejected():
+    db = Mock()
+    result = db.execute.return_value.mappings.return_value
+    result.first.return_value = {"reference": "FB-123", "fingerprint": b"private"}
+    outbox = PostgresFeedbackOutbox(db)
+    assert outbox.previous(b"key") == Submission(b"private", "FB-123")
+    result.first.return_value = {"reference": "FB-123", "renamed": b"private"}
+    with pytest.raises(ProjectionError) as exc:
+        outbox.previous(b"key")
+    assert "private" not in str(exc.value) and "FB-123" not in str(exc.value)
 
 
 def test_outbox_accepts_protocol_keywords(monkeypatch):

@@ -5,7 +5,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi<1",
     "uvicorn",
-    "pydantic>=2.10,<3",
+    "pydantic>=2.12,<3",
     "sqlalchemy>=2,<3",
     "alembic",
     "psycopg[binary]>=3.2,<4",
@@ -39,6 +39,16 @@ warn_redundant_casts = true
 [[tool.mypy.overrides]]
 module = ["boto3.*", "botocore.*", "imageio_ffmpeg.*"]
 follow_untyped_imports = true
+
+[[tool.mypy.overrides]]
+module = [
+    "domain.*",
+    "data.projections", "data.repositories.*", "data.audio.queue", "data.audio.jobs", "data.models.feedback",
+]
+disallow_untyped_defs = true
+disallow_untyped_calls = true
+disallow_any_generics = true
+warn_return_any = true
 
 [tool.ruff]
 target-version = "py312"

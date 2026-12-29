@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 
 from config.settings import env, local, prefix
-from domain.identity import IssuedCode, SessionGrant, SignupDetails
+from domain.identity import IssuedCode, SessionGrant, SessionUser, SignupDetails
 from domain.policies.sessions import IDLE_SECONDS
 from domain.services.auth import AuthService
 from presentation.dependencies import DB, User
@@ -47,7 +47,7 @@ def ip(request: Request) -> str:
 
 
 def previous(request: Request) -> UUID | None:
-    user = request.state.user
+    user: SessionUser | None = request.state.user
     return user["session_id"] if user else None
 
 

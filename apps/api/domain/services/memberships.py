@@ -1,7 +1,9 @@
 """Membership changes preserve private results and leave one active owner."""
 
+from collections.abc import Sequence
 from uuid import UUID
 
+from domain.entities import group_views as views
 from domain.interfaces.groups import MembershipReader, MembershipRepository
 from domain.policies.group_access import forbidden
 
@@ -10,7 +12,7 @@ class MembershipQueries:
     def __init__(self, repo: MembershipReader):
         self.repo = repo
 
-    def members(self, g: UUID, actor: UUID):
+    def members(self, g: UUID, actor: UUID) -> Sequence[views.Member]:
         self.repo.membership(g, actor)
         return self.repo.members(g)
 

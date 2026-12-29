@@ -1,15 +1,27 @@
 """Transaction-scoped capabilities used by event queries and commands."""
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Protocol
 from uuid import UUID
 
+from domain.entities.event_views import (
+    CatalogChoice,
+    CatalogEntry,
+    EventListing,
+    EventView,
+    FortuneVersion,
+    FortuneView,
+    MemberCounts,
+    ProposalForApproval,
+    ProposalView,
+    ReadableEvent,
+    SettingsUpdate,
+)
 from domain.entities.events import EventState
+from domain.inputs import ManualValues
 from domain.occasion import AudioMode, WriterMode
-
-Row = Mapping[str, Any]
 
 
 class EventMembership(Protocol):
@@ -19,25 +31,25 @@ class EventMembership(Protocol):
 class EventList(EventMembership, Protocol):
     def list_events(
         self, g: UUID, u: UUID, view: str | None, before: UUID | None
-    ) -> Sequence[Row] | Row: ...
+    ) -> EventListing: ...
 
 
 class EventSummary(Protocol):
-    def summary(self, e: UUID, u: UUID) -> Row: ...
+    def summary(self, e: UUID, u: UUID) -> EventView: ...
 
 
 class EventDetails(EventMembership, EventSummary, Protocol):
-    def readable(self, e: UUID) -> Row | None: ...
-    def proposals(self, e: UUID, u: UUID, owner: bool) -> Sequence[Row]: ...
+    def readable(self, e: UUID) -> ReadableEvent | None: ...
+    def proposals(self, e: UUID, u: UUID, owner: bool) -> Sequence[ProposalView]: ...
 
 
 class ManagementReader(EventDetails, Protocol):
-    def member_counts(self, e: UUID, group_id: UUID) -> Row: ...
-    def fortunes(self, e: UUID, u: UUID, owner: bool) -> Sequence[Row]: ...
+    def member_counts(self, e: UUID, group_id: UUID) -> MemberCounts: ...
+    def fortunes(self, e: UUID, u: UUID, owner: bool) -> Sequence[FortuneView]: ...
 
 
 class ContributionsReader(EventDetails, Protocol):
-    def by_author(self, e: UUID, u: UUID) -> Sequence[Row]: ...
+    def by_author(self, e: UUID, u: UUID) -> Sequence[FortuneView]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,7 +62,7 @@ class CatalogEvent:
 class CatalogReader(EventMembership, Protocol):
     def catalog_event(self, e: UUID) -> CatalogEvent | None: ...
     def now(self) -> datetime: ...
-    def catalog(self, e: UUID, u: UUID, owner: bool) -> Sequence[Row]: ...
+    def catalog(self, e: UUID, u: UUID, owner: bool) -> Sequence[CatalogChoice]: ...
 
 
 class EventLock(EventMembership, Protocol):
@@ -93,7 +105,7 @@ class WriterPolicy(EventAccess, WriterChange, Protocol):
 
 class SettingsEditor(WriterPolicy, EventValidation, Protocol):
     def has_private_text(self, e: UUID) -> int | None: ...
-    def save_settings(self, e: UUID, values: Row) -> None: ...
+    def save_settings(self, e: UUID, values: SettingsUpdate) -> None: ...
     def check_voice(self, voice: str, mode: AudioMode) -> None: ...
 
 
@@ -127,9 +139,7 @@ class DraftDiscard(EventLock, EventAudit, Protocol):
 
 
 class FortuneText(Protocol):
-    def duplicate(
-        self, event: EventState, values: Row, exclude: UUID | None
-    ) -> Row | None: ...
+    def duplicate(self, event: EventState, key: str, exclude: UUID | None) -> bool: ...
 
 
 class FortuneCapacity(Protocol):
@@ -146,13 +156,15 @@ class FortunePublication(EventAccess, Protocol):
 
 
 class ManualAdmission(FortunePublication, Protocol):
-    def admit(self, event: EventState, values: Row, author: UUID) -> None: ...
+    def admit(self, event: EventState, values: ManualValues, author: UUID) -> None: ...
 
 
 class CatalogSelection(Protocol):
-    def lock_catalog(self, event: EventState, ids: Sequence[UUID]) -> Sequence[Row]: ...
+    def lock_catalog(
+        self, event: EventState, ids: Sequence[UUID]
+    ) -> Sequence[CatalogEntry]: ...
     def save_catalog(
-        self, event: EventState, selected: Sequence[Row], proposer: UUID | None
+        self, event: EventState, selected: Sequence[CatalogEntry], proposer: UUID | None
     ) -> None: ...
 
 
@@ -161,7 +173,7 @@ class SubmissionCapacity(FortuneCapacity, Protocol):
 
 
 class ManualSubmission(SubmissionCapacity, ManualAdmission, FortuneText, Protocol):
-    def propose(self, event: EventState, values: Row, u: UUID) -> None: ...
+    def propose(self, event: EventState, values: ManualValues, u: UUID) -> None: ...
 
 
 class CatalogSubmission(
@@ -184,7 +196,7 @@ class ProposalApproval(
 ):
     """Either source may be approved, but no new suggestion can be proposed."""
 
-    def proposal(self, e: UUID, p: UUID) -> Row | None: ...
+    def proposal(self, e: UUID, p: UUID) -> ProposalForApproval | None: ...
 
 
 class ProposalRejection(AuditedEvent, ProposalDecision, Protocol):
@@ -196,12 +208,12 @@ class ProposalWithdrawal(EventAccess, Protocol):
 
 
 class FortuneLookup(Protocol):
-    def fortune(self, e: UUID, f: UUID) -> Row | None: ...
+    def fortune(self, e: UUID, f: UUID) -> FortuneVersion | None: ...
     def drawn(self, e: UUID, f: UUID) -> bool: ...
 
 
 class FortuneEditor(FortunePublication, FortuneLookup, FortuneText, Protocol):
-    def update(self, e: UUID, f: UUID, values: Row) -> None: ...
+    def update(self, e: UUID, f: UUID, values: ManualValues) -> None: ...
     def discard_assets(self, e: UUID, f: UUID) -> None: ...
 
 

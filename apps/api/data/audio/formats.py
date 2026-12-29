@@ -6,7 +6,8 @@ from pathlib import PurePosixPath
 from typing import Protocol
 
 from data.audio import glaslab
-from domain.interfaces.audio import Row
+from data.audio.jobs import RecordingJob, SynthesisRequest, is_leased
+from domain.entities.recordings import RecordingIdentity, RecordingMetadata
 from domain.policies.recordings import RecordingFailure
 
 
@@ -17,10 +18,10 @@ class RecordingFormat(Protocol):
     # Versions using the same upstream quota must share the same key.
     BACKOFF_KEY: str
 
-    def fingerprint(self, row: Row) -> str: ...
-    def matches_fingerprint(self, row: Row) -> bool: ...
-    def catalog_key(self, row: Row) -> str: ...
-    def synthesize(self, row: Row) -> tuple[bytes, int]: ...
+    def fingerprint(self, row: RecordingIdentity) -> str: ...
+    def matches_fingerprint(self, row: RecordingMetadata | RecordingJob) -> bool: ...
+    def catalog_key(self, row: SynthesisRequest) -> str: ...
+    def synthesize(self, row: SynthesisRequest) -> tuple[bytes, int]: ...
     def validate_audio(self, data: bytes) -> tuple[bytes, int]: ...
 
 
@@ -75,14 +76,14 @@ class RecordingFormats:
         except KeyError:
             raise RecordingFailure("model_mismatch", permanent=True) from None
 
-    def for_job(self, row: Row) -> RecordingFormat:
+    def for_job(self, row: SynthesisRequest) -> RecordingFormat:
         adapter = self.for_revision(row["model_revision"])
         # Prewarming has no asset. A leased asset must match before any I/O.
-        if "fingerprint" in row and not adapter.matches_fingerprint(row):
+        if is_leased(row) and not adapter.matches_fingerprint(row):
             raise RecordingFailure("stale_job", permanent=True)
         return adapter
 
-    def matches_fingerprint(self, row: Row) -> bool:
+    def matches_fingerprint(self, row: RecordingMetadata) -> bool:
         adapter = self._by_revision.get(row["model_revision"])
         key = row.get("object_key")
         return (
@@ -114,5 +115,5 @@ class RecordingFormats:
 registry = RecordingFormats(glaslab)
 
 
-def matches_fingerprint(row: Row) -> bool:
+def matches_fingerprint(row: RecordingMetadata) -> bool:
     return registry.matches_fingerprint(row)

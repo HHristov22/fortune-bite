@@ -1,17 +1,21 @@
 """Transactional event invariants, visibility and calendar deadlines on PostgreSQL."""
 
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
 from event_clock import set_historical_event
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 from test_groups import household, race
 
 from data.database import runtime as core
+from data.projections import ProjectionError
+from data.repositories import events as event_sql
 from data.repositories.catalog import import_catalog
+from domain.entities.event_views import EventView
 from presentation.routers import draws, events
 
 
@@ -1681,3 +1685,74 @@ def test_dated_legacy_draft_can_resume_without_editing_the_date(party):
         resumed["status"] == "collecting" and resumed["ends_at"] == initial["ends_at"]
     )
     check(write(host, path, "Начало!"), 201)
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        "f.id,display_text AS renamed_column,",
+        "f.id,display_text,spoken_text,",
+        "f.id,42 AS display_text,",
+    ],
+)
+def test_fortune_projection_rejects_sql_drift_before_http_serialization(
+    party, monkeypatch, selection
+):
+    """Missing, private extra or mistyped columns fail in Data, before Pydantic's HTTP filter."""
+    owner = start(party)
+    _, users, _, path = party
+    check(write(owner, path, "Успех!"), 201)
+    monkeypatch.setattr(
+        event_sql,
+        "FORTUNES",
+        event_sql.FORTUNES.replace("f.id,display_text,", selection),
+    )
+    with Session(core.engine) as session:
+        repo = event_sql.PostgresEventRepository(session)
+        with pytest.raises(ProjectionError, match="FortuneView"):
+            repo.fortunes(UUID(path.split("/")[-1]), UUID(users["maria"]), True)
+
+
+def test_archive_query_metadata_stays_in_the_repository(party):
+    owner = start(party)
+    _, users, group, path = party
+    check(write(owner, path, "Успех!"), 201)
+    check(action(owner, path, "close"))
+    with Session(core.engine) as session:
+        repo = event_sql.PostgresEventRepository(session)
+        page = repo.list_events(
+            UUID(group.split("/")[-1]), UUID(users["maria"]), "past", None
+        )
+        assert isinstance(page, dict) and page["next_before"] is None
+        [item] = page["items"]
+        assert item.keys() == EventView.__required_keys__
+        assert "has_more" not in item and "_recordings" not in item
+
+
+def test_closed_author_identifier_stays_internal(party):
+    owner = start(party, writers={"writer_mode": "all"})
+    clients, users, _, path = party
+    check(write(clients["guest"], path, "На добър час!"), 201)
+    [active] = check(owner.get(path + "/manage"))["fortunes"]
+    assert active["author_id"] == users["guest"] and active["author_name"]
+    with core.engine.begin() as conn:
+        conn.execute(
+            text("UPDATE users SET disabled_at=now() WHERE id=:u"),
+            {"u": users["guest"]},
+        )
+    [hidden] = check(owner.get(path + "/manage"))["fortunes"]
+    assert hidden["author_id"] is None and hidden["author_name"] is None
+    assert (
+        hidden["display_text"] == active["display_text"]
+        and hidden["source"] == "manual"
+    )
+    with core.engine.connect() as conn:
+        assert (
+            str(
+                conn.scalar(
+                    text("SELECT author_id FROM fortunes WHERE id=:f"),
+                    {"f": hidden["id"]},
+                )
+            )
+            == users["guest"]
+        )

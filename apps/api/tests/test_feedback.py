@@ -434,6 +434,76 @@ def test_timeout_and_permanent_refusal(account, caplog):
     )
 
 
+def test_confirmation_rejects_private_fields_and_accepts_older_empty_payload(caplog):
+    assert local
+    key, ref = uuid4().bytes, "FB-" + uuid4().hex[:12].upper()
+    with engine.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO feedback_outbox(
+                    submission,fingerprint,reference,audience,recipient,backend,payload)
+                VALUES(:key,:fingerprint,:ref,'sender','sender@example.test','mailpit',
+                    jsonb_build_object('kind','opinion','message','private-text'))"""),
+            {"key": key, "fingerprint": uuid4().bytes, "ref": ref},
+        )
+    try:
+        with patch("data.mail.delivery.deliver") as deliver:
+            feedback.drain(key)
+            assert "invalid_projection" in caplog.text
+            assert "private-text" not in caplog.text
+            deliver.assert_not_called()
+        [pending] = jobs(ref)
+        assert pending["state"] == "pending" and pending["attempts"] == 0
+    finally:
+        with engine.begin() as conn:
+            conn.execute(
+                text("""UPDATE feedback_outbox SET payload='{}'::jsonb, due_at=now()
+                    WHERE reference=:ref AND audience='sender'"""),
+                {"ref": ref},
+            )
+    with patch("data.mail.delivery.deliver") as deliver:
+        feedback.drain(key)
+        deliver.assert_called_once()
+        confirmation = deliver.call_args.args[1]
+        assert "Получихме обратната ти връзка!" in confirmation.text
+        assert "private-text" not in confirmation.text
+
+
+def test_invalid_saved_rating_does_not_block_independent_mail(caplog):
+    assert local
+    first, second = uuid4(), uuid4()
+    bad, good = "FB-" + first.hex[:12].upper(), "FB-" + second.hex[:12].upper()
+    with engine.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO feedback_outbox(
+                submission,fingerprint,reference,audience,recipient,backend,payload,due_at)
+              VALUES (:a,:a,:bad,'owner','one@example.test','mailpit',
+                      jsonb_build_object('kind','opinion','rating',6,'message','secret-text'),
+                      now()-interval '2 hours'),
+                     (:b,:b,:good,'sender','two@example.test','mailpit',
+                      '{}'::jsonb,now()-interval '1 hour')"""),
+            dict(a=first.bytes, b=second.bytes, bad=bad, good=good),
+        )
+    try:
+        with patch("data.mail.delivery.deliver") as deliver:
+            feedback.drain()
+        received = [call.args[0] for call in deliver.call_args_list]
+        assert "two@example.test" in received and "one@example.test" not in received
+        assert jobs(good)[0]["state"] == "sent"
+        [pending] = jobs(bad)
+        assert pending["state"] == "pending" and pending["attempts"] == 0
+        assert "invalid_projection" in caplog.text
+        assert not any(
+            value in caplog.text for value in (bad, "secret-text", "one@example.test")
+        )
+        assert feedback.claim(first.bytes) is None
+    finally:
+        with engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM feedback_outbox WHERE submission IN (:a,:b)"),
+                dict(a=first.bytes, b=second.bytes),
+            )
+
+
 def test_bounded_retries_and_purge(account):
     c, _ = account
     with patch(

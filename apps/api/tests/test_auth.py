@@ -2,15 +2,18 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from hashlib import sha256
+from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from config.settings import local, origin
 from data.database.runtime import engine
 from data.mail.templates import ASSETS
+from data.projections import ProjectionError
 from domain.security import digest
 from main import app
 
@@ -113,6 +116,42 @@ def test_username_lookup_joins_existing_transaction_without_ending_it():
         accounts = AccountRepository(db)
         assert accounts.username_for_email(f"{uuid4()}@example.test") is None
         assert db.get_transaction() is caller and caller.is_active
+
+
+def test_session_fields_are_required_and_must_not_appear_in_avatar_results():
+    from data.database.runtime import session_user
+    from data.repositories.accounts import AccountRepository
+
+    db = Mock()
+    db.in_transaction.return_value = True
+    rows = db.execute.return_value.mappings.return_value
+    profile = dict(
+        names,
+        id=uuid4(),
+        username="hrh1234",
+        email=None,
+        gender=None,
+        email_verified=False,
+        has_recovery_key=True,
+    )
+    # The legacy profile has explicit nullable columns but no session identifiers.
+    rows.one_or_none.return_value = profile
+    accounts = AccountRepository(db)
+    assert accounts.avatar(profile["id"], 20) == profile
+    rows.first.return_value = profile
+    with pytest.raises(ProjectionError, match="SessionUser"):
+        session_user("test", db)
+
+    authenticated = dict(profile, session_id=uuid4(), csrf_digest=b"test-only-digest")
+    rows.first.return_value = authenticated
+    assert session_user("test", db) == authenticated
+    rows.one_or_none.return_value = authenticated
+    with pytest.raises(ProjectionError, match="ProfileView") as exc:
+        accounts.avatar(profile["id"], 20)
+    assert "test-only-digest" not in str(exc.value)
+    rows.first.return_value = {**authenticated, "email_verified": "false"}
+    with pytest.raises(ProjectionError, match="SessionUser"):
+        session_user("test", db)
 
 
 def test_session_lookup_releases_its_connection_and_preserves_a_callers_transaction():
@@ -454,6 +493,7 @@ def test_avatar_required_at_signup_and_protected_profile_change():
     c.headers.pop("X-CSRF-Token")
     try:
         assert initial["avatar_id"] == 20
+        assert {"session_id", "csrf_digest", "password_hash"}.isdisjoint(initial)
         assert c.patch(avatar, json={"avatar_id": 1}).status_code == 403
         headers = {"X-CSRF-Token": c.cookies["csrf"]}
         for value in [*invalid, {"avatar_id": 1, "id": str(uuid4())}]:

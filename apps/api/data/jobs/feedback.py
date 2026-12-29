@@ -3,17 +3,29 @@
 import logging
 import time
 from email.utils import parseaddr
+from typing import Literal, TypedDict
 
 from email_validator import EmailNotValidError, validate_email
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 
 from config.settings import env, local
 from data.database.runtime import configured, engine
 from data.mail.delivery import IDEMPOTENT_BACKENDS
 from data.mail.feedback import deliver_feedback
+from data.models.feedback import (
+    Audience,
+    ClaimedDelivery,
+    DueDelivery,
+    OwnerDelivery,
+    SenderDelivery,
+)
+from data.projections import ProjectionError, project, project_optional
+from domain.entities.feedback import MAX_RATING, MIN_RATING
 from domain.policies.delivery import (
     MAX_AGE_HOURS,
     MAX_ATTEMPTS,
+    DeliveryState,
+    PriorOutcome,
     delivery_outcome,
     prior_outcome,
 )
@@ -39,7 +51,7 @@ def available_backend() -> str | None:
     return backend
 
 
-def owner_address():
+def owner_address() -> str | None:
     backend = available_backend()
     if not backend:
         return None
@@ -70,7 +82,7 @@ def owner_address():
     )
 
 
-def owner_for(email):
+def owner_for(email: str) -> str | None:
     owner = owner_address()
     if env.get("APP_ENV") == "preview" and not {owner, email}.issubset(
         env.get("PREVIEW_RECIPIENTS", "").split(",")
@@ -79,13 +91,19 @@ def owner_for(email):
     return owner
 
 
-def claim(key):
+class _Skipped(TypedDict):
+    audience: Audience
+    state: PriorOutcome | Literal["pending"]
+
+
+def claim(key: bytes | None) -> ClaimedDelivery | _Skipped | None:
     # Leave unrelated providers' deliveries available to compatible workers.
     # Expiry, exhausted budgets and ambiguous SMTP leases still need settlement
     # even when the previous provider is no longer configured.
     backend = available_backend()
     with engine.begin() as conn:
-        job = (
+        job = project_optional(
+            DueDelivery,
             conn.execute(
                 text("""
                 SELECT submission,audience,state,attempts,backend,
@@ -106,7 +124,7 @@ def claim(key):
                 },
             )
             .mappings()
-            .first()
+            .first(),
         )
         if not job:
             return None
@@ -119,21 +137,50 @@ def claim(key):
         if outcome:
             settle(conn, job, outcome)
             return {"audience": job["audience"], "state": outcome}
-        return (
+        row = (
             conn.execute(
                 text("""
                 UPDATE feedback_outbox SET state='sending',attempts=attempts+1,
                       due_at=now()+interval '3 minutes'
-                WHERE submission=:submission AND audience=:audience RETURNING *
+                WHERE submission=:submission AND audience=:audience
+                RETURNING submission,audience,state,attempts,reference,recipient,payload,created_at
                 """),
                 {"submission": job["submission"], "audience": job["audience"]},
             )
             .mappings()
             .one()
         )
+        try:
+            if job["audience"] == "owner":
+                delivery = project(OwnerDelivery, row)
+                rating = delivery["payload"].get("rating")
+                if rating is not None and not MIN_RATING <= rating <= MAX_RATING:
+                    raise ProjectionError("Invalid saved rating")
+                return delivery
+            return project(SenderDelivery, row)
+        except ProjectionError:
+            # One malformed legacy payload must not starve other recipients.
+            # Keep the short lease delay, restore the original state/budget and
+            # never extend the original retention window or log the payload.
+            conn.execute(
+                text("""UPDATE feedback_outbox SET state=:state,attempts=:attempts,
+                         due_at=least(due_at,created_at+:hours*interval '1 hour')
+                         WHERE submission=:submission AND audience=:audience"""),
+                {**job, "hours": MAX_AGE_HOURS},
+            )
+            log.error(
+                "feedback_delivery audience=%s state=invalid_projection",
+                job["audience"],
+            )
+            return {"audience": job["audience"], "state": "pending"}
 
 
-def settle(conn, job, state, delay=None):
+def settle(
+    conn: Connection,
+    job: DueDelivery | ClaimedDelivery,
+    state: DeliveryState,
+    delay: int | None = None,
+) -> None:
     conn.execute(
         text("""
         UPDATE feedback_outbox SET state=:outcome,
@@ -154,7 +201,7 @@ def settle(conn, job, state, delay=None):
     )
 
 
-def drain(key=None):
+def drain(key: bytes | None = None) -> None:
     if key is None:
         with engine.begin() as conn:
             conn.execute(
@@ -166,12 +213,13 @@ def drain(key=None):
     for _ in range(2 if key else 10):
         if time.monotonic() >= deadline or not (job := claim(key)):
             break
-        state = job["state"]
-        if state == "sending":
+        if job["state"] == "sending":
             state, delay = delivery_outcome(
                 deliver_feedback(job, local=local), job["attempts"]
             )
             with engine.begin() as conn:
                 settle(conn, job, state, delay)
+        else:
+            state = job["state"]
         if state in ("unknown", "failed"):
             log.error("feedback_delivery audience=%s state=%s", job["audience"], state)

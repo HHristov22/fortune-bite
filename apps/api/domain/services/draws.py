@@ -7,8 +7,14 @@ from secrets import choice
 from typing import NoReturn
 from uuid import UUID
 
+from domain.entities.draw_views import (
+    ArchiveEntry,
+    DrawResult,
+    HistoryEntry,
+    PersonalDraws,
+)
 from domain.errors import DomainError, ErrorKind, fail
-from domain.interfaces.draws import DrawAccess, DrawEvent, DrawReader, DrawWriter, Row
+from domain.interfaces.draws import DrawAccess, DrawEvent, DrawReader, DrawWriter
 from domain.interfaces.transactions import UnitOfWork
 
 
@@ -71,7 +77,7 @@ class DrawQueries:
     def __init__(self, repo: DrawReader):
         self.repo = repo
 
-    def archive(self, e: UUID, u: UUID):
+    def archive(self, e: UUID, u: UUID) -> Sequence[ArchiveEntry]:
         if not self.repo.archive_access(e, u):
             unavailable()
         return self.repo.archive(e)
@@ -84,16 +90,16 @@ class DrawQueries:
         before: UUID | None,
         draw: UUID | None,
         limit: int,
-    ):
+    ) -> Sequence[HistoryEntry]:
         return self.repo.history(u, event=event, before=before, draw=draw, limit=limit)
 
-    def mine(self, e: UUID, u: UUID):
+    def mine(self, e: UUID, u: UUID) -> PersonalDraws:
         event, window, now = load_window(self.repo, e, u, lock=False)
         if expired(window, now):
             history_only()
         results = self.repo.results(e, u)
         counts = self.repo.stock(e)
-        return dict(
+        return PersonalDraws(
             title=event.title,
             status=window.status,
             timezone=event.timezone,
@@ -118,7 +124,7 @@ class DrawService:
         self.work = work
         self.choose = choose
 
-    def draw(self, e: UUID, u: UUID, request_id: UUID) -> tuple[Row, bool]:
+    def draw(self, e: UUID, u: UUID, request_id: UUID) -> tuple[DrawResult, bool]:
         event, window, now = load_window(self.repo, e, u, lock=True)
         transitioned = event.status != window.status
         if transitioned:
@@ -147,7 +153,7 @@ class DrawService:
 
     def _selection(
         self, e: UUID, u: UUID, request_id: UUID, window: DrawWindow, now: datetime
-    ) -> tuple[Row | None, Sequence[UUID]]:
+    ) -> tuple[DrawResult | None, Sequence[UUID]]:
         if expired(window, now):
             history_only()
         existing = self.repo.existing(e, u, request_id)

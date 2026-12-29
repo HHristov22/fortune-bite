@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from domain.catalog import canonical
 from domain.entities.events import (
     Action,
     Edit,
@@ -61,7 +62,7 @@ def repo():
     repo = command_repo(ManualSubmission)
     repo.fortune_count.return_value = 0
     repo.proposal_count.return_value = 0
-    repo.duplicate.return_value = None
+    repo.duplicate.return_value = False
     return repo
 
 
@@ -214,7 +215,7 @@ def test_approval_preserves_source_and_does_not_resubmit(catalog):
     repo.proposal.return_value = {**entry, "user_id": author, "builtin_id": builtin_id}
     repo.delete_proposal.return_value = proposal
     repo.fortune_count.return_value = 0
-    repo.duplicate.return_value = None
+    repo.duplicate.return_value = False
     repo.lock_catalog.return_value = [entry]
     fortunes.approve(repo, event.id, owner, proposal)
     repo.delete_proposal.assert_called_once_with(event.id, proposal)
@@ -256,9 +257,10 @@ def test_author_can_revise_text_and_discard_old_audio_without_removal():
     event, author, fortune = repo.lock.return_value, uuid4(), uuid4()
     repo.fortune.return_value = {"author_id": author, "content_version": 2}
     repo.drawn.return_value = False
-    repo.duplicate.return_value = None
+    repo.duplicate.return_value = False
     data = Revise(display_text="Здраве", content_version=2)
     fortunes.update_fortune(repo, event.id, author, fortune, data)
+    repo.duplicate.assert_called_once_with(event, canonical(data.display_text), fortune)
     assert repo.update.call_args.args[2]["display"] == data.display_text
     repo.discard_assets.assert_called_once_with(event.id, fortune)
     assert not hasattr(repo, "remove")

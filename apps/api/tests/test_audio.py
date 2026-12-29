@@ -261,9 +261,9 @@ def test_prepare_and_reopen_keep_the_existing_recording_revision(queue, monkeypa
     assert added.status_code == 201, added.text
     with engine.connect() as conn:
         rows = audio_queue.versions(conn, event)
-        assert len(rows) == 2 and first.asset_id in {row.asset_id for row in rows}
+        assert len(rows) == 2 and first["asset_id"] in {row["asset_id"] for row in rows}
         assert all(
-            row.model_revision == "glaslab-v1" and formats.matches_fingerprint(row)
+            row["model_revision"] == "glaslab-v1" and formats.matches_fingerprint(row)
             for row in rows
         )
     current.fingerprint.assert_not_called()
@@ -1118,8 +1118,8 @@ def test_automatic_reading_in_background_preserves_display_and_old_assets(
         assert not audio_queue.enqueue(conn, event)
         current = audio_queue.versions(conn, event)[0]
         old_key = original_fingerprint(current)
-        assert current.fingerprint != old_key
-        assert current.fingerprint == original_fingerprint(
+        assert current["fingerprint"] != old_key
+        assert current["fingerprint"] == original_fingerprint(
             {**current, "spoken_text": prepared}
         )
 
@@ -1143,7 +1143,7 @@ def test_automatic_reading_in_background_preserves_display_and_old_assets(
             {"fp": old_key},
         )
         assert audio_queue.ready(conn, event)
-        audio_queue.reset(conn, current.asset_id)
+        audio_queue.reset(conn, current["asset_id"])
     assert worker.once()
     assert sent == [prepared, original]
 

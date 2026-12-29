@@ -7,7 +7,12 @@ from collections.abc import Callable
 
 from domain.entities.feedback import Feedback
 from domain.errors import ErrorKind, fail
-from domain.interfaces.feedback import FeedbackOutbox
+from domain.interfaces.feedback import (
+    ConfirmationPayload,
+    FeedbackAuthor,
+    FeedbackOutbox,
+    OwnerPayload,
+)
 from domain.security import digest
 
 
@@ -22,7 +27,7 @@ class FeedbackService:
         self.pepper = pepper
         self.owner_for = owner_for
 
-    def submit(self, user, data: Feedback) -> tuple[str, bytes | None]:
+    def submit(self, user: FeedbackAuthor, data: Feedback) -> tuple[str, bytes | None]:
         if not user["email"] or not user["email_verified"]:
             fail(
                 ErrorKind.FORBIDDEN,
@@ -31,7 +36,7 @@ class FeedbackService:
             )
         key = digest(f"feedback:{user['id']}:{data.request_id}")
         # Older receipts include an empty message for a rating-only opinion.
-        payload: dict[str, object] = {"kind": data.kind, "message": data.message}
+        payload: OwnerPayload = {"kind": data.kind, "message": data.message}
         if data.rating is not None:
             payload["rating"] = data.rating
         if data.area is not None:
@@ -65,7 +70,7 @@ class FeedbackService:
             reference=ref,
             deliveries=[
                 ("owner", owner, payload),
-                ("sender", user["email"], {"kind": data.kind}),
+                ("sender", user["email"], ConfirmationPayload(kind=data.kind)),
             ],
         )
         return ref, key

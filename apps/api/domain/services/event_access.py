@@ -2,9 +2,10 @@ from collections.abc import Callable, Collection
 from datetime import datetime
 from uuid import UUID
 
+from domain.entities.event_views import EventView
 from domain.entities.events import Action, EventState
 from domain.errors import conflict, stale
-from domain.interfaces.events import CatalogEvent, EventChange, EventLock, Row
+from domain.interfaces.events import CatalogEvent, EventChange, EventLock
 from domain.policies.group_access import missing
 
 
@@ -40,7 +41,7 @@ def locked(
 
 def changed(
     repo: EventChange, event: EventState, u: UUID, *, status: str | None = None
-) -> Row:
+) -> EventView:
     if not repo.advance(event, status):
         conflict("Баницата вече е прибрана.")
     return repo.summary(event.id, u)

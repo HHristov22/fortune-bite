@@ -2,30 +2,37 @@
 
 import json
 import random
+from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import Connection, text
+from sqlalchemy.orm import Session
 
 from data.audio import formats
+from data.audio.jobs import RecordingJob
 from data.audio.queue import ready, versions
-from domain.policies.recordings import retry_decision
+from data.projections import optional_scalar, project
+from domain.policies.recordings import RecordingFailure, retry_decision
 
 WORKABLE = """g.archived_at IS NULL AND e.audio_mode='required'
  AND e.status IN ('preparing','ready','scheduled','open')
  AND (e.ends_at IS NULL OR e.ends_at>clock_timestamp())"""
 
 
-def provider_delay(db, key: str) -> int:
+def provider_delay(db: Session | Connection, key: str) -> int:
     return (
-        db.scalar(
-            text("""SELECT ceil(extract(epoch FROM expires_at-clock_timestamp()))::int
+        optional_scalar(
+            int,
+            db.scalar(
+                text("""SELECT ceil(extract(epoch FROM expires_at-clock_timestamp()))::int
                  FROM worker_leases WHERE task=:key AND expires_at>clock_timestamp()"""),
-            {"key": key},
+                {"key": key},
+            ),
         )
         or 0
     )
 
 
-def pause_provider(db, key: str, delay: float) -> None:
+def pause_provider(db: Session | Connection, key: str, delay: float) -> None:
     db.execute(
         text("""INSERT INTO worker_leases(task,token,expires_at)
               VALUES (:key,gen_random_uuid(),now()+:delay*interval '1 second')
@@ -34,7 +41,7 @@ def pause_provider(db, key: str, delay: float) -> None:
     )
 
 
-def claim(db):
+def claim(db: Session | Connection) -> RecordingJob | None:
     # A built-in may already be cached. Only private jobs always need synthesis.
     job = (
         db.execute(
@@ -74,10 +81,16 @@ def claim(db):
         .mappings()
         .one()
     )
-    return dict(job, **data, token=token)
+    return project(RecordingJob, {**job, **data, "token": token})
 
 
-def finish(db, job, key=None, ms=None, error=None):
+def finish(
+    db: Session | Connection,
+    job: RecordingJob,
+    key: str | None = None,
+    ms: int | None = None,
+    error: RecordingFailure | None = None,
+) -> bool:
     # A provider's quota applies even if the event closed or the lease expired
     # during I/O. Only the job-specific updates below require a current lease.
     retry = None
@@ -89,32 +102,41 @@ def finish(db, job, key=None, ms=None, error=None):
             adapter = formats.registry.for_revision(job["model_revision"])
             pause_provider(db, adapter.BACKOFF_KEY, retry.delay)
     e = job["event_id"]
-    event = db.execute(
-        text(f"""select e.id,e.status from events e join groups g on g.id=e.group_id
+    event_status = optional_scalar(
+        str,
+        db.scalar(
+            text(f"""select e.status from events e join groups g on g.id=e.group_id
         where e.id=:event_id and {WORKABLE} for update of e for share of g"""),
-        job,
-    ).first()
-    if not event:
-        return False
-    asset = db.scalar(
-        text(
-            "select id from audio_assets where id=:asset_id and status='pending' for update"
+            job,
         ),
-        job,
     )
-    if not asset or not db.scalar(
-        text("""select id from jobs where id=:id and status='running' and
+    if event_status is None:
+        return False
+    asset = optional_scalar(
+        UUID,
+        db.scalar(
+            text(
+                "select id from audio_assets where id=:asset_id and status='pending' for update"
+            ),
+            job,
+        ),
+    )
+    if not asset or not optional_scalar(
+        UUID,
+        db.scalar(
+            text("""select id from jobs where id=:id and status='running' and
         lease_token=:token and lease_until>clock_timestamp() for update"""),
-        job,
+            job,
+        ),
     ):
         return False
     current = next(
-        (r for r in versions(db, e, job["fortune_id"]) if r.asset_id == asset), None
+        (r for r in versions(db, e, job["fortune_id"]) if r["asset_id"] == asset), None
     )
     if (
         not current
         or not formats.matches_fingerprint(current)
-        or current.fingerprint != job["fingerprint"]
+        or current["fingerprint"] != job["fingerprint"]
     ):
         db.execute(
             text("update audio_assets set status='obsolete' where id=:asset_id"), job
@@ -126,7 +148,7 @@ def finish(db, job, key=None, ms=None, error=None):
             job,
         )
         return False
-    if retry:
+    if retry and error:
         if retry.refund_attempt:
             # claim() caps the increment at max_attempts, so decrementing the
             # stored counter would grant an extra try on a reclaimed last lease.
@@ -162,7 +184,7 @@ def finish(db, job, key=None, ms=None, error=None):
         last_error_code=null,updated_at=now() where id=:id"""),
         job,
     )
-    if event.status == "preparing" and ready(db, e):
+    if event_status == "preparing" and ready(db, e):
         db.execute(
             text(
                 "update events set status='ready',version=version+1 where id=:event_id"

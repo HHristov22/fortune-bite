@@ -1,5 +1,6 @@
 """Session timestamps and revocation under PostgreSQL locks."""
 
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import func, text
@@ -7,6 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from data.models.accounts import LoginSession
+from data.projections import optional_scalar
 from domain.policies.sessions import IDLE_SECONDS
 
 
@@ -32,14 +34,17 @@ class SessionRepository:
     def touch(self, sid: UUID) -> bool:
         # An older request may acquire the session lock after a newer one.
         return (
-            self.db.scalar(
-                text("""UPDATE sessions SET
+            optional_scalar(
+                datetime,
+                self.db.scalar(
+                    text("""UPDATE sessions SET
               last_seen_at=greatest(last_seen_at,statement_timestamp()),
               expires_at=greatest(last_seen_at,statement_timestamp())+:idle * interval '1 second'
             WHERE id=:s AND revoked_at IS NULL AND expires_at>clock_timestamp()
               AND last_seen_at>clock_timestamp()-:idle * interval '1 second'
             RETURNING last_seen_at"""),
-                {"s": sid, "idle": IDLE_SECONDS},
+                    {"s": sid, "idle": IDLE_SECONDS},
+                ),
             )
             is not None
         )

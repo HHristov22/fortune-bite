@@ -5,8 +5,16 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import text
+from sqlalchemy.engine import RowMapping
 
 from data.database.runtime import limit
+from data.projections import (
+    ProjectionError,
+    optional_scalar,
+    project,
+    project_many,
+    scalar,
+)
 from data.repositories.group_access import (
     OCCASION_ORDER,
     RETAINED,
@@ -19,8 +27,8 @@ from data.repositories.group_access import (
 )
 from data.repositories.stock import RECORDINGS, STOCK_SQL, recording_counts, with_stock
 from data.repositories.voices import check_voice
+from domain.entities import group_views as views
 from domain.entities.groups import TableSettings
-from domain.interfaces.groups import Row
 from domain.occasion import AudioMode
 from domain.voice_selection import Voice
 
@@ -43,44 +51,68 @@ MY_GROUPS = f"""SELECT g.id,g.name,g.kind,
     WHERE m.user_id=:u AND m.status='active' AND u.disabled_at IS NULL AND g.archived_at IS NULL"""
 
 
-def _with_nearest_event(row):
-    event = row["nearest_event"]
-    return {**row, "nearest_event": with_stock(event) if event else None}
+def _with_nearest_event(row: RowMapping) -> views.Group:
+    result = dict(row)
+    if (event := result.get("nearest_event")) is not None:
+        # json_build_object encodes these as strings even though the same
+        # columns are UUID and datetime in the rest of the table projection.
+        if not isinstance(event, dict):
+            raise ProjectionError("Invalid nearest event")
+        nearest = event.copy()
+        event_id, started = nearest.get("id"), nearest.get("starts_at")
+        if not isinstance(event_id, str) or not isinstance(started, str):
+            raise ProjectionError(
+                "Missing or invalid nearest event identity or start time"
+            )
+        try:
+            nearest["id"] = UUID(event_id)
+            nearest["starts_at"] = datetime.fromisoformat(started)
+        except ValueError:
+            raise ProjectionError(
+                "Invalid nearest event identity or start time"
+            ) from None
+        result["nearest_event"] = with_stock(views.NearestEvent, nearest)
+    return project(views.Group, result)
 
 
 class PostgresGroupRepository(PostgresGroupAccess):
-    def groups(self, u: UUID) -> Sequence[Row]:
+    def groups(self, u: UUID) -> Sequence[views.Group]:
         return [
             _with_nearest_event(row)
             for row in rows(self.db, MY_GROUPS + " ORDER BY g.created_at DESC", u=u)
         ]
 
-    def archived(self, u: UUID) -> Sequence[Row]:
-        return rows(
-            self.db,
-            """SELECT g.id,g.name,g.archived_at FROM groups g JOIN memberships m ON m.group_id=g.id
+    def archived(self, u: UUID) -> Sequence[views.ArchivedGroup]:
+        return project_many(
+            views.ArchivedGroup,
+            rows(
+                self.db,
+                """SELECT g.id,g.name,g.archived_at FROM groups g JOIN memberships m ON m.group_id=g.id
             JOIN users u ON u.id=m.user_id WHERE m.user_id=:u AND m.status='active'
             AND m.role='owner' AND u.disabled_at IS NULL
             AND g.archived_at IS NOT NULL ORDER BY g.archived_at DESC""",
-            u=u,
+                u=u,
+            ),
         )
 
-    def group(self, g: UUID, u: UUID) -> Row | None:
+    def group(self, g: UUID, u: UUID) -> views.Group | None:
         row = one(self.db, MY_GROUPS + " AND g.id=:g", g=g, u=u)
         return _with_nearest_event(row) if row else None
 
     def deletion_role(self, g: UUID, u: UUID, *, lock: bool) -> str | None:
         # Include previously archived tables, which regular membership lookup hides.
-        member = one(
-            self.db,
-            """SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
+        return optional_scalar(
+            str,
+            self.db.execute(
+                text(
+                    """SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
             WHERE m.group_id=:g AND m.user_id=:u AND m.status='active'
               AND u.disabled_at IS NULL"""
-            + (" FOR SHARE OF m,u" if lock else ""),
-            g=g,
-            u=u,
+                    + (" FOR SHARE OF m,u" if lock else "")
+                ),
+                dict(g=g, u=u),
+            ).scalar_one_or_none(),
         )
-        return member.role if member else None
 
     def lock_for_deletion(self, g: UUID) -> bool:
         # Lock all occasions in stable order before the group, like draws and audio finalization.
@@ -106,20 +138,22 @@ class PostgresGroupRepository(PostgresGroupAccess):
         self.db.execute(text("DELETE FROM groups WHERE id=:g"), {"g": g})
 
     def occasion(self, g: UUID, event: UUID | None) -> UUID | None:
-        occasion = one(
-            self.db,
-            f"""SELECT e.id FROM events e WHERE {VISIBLE_OCCASION}
+        return optional_scalar(
+            UUID,
+            self.db.execute(
+                text(f"""SELECT e.id FROM events e WHERE {VISIBLE_OCCASION}
             AND (CAST(:event AS uuid) IS NULL OR e.id=:event)
-            ORDER BY {OCCASION_ORDER} LIMIT 1""",
-            g=g,
-            event=event,
+            ORDER BY {OCCASION_ORDER} LIMIT 1"""),
+                dict(g=g, event=event),
+            ).scalar_one_or_none(),
         )
-        return occasion.id if occasion else None
 
-    def counts(self, g: UUID, event: UUID | None) -> Sequence[Row]:
-        return rows(
-            self.db,
-            f"""SELECT u.username,u.first_name,u.last_name,u.avatar_id,m.role,{ROLE_LABEL_SQL},
+    def counts(self, g: UUID, event: UUID | None) -> Sequence[views.DrawCount]:
+        return project_many(
+            views.DrawCount,
+            rows(
+                self.db,
+                f"""SELECT u.username,u.first_name,u.last_name,u.avatar_id,m.role,{ROLE_LABEL_SQL},
             coalesce(t.draw_count,0) AS draw_count
             FROM memberships m JOIN users u ON u.id=m.user_id
             LEFT JOIN (
@@ -128,8 +162,9 @@ class PostgresGroupRepository(PostgresGroupAccess):
             ) t ON t.user_id=m.user_id
             WHERE m.group_id=:g AND m.status='active' AND u.disabled_at IS NULL
             ORDER BY u.username""",
-            g=g,
-            event=event,
+                g=g,
+                event=event,
+            ),
         )
 
     def limit(self, key: str, maximum: int, seconds: int) -> None:
@@ -142,18 +177,24 @@ class PostgresGroupRepository(PostgresGroupAccess):
         check_voice(self.db, voice, audio_mode)
 
     def now(self) -> datetime:
-        return self.db.scalar(text("SELECT clock_timestamp()"))
+        return scalar(
+            datetime, self.db.execute(text("SELECT clock_timestamp()")).scalar_one()
+        )
 
     def create(self, u: UUID, settings: TableSettings, deadline: datetime) -> UUID:
-        g = one(
-            self.db,
-            """INSERT INTO groups(name,kind,default_voice_id)
+        g = scalar(
+            UUID,
+            self.db.execute(
+                text("""INSERT INTO groups(name,kind,default_voice_id)
             VALUES(:name,:kind,:default_voice_id)
-            RETURNING id""",
-            name=settings.name,
-            kind=settings.kind,
-            default_voice_id=settings.default_voice_id,
-        ).id
+            RETURNING id"""),
+                dict(
+                    name=settings.name,
+                    kind=settings.kind,
+                    default_voice_id=settings.default_voice_id,
+                ),
+            ).scalar_one(),
+        )
         self.db.execute(
             text(
                 "INSERT INTO memberships(group_id,user_id,role) VALUES(:g,:u,'owner')"
@@ -203,17 +244,24 @@ class PostgresGroupRepository(PostgresGroupAccess):
             params,
         )
 
-    def audio_overview(self, g: UUID) -> Row:
-        result = one(
-            self.db,
-            f"""SELECT json_agg({RECORDINGS}) AS _recordings,
+    def audio_overview(self, g: UUID) -> views.AudioOverview:
+        result = (
+            self.db.execute(
+                text(f"""SELECT json_agg({RECORDINGS}) AS _recordings,
                    (SELECT count(*) FROM voices WHERE active) AS voices,
                    (SELECT max(last_seen_at) FROM voices WHERE active) AS synced
                FROM events e JOIN fortunes f ON f.event_id=e.id
                WHERE e.group_id=:g AND e.status<>'closed' AND e.audio_mode='required'
                  AND (e.ends_at IS NULL OR e.ends_at>now())
                  AND EXISTS (SELECT FROM audio_assets a WHERE a.event_id=e.id
-                     AND a.fortune_id=f.id AND a.status<>'obsolete')""",
-            g=g,
+                     AND a.fortune_id=f.id AND a.status<>'obsolete')"""),
+                {"g": g},
+            )
+            .mappings()
+            .one()
         )
-        return recording_counts(result)
+        fields = dict(result)
+        if set(fields) != {"voices", "synced", "_recordings"}:
+            raise ProjectionError("Unexpected audio overview columns")
+        counts = recording_counts(fields.pop("_recordings"))
+        return project(views.AudioOverview, {**fields, **counts})

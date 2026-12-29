@@ -5,19 +5,23 @@ from uuid import UUID
 
 from sqlalchemy import text
 
+from data.projections import project_many
 from data.repositories.group_access import ROLE_LABEL_SQL, PostgresGroupAccess, rows
 from data.repositories.ownership import pass_ownership
-from domain.interfaces.groups import Row
+from domain.entities import group_views as views
 
 
 class PostgresMembershipRepository(PostgresGroupAccess):
-    def members(self, g: UUID) -> Sequence[Row]:
-        return rows(
-            self.db,
-            f"""SELECT u.id,u.username,u.first_name,u.last_name,u.avatar_id,m.role,{ROLE_LABEL_SQL}
+    def members(self, g: UUID) -> Sequence[views.Member]:
+        return project_many(
+            views.Member,
+            rows(
+                self.db,
+                f"""SELECT u.id,u.username,u.first_name,u.last_name,u.avatar_id,m.role,{ROLE_LABEL_SQL}
             FROM memberships m JOIN users u ON u.id=m.user_id
             WHERE group_id=:g AND status='active' AND disabled_at IS NULL ORDER BY m.created_at,u.id""",
-            g=g,
+                g=g,
+            ),
         )
 
     def pass_ownership(self, g: UUID, u: UUID) -> None:

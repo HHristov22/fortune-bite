@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from data.projections import optional_scalar
 from domain.policies.group_access import check_succession
 
 
@@ -14,21 +15,27 @@ def pass_ownership(
     """Caller holds the group lock and removes the outgoing member before commit."""
     params = {"g": group_id, "u": owner_id}
     # Demote first to satisfy one_group_owner. Failure rolls back both changes.
-    demoted = db.scalar(
-        text("""UPDATE memberships SET role='member',updated_at=clock_timestamp()
+    demoted = optional_scalar(
+        UUID,
+        db.scalar(
+            text("""UPDATE memberships SET role='member',updated_at=clock_timestamp()
         WHERE group_id=:g AND user_id=:u AND role='owner' AND status='active'
         RETURNING user_id"""),
-        params,
+            params,
+        ),
     )
-    successor = demoted and db.scalar(
-        text("""UPDATE memberships SET role='owner',updated_at=clock_timestamp()
+    successor = demoted and optional_scalar(
+        UUID,
+        db.scalar(
+            text("""UPDATE memberships SET role='owner',updated_at=clock_timestamp()
         WHERE group_id=:g AND user_id=(
             SELECT m.user_id FROM memberships m JOIN users u ON u.id=m.user_id
             WHERE m.group_id=:g AND m.user_id<>:u AND m.status='active'
               AND m.role='member' AND u.disabled_at IS NULL
             ORDER BY random() LIMIT 1 FOR SHARE OF u
         ) RETURNING user_id"""),
-        params,
+            params,
+        ),
     )
     check_succession(demoted=bool(demoted), assigned=bool(successor), archived=archived)
     if successor is None:  # Archived group without a successor.

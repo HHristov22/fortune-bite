@@ -2,12 +2,24 @@
 
 import asyncio
 import inspect
+from collections.abc import Mapping
+from dataclasses import is_dataclass
 from types import ModuleType
-from typing import TYPE_CHECKING
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Literal,
+    TypeAliasType,
+    get_args,
+    get_origin,
+    get_type_hints,
+    is_typeddict,
+)
 from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session
 
 from data import auth_credentials
@@ -42,6 +54,19 @@ if TYPE_CHECKING:
         assert_type(snapshot, EventState)
         assert_type(snapshot.ends_at, datetime | None)
         assert_type(role, str)
+
+    def _check_results(
+        events_repo: events.EventSummary,
+        audio_repo: audio.AudioRepository,
+        reader: draws.DrawReader,
+        e: UUID,
+        u: UUID,
+    ) -> None:
+        assert_type(events_repo.summary(e, u)["ends_at"], datetime | None)
+        assert_type(events_repo.summary(e, u)["remaining"], int)
+        assert_type(audio_repo.versions(e)[0]["asset_id"], UUID | None)
+        assert_type(reader.results(e, u)[0]["request_id"], UUID)
+        assert_type(reader.archive(e)[0]["audio_url"], None)
 
     # FastAPI resolves the dependency at runtime. Check each declared port in mypy too.
     _challenges: type[auth.ChallengeAccounts] = AccountRepository
@@ -132,13 +157,36 @@ ADAPTERS: dict[type, type | ModuleType] = {
 }
 
 
+def _check_contract(hint: object, location: str) -> None:
+    """Catch open-ended rows even inside pages, sequences and nullable aliases."""
+    if isinstance(hint, TypeAliasType):
+        _check_contract(hint.__value__, location)
+    elif is_typeddict(hint) or is_dataclass(hint):
+        for name, field in get_type_hints(hint).items():
+            _check_contract(field, f"{location}.{name}")
+    elif get_origin(hint) is not Literal:
+        assert (get_origin(hint) or hint) not in (
+            Any,
+            object,
+            Mapping,
+            dict,
+            RowMapping,
+        ), location
+        for arg in get_args(hint):
+            _check_contract(arg, location)
+
+
 @pytest.mark.parametrize("port", list(ADAPTERS), ids=lambda port: port.__name__)
 def test_adapter_accepts_protocol_calls(port):
     adapter = ADAPTERS[port]
     for name, method in inspect.getmembers(port, inspect.isfunction):
         if name.startswith("_"):
             continue
-        target = inspect.signature(getattr(adapter, name))
+        implementation = getattr(adapter, name)
+        for func in (method, implementation):
+            for field, hint in get_type_hints(func).items():
+                _check_contract(hint, f"{func.__qualname__}.{field}")
+        target = inspect.signature(implementation)
         assert target.return_annotation is not inspect.Signature.empty, name
         assert all(
             param.annotation is not inspect.Parameter.empty

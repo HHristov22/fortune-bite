@@ -6,6 +6,7 @@ import re
 import time
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from typing import TypedDict
 
 from botocore.exceptions import ClientError
 from sqlalchemy import text
@@ -13,8 +14,10 @@ from sqlalchemy.orm import Session
 
 from data.audio import formats
 from data.audio import storage as store
+from data.audio.jobs import CatalogReading, SynthesisRequest
 from data.audio.lifecycle import expire_recordings, flush_retired
 from data.database.runtime import engine
+from data.projections import project, project_many
 from data.repositories.recordings import (
     WORKABLE,
     claim,
@@ -46,7 +49,7 @@ def provider_request(adapter: formats.RecordingFormat, *, queued: bool = False):
         raise
 
 
-def _catalog_key(row, adapter: formats.RecordingFormat) -> str:
+def _catalog_key(row: SynthesisRequest, adapter: formats.RecordingFormat) -> str:
     key = adapter.catalog_key(row)
     if (
         not store.CATALOG.fullmatch(key)
@@ -57,7 +60,7 @@ def _catalog_key(row, adapter: formats.RecordingFormat) -> str:
     return key
 
 
-def catalog_key(row):
+def catalog_key(row: SynthesisRequest) -> str:
     return _catalog_key(row, formats.registry.for_job(row))
 
 
@@ -71,7 +74,7 @@ def cached_duration(key, adapter: formats.RecordingFormat):
     return None
 
 
-def catalog_recording(row):
+def catalog_recording(row: SynthesisRequest) -> tuple[str, int, bool]:
     """Only built-ins may be retained across events. Never hold a DB lock during I/O."""
     adapter = formats.registry.for_job(row)
     key = _catalog_key(row, adapter)
@@ -107,9 +110,8 @@ def prewarm(limit, voices=None):
     if not 1 <= limit <= 20:
         raise ValueError("Expected 1–20 catalog entries")
     with engine.connect() as conn:
-        rows = (
-            conn.execute(
-                text("""
+        records = conn.execute(
+            text("""
             SELECT b.id AS builtin_id,b.spoken_text,v.id AS voice_id,
                 1.00 AS speed,1.00 AS melody,:revision AS model_revision
             FROM (SELECT id,coalesce(spoken_text,display_text) AS spoken_text FROM builtin_fortunes WHERE active ORDER BY id LIMIT :limit) b
@@ -117,16 +119,14 @@ def prewarm(limit, voices=None):
             AND (:all_voices OR v.id = ANY(CAST(:voices AS text[])))
             ORDER BY b.id,v.id
         """),
-                dict(
-                    limit=limit,
-                    revision=formats.registry.current.MODEL_REVISION,
-                    all_voices=voices is None,
-                    voices=voices or [],
-                ),
-            )
-            .mappings()
-            .all()
-        )
+            dict(
+                limit=limit,
+                revision=formats.registry.current.MODEL_REVISION,
+                all_voices=voices is None,
+                voices=voices or [],
+            ),
+        ).mappings()
+        rows = project_many(CatalogReading, records)
     if not rows:
         raise RecordingFailure("empty_catalog")
     generated = 0
@@ -302,9 +302,26 @@ def cleanup(*, seconds=15, batch=500, max_pages=20, resume_only=False):
     log("storage_scan", scanned=scanned, queued=queued, more=bool(cursor))
 
 
-def queue_metrics():
+class QueueMetrics(TypedDict):
+    queued: int
+    failed_jobs: int
+    running: int
+    oldest_seconds: int
+    due: int
+    overdue_seconds: int
+    mean_ready_seconds: float
+    inbox_connections: int
+    retired_objects: int
+    deletion_retries: int
+    oldest_deletion_seconds: int
+    backoff_seconds: int
+    scan_pending: bool
+
+
+def queue_metrics() -> QueueMetrics:
     with engine.connect() as conn:
-        return dict(
+        return project(
+            QueueMetrics,
             conn.execute(
                 text(f"""
             WITH active AS (
@@ -339,7 +356,7 @@ def queue_metrics():
                 {"backoffs": json.dumps(formats.registry.backoffs)},
             )
             .mappings()
-            .one()
+            .one(),
         )
 
 

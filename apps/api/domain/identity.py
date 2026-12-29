@@ -1,10 +1,32 @@
 """Values crossing the boundary of the account use cases."""
 
 from dataclasses import dataclass, field
-from typing import Literal, NoReturn
+from typing import Literal, NoReturn, TypedDict
 from uuid import UUID
 
 from domain.errors import ErrorKind, fail
+
+
+class ProfileView(TypedDict):
+    """Fields returned to the account owner, including legacy optional data."""
+
+    id: UUID
+    username: str
+    avatar_id: int
+    first_name: str
+    middle_name: str
+    last_name: str
+    email: str | None
+    email_verified: bool
+    has_recovery_key: bool
+    gender: Literal["male", "female"] | None
+
+
+class SessionUser(ProfileView):
+    """Additional session data used only while authenticating a request."""
+
+    session_id: UUID
+    csrf_digest: bytes
 
 
 @dataclass(frozen=True)

@@ -2,13 +2,31 @@
 
 from collections.abc import Sequence
 from datetime import datetime
+from typing import TypedDict
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from data.repositories.stock import DRAWN, RECORDINGS, recording_state, stock
-from domain.interfaces.draws import DrawEvent, Row, Stock
+from data.projections import (
+    Columns,
+    ProjectionError,
+    optional_scalar,
+    project,
+    project_many,
+    scalar,
+)
+from data.repositories.stock import (
+    DRAWN,
+    RECORDINGS,
+    StoredAsset,
+    recording_state,
+    stock,
+    stored_recording_state,
+)
+from domain.entities.draw_views import ArchiveEntry, DrawResult, HistoryEntry
+from domain.interfaces.draws import DrawEvent, Stock
+from domain.occasion import AudioMode
 
 _AUDIO = """e.audio_mode='required' AND e.status IN ('open','scheduled') AND e.ends_at>clock_timestamp()"""
 RESULT_SQL = f"""
@@ -23,10 +41,27 @@ WHERE d.user_id=:u AND d.hidden_at IS NULL AND m.status='active' AND g.archived_
 """
 
 
-def _result(row):
+class _Candidate(TypedDict):
+    id: UUID
+    audio_mode: AudioMode
+    assets: list[StoredAsset] | None
+
+
+class _DrawEventRow(TypedDict):
+    title: str
+    status: str
+    timezone: str
+    starts_at: datetime | None
+    ends_at: datetime | None
+    purge_after: datetime | None
+
+
+def _result[T: (HistoryEntry, DrawResult)](contract: type[T], row: Columns) -> T:
     item = dict(row)
+    if "_recordings" not in item or "audio_available" in item:
+        raise ProjectionError("Unexpected draw recording columns")
     item["audio_available"] = recording_state(item.pop("_recordings")) == "ready"
-    return item
+    return project(contract, item)
 
 
 class PostgresDrawRepository:
@@ -37,8 +72,10 @@ class PostgresDrawRepository:
         # Closed published events are shared. Never expose a draft or an expired
         # collection, even when housekeeping has not run yet.
         return bool(
-            self.db.scalar(
-                text("""SELECT e.audio_mode FROM events e
+            optional_scalar(
+                str,
+                self.db.scalar(
+                    text("""SELECT e.audio_mode FROM events e
                 JOIN groups g ON g.id=e.group_id AND g.archived_at IS NULL
                 JOIN memberships m ON m.group_id=g.id AND m.status='active'
                 JOIN users u ON u.id=m.user_id AND u.disabled_at IS NULL
@@ -46,11 +83,12 @@ class PostgresDrawRepository:
                   AND (e.status='closed' OR (e.status IN ('scheduled','open') AND e.ends_at<=clock_timestamp()))
                   AND coalesce(e.purge_after,e.ends_at+interval '2160 hours')>clock_timestamp()
                 FOR SHARE OF e,g,m,u"""),
-                {"e": e, "u": u},
+                    {"e": e, "u": u},
+                ),
             )
         )
 
-    def archive(self, e: UUID) -> Sequence[Row]:
+    def archive(self, e: UUID) -> Sequence[ArchiveEntry]:
         # Do not join draws. The same list includes both claimed and unclaimed texts.
         rows = self.db.execute(
             text("""SELECT f.display_text, u.first_name || ' ' || u.last_name AS author_name,
@@ -60,7 +98,7 @@ class PostgresDrawRepository:
               WHERE f.event_id=:e ORDER BY f.id"""),
             {"e": e},
         )
-        return [dict(row) for row in rows.mappings()]
+        return project_many(ArchiveEntry, rows.mappings())
 
     def history(
         self,
@@ -70,7 +108,7 @@ class PostgresDrawRepository:
         before: UUID | None,
         draw: UUID | None,
         limit: int,
-    ) -> Sequence[Row]:
+    ) -> Sequence[HistoryEntry]:
         # Live and archived titles are shared, not snapshots from the day of a draw.
         # Both may contain a rename that happened after the recipient left.
         page = (
@@ -105,7 +143,7 @@ class PostgresDrawRepository:
             .mappings()
             .all()
         )
-        return [_result(row) for row in page]
+        return [_result(HistoryEntry, row) for row in page]
 
     def event(self, e: UUID, u: UUID, *, lock: bool) -> DrawEvent | None:
         # Keep the allocation lock before membership locks, as for table deletion.
@@ -121,19 +159,22 @@ class PostgresDrawRepository:
             .mappings()
             .first()
         )
-        if not record or not self.db.scalar(
-            text("""
+        if not record or not optional_scalar(
+            bool,
+            self.db.scalar(
+                text("""
             SELECT true FROM events e JOIN memberships m ON m.group_id=e.group_id
             JOIN users u ON u.id=m.user_id JOIN groups g ON g.id=m.group_id
             WHERE e.id=:e AND e.status<>'draft' AND m.user_id=:u AND m.status='active' AND u.disabled_at IS NULL
               AND g.archived_at IS NULL FOR SHARE OF m,u,g"""),
-            {"e": e, "u": u},
+                {"e": e, "u": u},
+            ),
         ):
             return None
-        return DrawEvent(**record)
+        return DrawEvent(**project(_DrawEventRow, record))
 
     def now(self) -> datetime:
-        return self.db.scalar(text("SELECT clock_timestamp()"))
+        return scalar(datetime, self.db.scalar(text("SELECT clock_timestamp()")))
 
     def transition(self, e: UUID, status: str) -> None:
         if status == "closed":
@@ -145,7 +186,7 @@ class PostgresDrawRepository:
             raise ValueError("Invalid draw transition")
         self.db.execute(text(sql), {"e": e})
 
-    def results(self, e: UUID, u: UUID) -> Sequence[Row]:
+    def results(self, e: UUID, u: UUID) -> Sequence[DrawResult]:
         results = (
             self.db.execute(
                 text(RESULT_SQL + " AND d.event_id=:e ORDER BY d.drawn_at DESC"),
@@ -154,12 +195,12 @@ class PostgresDrawRepository:
             .mappings()
             .all()
         )
-        return [_result(row) for row in results]
+        return [_result(DrawResult, row) for row in results]
 
     def stock(self, e: UUID) -> Stock:
         return stock(self.db, e)
 
-    def existing(self, e: UUID, u: UUID, request_id: UUID) -> Row | None:
+    def existing(self, e: UUID, u: UUID, request_id: UUID) -> DrawResult | None:
         row = (
             self.db.execute(
                 text(RESULT_SQL + " AND d.event_id=:e AND d.request_id=:r"),
@@ -168,15 +209,18 @@ class PostgresDrawRepository:
             .mappings()
             .first()
         )
-        return _result(row) if row else None
+        return _result(DrawResult, row) if row else None
 
     def hidden(self, e: UUID, u: UUID, request_id: UUID) -> bool:
         return bool(
-            self.db.scalar(
-                text(
-                    "SELECT 1 FROM draws WHERE user_id=:u AND event_id=:e AND request_id=:r AND hidden_at IS NOT NULL"
+            optional_scalar(
+                int,
+                self.db.scalar(
+                    text(
+                        "SELECT 1 FROM draws WHERE user_id=:u AND event_id=:e AND request_id=:r AND hidden_at IS NOT NULL"
+                    ),
+                    {"e": e, "u": u, "r": request_id},
                 ),
-                {"e": e, "u": u, "r": request_id},
             )
         )
 
@@ -189,19 +233,23 @@ class PostgresDrawRepository:
             {"e": e},
         )
         return [
-            row.id
-            for row in candidates
-            if row.audio_mode == "text_only" or recording_state(row.assets) == "ready"
+            row["id"]
+            for row in project_many(_Candidate, candidates.mappings())
+            if row["audio_mode"] == "text_only"
+            or stored_recording_state(row["assets"]) == "ready"
         ]
 
     def allocate(self, e: UUID, u: UUID, request_id: UUID, fortune: UUID) -> bool:
         # Recheck at write time in case a lock wait crossed the deadline.
         return bool(
-            self.db.scalar(
-                text("""INSERT INTO draws(event_id,user_id,fortune_id,request_id)
+            optional_scalar(
+                UUID,
+                self.db.scalar(
+                    text("""INSERT INTO draws(event_id,user_id,fortune_id,request_id)
             SELECT id,:u,:f,:r FROM events WHERE id=:e AND status='open'
               AND (starts_at IS NULL OR starts_at<=clock_timestamp())
               AND ends_at>clock_timestamp() RETURNING id"""),
-                {"e": e, "u": u, "r": request_id, "f": fortune},
+                    {"e": e, "u": u, "r": request_id, "f": fortune},
+                ),
             )
         )

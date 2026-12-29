@@ -1,14 +1,17 @@
 """One readiness decision for table counts, draws and personal playback links."""
 
-from collections.abc import Mapping, Sequence
-from decimal import Decimal
-from typing import Any, Literal
+from collections.abc import Sequence
+from decimal import Decimal, InvalidOperation
+from typing import TypedDict
 from uuid import UUID
 
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from data.audio import formats
-from domain.interfaces.audio import Row
+from data.projections import Columns, ProjectionError, project
+from domain.entities.recordings import AssetStatus, RecordingMetadata
+from domain.entities.stock import Stock
 
 DRAWN = (
     """EXISTS (SELECT FROM draws d WHERE d.event_id=f.event_id AND d.fortune_id=f.id)"""
@@ -28,20 +31,65 @@ RECORDINGS = """(
 )"""
 
 
-def recording_state(
-    candidates: Sequence[Row] | None,
-) -> Literal["ready", "failed", "pending"]:
+class StoredAsset(TypedDict):
+    """PostgreSQL JSON aggregate, before UUID and numeric conversion."""
+
+    event_id: str
+    fortune_id: str
+    content_version: int
+    voice_id: str
+    model_revision: str
+    spoken_text: str
+    fingerprint: str
+    object_key: str | None
+    status: AssetStatus
+    speed: str
+    melody: str
+
+
+class _Assets(TypedDict):
+    assets: list[StoredAsset] | None
+
+
+class _Batch(TypedDict):
+    assets: list[list[StoredAsset] | None] | None
+
+
+class RecordingCounts(TypedDict):
+    ready: int
+    failed: int
+    pending: int
+
+
+def recording_state(candidates: object) -> AssetStatus:
+    return stored_recording_state(project(_Assets, {"assets": candidates})["assets"])
+
+
+def stored_recording_state(candidates: Sequence[StoredAsset] | None) -> AssetStatus:
     """A missing file under repair is pending. Incompatible metadata cannot play."""
     failed = False
     for row in candidates or ():
         # Restore the same types and decimal precision as queue.versions().
-        version = {
-            **row,
-            "event_id": UUID(row["event_id"]),
-            "fortune_id": UUID(row["fortune_id"]),
-            "speed": Decimal(row["speed"]),
-            "melody": Decimal(row["melody"]),
-        }
+        try:
+            event_id, fortune_id = UUID(row["event_id"]), UUID(row["fortune_id"])
+            speed, melody = Decimal(row["speed"]), Decimal(row["melody"])
+        except (ValueError, InvalidOperation):
+            raise ProjectionError(
+                "Invalid recording identity or reading settings"
+            ) from None
+        version = RecordingMetadata(
+            event_id=event_id,
+            fortune_id=fortune_id,
+            speed=speed,
+            melody=melody,
+            content_version=row["content_version"],
+            spoken_text=row["spoken_text"],
+            voice_id=row["voice_id"],
+            model_revision=row["model_revision"],
+            status=row["status"],
+            fingerprint=row["fingerprint"],
+            object_key=row["object_key"],
+        )
         if row["status"] == "failed" or not formats.matches_fingerprint(version):
             failed = True
         elif row["status"] == "ready":
@@ -64,23 +112,41 @@ WHERE f.event_id=e.id
 """
 
 
-def recording_counts(row: Mapping[str, Any]) -> dict[str, Any]:
+def recording_counts(value: object) -> RecordingCounts:
+    batch = project(_Batch, {"assets": value})
+    counts = RecordingCounts(ready=0, failed=0, pending=0)
+    for candidates in batch["assets"] or ():
+        counts[stored_recording_state(candidates)] += 1
+    return counts
+
+
+class _Immediate(TypedDict):
+    total: int
+    remaining: int
+
+
+def with_stock[T: Stock](contract: type[T], row: Columns) -> T:
+    """Replace the private asset aggregate with validated counts in the target view."""
     result = dict(row)
-    result.update(ready=0, pending=0, failed=0)
-    for candidates in result.pop("_recordings") or ():
-        result[recording_state(candidates)] += 1
-    return result
+    if (
+        not {"_recordings", "total", "remaining"} <= result.keys()
+        or {"failed", "pending"} & result.keys()
+    ):
+        raise ProjectionError("Unexpected stock columns")
+    counts = recording_counts(result.pop("_recordings"))
+    initial = project(
+        _Immediate, {"total": result.pop("total"), "remaining": result.pop("remaining")}
+    )
+    stock = Stock(
+        total=initial["total"] + counts["ready"],
+        remaining=initial["remaining"] + counts["ready"],
+        pending=counts["pending"],
+        failed=counts["failed"],
+    )
+    return project(contract, {**result, **stock})
 
 
-def with_stock(row: Mapping[str, Any]) -> dict[str, Any]:
-    result = recording_counts(row)
-    ready = result.pop("ready")
-    result["remaining"] += ready
-    result["total"] += ready
-    return result
-
-
-def stock(db, event_id):
+def stock(db: Session, event_id: UUID) -> Stock:
     row = (
         db.execute(
             text(
@@ -91,4 +157,4 @@ def stock(db, event_id):
         .mappings()
         .one()
     )
-    return with_stock(row)
+    return with_stock(Stock, row)

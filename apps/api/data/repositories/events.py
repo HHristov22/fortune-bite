@@ -1,11 +1,20 @@
 from collections.abc import Iterable, Sequence
 from datetime import datetime
+from typing import TypedDict
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from data.audio import formats, queue
+from data.projections import (
+    ProjectionError,
+    optional_scalar,
+    project,
+    project_many,
+    project_optional,
+    scalar,
+)
 from data.repositories.group_access import (
     OCCASION_ORDER,
     RETAINED,
@@ -17,8 +26,22 @@ from data.repositories.group_access import (
 )
 from data.repositories.stock import STOCK_SQL, with_stock
 from data.repositories.voices import check_voice
+from domain.entities.event_views import (
+    CatalogChoice,
+    CatalogEntry,
+    EventListing,
+    EventView,
+    FortuneVersion,
+    FortuneView,
+    MemberCounts,
+    ProposalForApproval,
+    ProposalView,
+    ReadableEvent,
+    SettingsUpdate,
+)
 from domain.entities.events import EventState
-from domain.interfaces.events import CatalogEvent, Row
+from domain.inputs import ManualValues
+from domain.interfaces.events import CatalogEvent
 from domain.occasion import AudioMode, WriterMode
 
 # A legacy event can return to editing and retain reusable recordings. Choose a
@@ -40,7 +63,7 @@ EVENT = f"""SELECT e.id,e.title,e.group_id,e.version,s.added AS target_count,e.t
     s.added AS count,s.total,s.remaining,s._recordings FROM events e CROSS JOIN LATERAL ({STOCK_SQL}) s """
 FORTUNES = """SELECT f.id,display_text,
     EXISTS(SELECT FROM draws d WHERE d.event_id=f.event_id AND d.fortune_id=f.id) AS drawn,
-    u.first_name || ' ' || u.last_name AS author_name,author_id,content_version,
+    u.first_name || ' ' || u.last_name AS author_name,u.id AS author_id,content_version,
     CASE WHEN builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source FROM fortunes f
     LEFT JOIN users u ON u.id=f.author_id AND u.disabled_at IS NULL
     WHERE event_id=:e """
@@ -50,17 +73,36 @@ READABLE_EVENT = f"""FROM events b WHERE b.id=:e AND {RETAINED.format(event="b")
     FOR SHARE OF b"""
 
 
+class _CatalogEventRow(TypedDict):
+    group_id: UUID
+    status: str
+    ends_at: datetime | None
+
+
+class _LockedEventRow(_CatalogEventRow):
+    id: UUID
+    version: int
+    audio_mode: AudioMode
+    voice_id: str
+    writer_mode: WriterMode
+
+
 class PostgresEventRepository:
     """All operations share the request transaction and its event lock."""
 
     def __init__(self, db: Session):
         self.db = db
 
-    def summary(self, e: UUID, u: UUID) -> Row:
-        return with_stock(one(self.db, EVENT + "WHERE e.id=:e", e=e, u=u))
+    def summary(self, e: UUID, u: UUID) -> EventView:
+        row = (
+            self.db.execute(text(EVENT + "WHERE e.id=:e"), {"e": e, "u": u})
+            .mappings()
+            .one()
+        )
+        return with_stock(EventView, row)
 
-    def proposals(self, e: UUID, u: UUID, owner: bool) -> Sequence[Row]:
-        return rows(
+    def proposals(self, e: UUID, u: UUID, owner: bool) -> Sequence[ProposalView]:
+        records = rows(
             self.db,
             """SELECT p.id,p.display_text,u.first_name || ' ' || u.last_name AS author_name,
             CASE WHEN p.builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source
@@ -70,10 +112,11 @@ class PostgresEventRepository:
             u=u,
             owner=owner,
         )
+        return project_many(ProposalView, records)
 
     def list_events(
         self, g: UUID, u: UUID, view: str | None, before: UUID | None
-    ) -> Sequence[Row] | Row:
+    ) -> EventListing:
         if view != "past":
             active = f"AND NOT {READ_ONLY}" if view == "current" else ""
             visible = rows(
@@ -82,7 +125,7 @@ class PostgresEventRepository:
                 g=g,
                 u=u,
             )
-            return [with_stock(row) for row in visible]
+            return [with_stock(EventView, row) for row in visible]
 
         # The first ten rows alone reach the lateral portion aggregates. The
         # eleventh is a lookahead so a full last page needs no empty request.
@@ -107,9 +150,19 @@ class PostgresEventRepository:
             u=u,
             before=before,
         )
+        items: list[EventView] = []
+        has_more = False
+        for row in page:
+            # Pagination metadata is local to this query, never part of EventView.
+            fields = dict(row)
+            marker = fields.pop("has_more", None)
+            if not isinstance(marker, bool):
+                raise ProjectionError("Missing or invalid event pagination marker")
+            has_more = marker
+            items.append(with_stock(EventView, fields))
         return {
-            "items": [with_stock(row) for row in page],
-            "next_before": page[-1].id if page and page[-1].has_more else None,
+            "items": items,
+            "next_before": items[-1]["id"] if has_more else None,
         }
 
     def sync_size(self, event: EventState) -> None:
@@ -147,35 +200,41 @@ class PostgresEventRepository:
                 FROM events WHERE id=:e FOR UPDATE""",
             e=e,
         )
-        return EventState(**row) if row else None
+        return EventState(**project(_LockedEventRow, row)) if row is not None else None
 
     def catalog_event(self, e: UUID) -> CatalogEvent | None:
         row = one(
             self.db, "SELECT b.group_id, b.status, b.ends_at " + READABLE_EVENT, e=e
         )
-        return CatalogEvent(**row) if row is not None else None
+        return (
+            CatalogEvent(**project(_CatalogEventRow, row)) if row is not None else None
+        )
 
-    def readable(self, e: UUID) -> Row | None:
-        return one(
+    def readable(self, e: UUID) -> ReadableEvent | None:
+        record = one(
             self.db,
             """SELECT b.group_id, EXISTS(SELECT FROM events x WHERE x.group_id=b.group_id
                     AND x.legacy_extra) AS has_legacy """
             + READABLE_EVENT,
             e=e,
         )
+        return project_optional(ReadableEvent, record)
 
-    def member_counts(self, e: UUID, group_id: UUID) -> Row:
-        return one(
-            self.db,
-            """
+    def member_counts(self, e: UUID, group_id: UUID) -> MemberCounts:
+        record = (
+            self.db.execute(
+                text("""
                 SELECT count(*) AS member_count,
                   count(*) FILTER(WHERE EXISTS(SELECT FROM draws d WHERE d.event_id=:e AND d.user_id=m.user_id)) AS drawn_count
                 FROM memberships m JOIN users u ON u.id=m.user_id
                 WHERE m.group_id=:g AND m.status='active' AND u.disabled_at IS NULL
-            """,
-            e=e,
-            g=group_id,
+            """),
+                {"e": e, "g": group_id},
+            )
+            .mappings()
+            .one()
         )
+        return project(MemberCounts, record)
 
     def write_mode(self, event: EventState, mode: WriterMode) -> None:
         self.db.execute(
@@ -183,7 +242,7 @@ class PostgresEventRepository:
             {"e": event.id, "mode": mode},
         )
 
-    def save_settings(self, e: UUID, values: Row) -> None:
+    def save_settings(self, e: UUID, values: SettingsUpdate) -> None:
         if "ends_at" in values:
             self.db.execute(
                 text("""UPDATE events SET timezone='Europe/Sofia', ends_at=:ends_at
@@ -197,60 +256,64 @@ class PostgresEventRepository:
             {**values, "e": e},
         )
 
-    def duplicate(
-        self, event: EventState, values: Row, exclude: UUID | None
-    ) -> Row | None:
-        return one(
-            self.db,
-            """SELECT id FROM fortunes WHERE event_id=:e AND normalized_key=:key AND id IS DISTINCT FROM :f
-                UNION ALL SELECT id FROM fortune_proposals WHERE event_id=:e AND normalized_key=:key LIMIT 1""",
-            e=event.id,
-            key=values["key"],
-            f=exclude,
+    def duplicate(self, event: EventState, key: str, exclude: UUID | None) -> bool:
+        duplicate = self.db.scalar(
+            text("""SELECT EXISTS(
+                SELECT FROM fortunes WHERE event_id=:e AND normalized_key=:key AND id IS DISTINCT FROM :f
+                UNION ALL SELECT FROM fortune_proposals WHERE event_id=:e AND normalized_key=:key
+            )"""),
+            {"e": event.id, "key": key, "f": exclude},
         )
+        return scalar(bool, duplicate)
 
     def fortune_count(self, event: EventState) -> int:
-        return self.db.scalar(
+        count = self.db.scalar(
             text("SELECT count(*) FROM fortunes WHERE event_id=:e"), {"e": event.id}
         )
+        return scalar(int, count)
 
     def proposal_count(self, e: UUID) -> int:
-        return self.db.scalar(
+        count = self.db.scalar(
             text("SELECT count(*) FROM fortune_proposals WHERE event_id=:e"), {"e": e}
         )
+        return scalar(int, count)
 
-    def admit(self, event: EventState, values: Row, author: UUID) -> None:
+    def admit(self, event: EventState, values: ManualValues, author: UUID) -> None:
         self.db.execute(
             text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
                 VALUES(:e,:g,:u,:display,:spoken,:key)"""),
             {**values, "e": event.id, "g": event.group_id, "u": author},
         )
 
-    def proposal(self, e: UUID, p: UUID) -> Row | None:
-        return one(
+    def proposal(self, e: UUID, p: UUID) -> ProposalForApproval | None:
+        record = one(
             self.db,
-            "SELECT * FROM fortune_proposals WHERE event_id=:e AND id=:p",
+            """SELECT user_id,builtin_id,display_text,spoken_text
+                FROM fortune_proposals WHERE event_id=:e AND id=:p""",
             e=e,
             p=p,
         )
+        return project_optional(ProposalForApproval, record)
 
-    def fortune(self, e: UUID, f: UUID) -> Row | None:
-        return one(
+    def fortune(self, e: UUID, f: UUID) -> FortuneVersion | None:
+        record = one(
             self.db,
             "SELECT author_id,content_version FROM fortunes WHERE event_id=:e AND id=:f",
             e=e,
             f=f,
         )
+        return project_optional(FortuneVersion, record)
 
     def drawn(self, e: UUID, f: UUID) -> bool:
-        return self.db.scalar(
+        drawn = self.db.scalar(
             text(
                 "SELECT EXISTS(SELECT FROM draws WHERE event_id=:e AND fortune_id=:f)"
             ),
             {"e": e, "f": f},
         )
+        return scalar(bool, drawn)
 
-    def update(self, e: UUID, f: UUID, values: Row) -> None:
+    def update(self, e: UUID, f: UUID, values: ManualValues) -> None:
         self.db.execute(
             text("""UPDATE fortunes SET display_text=:display,spoken_text=:spoken,normalized_key=:key,
                 content_version=content_version+1 WHERE event_id=:e AND id=:f"""),
@@ -268,8 +331,8 @@ class PostgresEventRepository:
             text("DELETE FROM fortunes WHERE event_id=:e AND id=:f"), {"e": e, "f": f}
         )
 
-    def catalog(self, e: UUID, u: UUID, owner: bool) -> Sequence[Row]:
-        return rows(
+    def catalog(self, e: UUID, u: UUID, owner: bool) -> Sequence[CatalogChoice]:
+        records = rows(
             self.db,
             """SELECT b.id,b.display_text,
                 EXISTS(SELECT FROM fortunes f WHERE f.event_id=:e
@@ -282,10 +345,13 @@ class PostgresEventRepository:
             u=u,
             owner=owner,
         )
+        return project_many(CatalogChoice, records)
 
-    def lock_catalog(self, event: EventState, ids: Sequence[UUID]) -> Sequence[Row]:
+    def lock_catalog(
+        self, event: EventState, ids: Sequence[UUID]
+    ) -> Sequence[CatalogEntry]:
         # Hold a shared lock through commit so a catalog refresh cannot change approved text.
-        return rows(
+        records = rows(
             self.db,
             """SELECT b.id,b.display_text,b.spoken_text,b.normalized_key FROM builtin_fortunes b
                 WHERE b.active AND b.id=ANY(CAST(:ids AS uuid[]))
@@ -297,9 +363,10 @@ class PostgresEventRepository:
             e=event.id,
             ids=list(ids),
         )
+        return project_many(CatalogEntry, records)
 
     def save_catalog(
-        self, event: EventState, selected: Sequence[Row], proposer: UUID | None
+        self, event: EventState, selected: Sequence[CatalogEntry], proposer: UUID | None
     ) -> None:
         statement = (
             """INSERT INTO fortune_proposals(event_id,group_id,user_id,builtin_id,display_text,spoken_text,normalized_key)
@@ -325,7 +392,7 @@ class PostgresEventRepository:
         )
 
     def now(self) -> datetime:
-        return self.db.scalar(text("SELECT clock_timestamp()"))
+        return scalar(datetime, self.db.scalar(text("SELECT clock_timestamp()")))
 
     def start(self, e: UUID, now: datetime) -> None:
         self.db.execute(
@@ -343,28 +410,32 @@ class PostgresEventRepository:
         self.db.execute(text("DELETE FROM events WHERE id=:e"), {"e": e})
 
     def advance(self, event: EventState, status: str | None) -> UUID | None:
-        return self.db.scalar(
+        event_id = self.db.scalar(
             text("""UPDATE events SET version=version+1,status=coalesce(:status,status)
                      WHERE id=:e AND (ends_at IS NULL OR ends_at>clock_timestamp()) RETURNING id"""),
             {"e": event.id, "status": status},
         )
+        return optional_scalar(UUID, event_id)
 
-    def fortunes(self, e: UUID, u: UUID, owner: bool) -> Sequence[Row]:
-        return rows(
+    def fortunes(self, e: UUID, u: UUID, owner: bool) -> Sequence[FortuneView]:
+        records = rows(
             self.db,
             FORTUNES + " AND (:owner OR f.author_id=:u) ORDER BY f.id",
             e=e,
             owner=owner,
             u=u,
         )
+        return project_many(FortuneView, records)
 
     def has_fortunes(self, e: UUID) -> bool:
-        return self.db.scalar(
+        exists = self.db.scalar(
             text("SELECT EXISTS(SELECT FROM fortunes WHERE event_id=:e)"), {"e": e}
         )
+        return scalar(bool, exists)
 
-    def by_author(self, e: UUID, u: UUID) -> Sequence[Row]:
-        return rows(self.db, FORTUNES + " AND author_id=:u ORDER BY f.id", e=e, u=u)
+    def by_author(self, e: UUID, u: UUID) -> Sequence[FortuneView]:
+        records = rows(self.db, FORTUNES + " AND author_id=:u ORDER BY f.id", e=e, u=u)
+        return project_many(FortuneView, records)
 
     def open_event(self, event: EventState) -> None:
         self.db.execute(
@@ -373,7 +444,7 @@ class PostgresEventRepository:
             {"e": event.id, "model": formats.registry.current.MODEL_REVISION},
         )
 
-    def propose(self, event: EventState, values: Row, u: UUID) -> None:
+    def propose(self, event: EventState, values: ManualValues, u: UUID) -> None:
         self.db.execute(
             text("""INSERT INTO fortune_proposals(event_id,group_id,user_id,display_text,normalized_key)
                     VALUES(:e,:g,:u,:display,:key)"""),
@@ -381,20 +452,22 @@ class PostgresEventRepository:
         )
 
     def delete_proposal(self, e: UUID, p: UUID) -> UUID | None:
-        return self.db.scalar(
+        proposal_id = self.db.scalar(
             text(
                 "DELETE FROM fortune_proposals WHERE event_id=:e AND id=:p RETURNING id"
             ),
             {"e": e, "p": p},
         )
+        return optional_scalar(UUID, proposal_id)
 
     def withdraw(self, e: UUID, p: UUID, u: UUID) -> UUID | None:
-        return self.db.scalar(
+        proposal_id = self.db.scalar(
             text(
                 "DELETE FROM fortune_proposals WHERE event_id=:e AND id=:p AND user_id=:u RETURNING id"
             ),
             {"e": e, "p": p, "u": u},
         )
+        return optional_scalar(UUID, proposal_id)
 
     def reset(self, e: UUID) -> None:
         self.db.execute(
@@ -405,12 +478,13 @@ class PostgresEventRepository:
         )
 
     def spoken(self, event: EventState) -> Iterable[str]:
-        return self.db.scalars(
+        values = self.db.scalars(
             text(
                 "SELECT coalesce(spoken_text,display_text) FROM fortunes WHERE event_id=:e"
             ),
             {"e": event.id},
         )
+        return (scalar(str, value) for value in values)
 
     def prepare(self, e: UUID) -> None:
         self.db.execute(
@@ -421,10 +495,11 @@ class PostgresEventRepository:
         )
 
     def has_private_text(self, e: UUID) -> int | None:
-        return self.db.scalar(
+        marker = self.db.scalar(
             text(
                 """select 1 from fortunes where event_id=:e and author_id is not null
                         union all select 1 from fortune_proposals where event_id=:e limit 1"""
             ),
             dict(e=e),
         )
+        return optional_scalar(int, marker)

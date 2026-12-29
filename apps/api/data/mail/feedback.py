@@ -1,6 +1,7 @@
 """Render only the content intended for the given audience."""
 
 import smtplib
+from datetime import datetime
 from html import escape
 from zoneinfo import ZoneInfo
 
@@ -8,6 +9,10 @@ import httpx
 
 from data.mail import delivery as mail_delivery
 from data.mail.templates import Letter
+from data.models.feedback import ClaimedDelivery
+from domain.entities.feedback import FeedbackKind
+from domain.interfaces.feedback import OwnerPayload
+from domain.policies.delivery import DeliveryState
 
 RATINGS = (
     "Загоря баницата!",
@@ -35,7 +40,9 @@ OPENINGS = {
 ALERT = "#ac152b"
 
 
-def letter(subject, title, plain, body, ref, *, problem=False):
+def letter(
+    subject: str, title: str, plain: str, body: str, ref: str, *, problem: bool = False
+) -> Letter:
     ink = ALERT if problem else "#143f36"
     footer = f"Номер на отзива · {ref}"
     html = f"""<!doctype html><html lang="bg"><head><meta charset="utf-8">
@@ -51,9 +58,9 @@ def letter(subject, title, plain, body, ref, *, problem=False):
     return Letter(subject, f"{title}\n\n{plain}\n\n{footer}", html, {})
 
 
-def confirmation(ref, kind=None):
+def confirmation(ref: str, kind: FeedbackKind | None = None) -> Letter:
     # Older queued confirmations have no category.
-    opening = OPENINGS.get(kind, "Получихме обратната ти връзка!")
+    opening = OPENINGS[kind] if kind is not None else "Получихме обратната ти връзка!"
     thanks = "Благодарим ти от сърце, че отдели време да споделиш"
     emphasis = "впечатленията си с нас"
     wish = "А баницата може да свърши, но късметът ти никога!"
@@ -81,7 +88,7 @@ def confirmation(ref, kind=None):
     )
 
 
-def owner_notice(data, ref, created):
+def owner_notice(data: OwnerPayload, ref: str, created: datetime) -> Letter:
     problem = data["kind"] == "problem"
     title = TITLES[data["kind"]]
     subject = f"[FortuneBite] {title}"
@@ -94,7 +101,7 @@ def owner_notice(data, ref, created):
         fields["Оценка"] = f"{rating}/5 · {RATINGS[rating - 1]}"
         subject += f" · {rating}/5"
     if problem:
-        fields["Категория"] = AREAS.get(data.get("area"), "Не е посочена")
+        fields["Категория"] = AREAS[data["area"]] if "area" in data else "Не е посочена"
     plain = "\n".join(f"{k} · {v}" for k, v in fields.items())
     body = "".join(
         f'<p style="margin:0 0 6px"><strong>{k}</strong> · {escape(v)}</p>'
@@ -115,13 +122,12 @@ def owner_notice(data, ref, created):
     return letter(subject + " · " + ref, title, plain, body, ref, problem=problem)
 
 
-def deliver_feedback(job, *, local):
+def deliver_feedback(job: ClaimedDelivery, *, local: bool) -> DeliveryState:
     ref = job["reference"]
-    payload = job["payload"]
     letter = (
-        owner_notice(payload, ref, job["created_at"])
+        owner_notice(job["payload"], ref, job["created_at"])
         if job["audience"] == "owner"
-        else confirmation(ref, payload.get("kind"))
+        else confirmation(ref, job["payload"].get("kind"))
     )
     try:
         mail_delivery.deliver(

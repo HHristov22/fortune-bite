@@ -7,26 +7,30 @@ from sqlalchemy.orm import Session
 
 from data.audio import queue
 from data.database.runtime import consume_limit
-from domain.interfaces.audio import Row
+from data.projections import optional_scalar, project_many, project_optional, scalar
+from domain.entities.recordings import AudioAccess, RecordingVersion, VoiceInfo
 
 
 class PostgresAudioRepository:
     def __init__(self, db: Session):
         self.db = db
 
-    def voices(self) -> Sequence[Row]:
+    def voices(self) -> Sequence[VoiceInfo]:
         rows = self.db.execute(
             text("select id,label from voices where active order by id")
         )
-        return [dict(row) for row in rows.mappings()]
+        return project_many(VoiceInfo, rows.mappings())
 
     def active(self, v: str) -> bool | None:
-        return self.db.scalar(text("select active from voices where id=:v"), {"v": v})
+        return optional_scalar(
+            bool,
+            self.db.scalar(text("select active from voices where id=:v"), {"v": v}),
+        )
 
     def now(self) -> datetime:
-        return self.db.scalar(text("select clock_timestamp()"))
+        return scalar(datetime, self.db.scalar(text("select clock_timestamp()")))
 
-    def versions(self, e: UUID, f: UUID | None = None) -> Sequence[Row]:
+    def versions(self, e: UUID, f: UUID | None = None) -> Sequence[RecordingVersion]:
         return queue.versions(self.db, e, f)
 
     def reset(self, asset_id: UUID) -> None:
@@ -36,7 +40,7 @@ class PostgresAudioRepository:
         consume_limit(self.db, "audio-kick:" + str(u), 30, 60)
         queue.mark_queued(self.db)
 
-    def member(self, e: UUID, u: UUID, lock: bool) -> Row | None:
+    def member(self, e: UUID, u: UUID, lock: bool) -> AudioAccess | None:
         row = (
             self.db.execute(
                 text(
@@ -51,22 +55,29 @@ class PostgresAudioRepository:
             .mappings()
             .first()
         )
-        return dict(row) if row is not None else None
+        return project_optional(AudioAccess, row)
 
-    def repair(self, e: UUID, row: Row) -> bool:
-        if not self.db.scalar(
-            text("""select id from events where id=:e and status<>'closed'
+    def repair(self, e: UUID, row: RecordingVersion) -> bool:
+        asset = row["asset_id"]
+        if asset is None or not optional_scalar(
+            UUID,
+            self.db.scalar(
+                text("""select id from events where id=:e and status<>'closed'
                 and (ends_at is null or ends_at>clock_timestamp()) for update"""),
-            {"e": e},
+                {"e": e},
+            ),
         ):
             return False
-        if self.db.scalar(
-            text(
-                "select id from audio_assets where id=:a and status='ready' and object_key=:k for update"
+        if optional_scalar(
+            UUID,
+            self.db.scalar(
+                text(
+                    "select id from audio_assets where id=:a and status='ready' and object_key=:k for update"
+                ),
+                {"a": asset, "k": row["object_key"]},
             ),
-            {"a": row["asset_id"], "k": row["object_key"]},
         ):
-            queue.reset(self.db, row["asset_id"])
+            queue.reset(self.db, asset)
             self.db.execute(
                 text(
                     "update events set status='preparing',version=version+1 where id=:e and status='ready'"
@@ -77,23 +88,31 @@ class PostgresAudioRepository:
         return False
 
     def available(self, e: UUID) -> bool | None:
-        return self.db.scalar(
-            text("""select true from events where id=:e and status<>'closed'
+        return optional_scalar(
+            bool,
+            self.db.scalar(
+                text("""select true from events where id=:e and status<>'closed'
                 and (ends_at is null or ends_at>clock_timestamp())"""),
-            {"e": e},
+                {"e": e},
+            ),
         )
 
     def authored(self, e: UUID, f: UUID, u: UUID) -> bool | None:
-        return self.db.scalar(
-            text(
-                "select true from fortunes where event_id=:e and id=:f and author_id=:u"
+        return optional_scalar(
+            bool,
+            self.db.scalar(
+                text(
+                    "select true from fortunes where event_id=:e and id=:f and author_id=:u"
+                ),
+                {"e": e, "f": f, "u": u},
             ),
-            {"e": e, "f": f, "u": u},
         )
 
     def received(self, e: UUID, u: UUID, draw_id: UUID | None) -> UUID | None:
-        return self.db.scalar(
-            text("""
+        return optional_scalar(
+            UUID,
+            self.db.scalar(
+                text("""
         select d.fortune_id from draws d join events e on e.id=d.event_id
         join memberships m on m.group_id=e.group_id and m.user_id=d.user_id
         join groups g on g.id=e.group_id
@@ -102,5 +121,6 @@ class PostgresAudioRepository:
           and e.audio_mode='required' and e.status in ('open','scheduled') and e.ends_at>clock_timestamp()
         order by d.drawn_at desc, d.id desc limit 1
     """),
-            {"e": e, "u": u, "draw_id": draw_id},
+                {"e": e, "u": u, "draw_id": draw_id},
+            ),
         )

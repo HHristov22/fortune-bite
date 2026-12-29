@@ -210,14 +210,14 @@ def legacy_enqueue(conn, eid):
     audio_queue.check_capacity(conn, eid, len(rows), replacing=True)
     audio_queue.invalidate(conn, eid)
     for row in rows:
-        assert row.model_revision == formats.registry.current.MODEL_REVISION
+        assert row["model_revision"] == formats.registry.current.MODEL_REVISION
         asset = conn.execute(
             text("""
             INSERT INTO audio_assets(event_id,fortune_id,fingerprint) VALUES(:e,:f,:fp)
             ON CONFLICT(event_id,fortune_id,fingerprint) DO UPDATE
             SET status=CASE WHEN audio_assets.object_key IS NOT NULL THEN 'ready' ELSE 'pending' END
             RETURNING id,status,object_key"""),
-            dict(e=eid, f=row.fortune_id, fp=audio_queue.fingerprint(row)),
+            dict(e=eid, f=row["fortune_id"], fp=audio_queue.fingerprint(row)),
         ).one()
         assert asset.status == "pending"
         conn.execute(

@@ -154,7 +154,7 @@ def _object_access():
         raise
 
 
-def size(key):
+def size(key: str) -> int:
     key = media_key(key)
     if local():
         return (directory() / key).stat().st_size

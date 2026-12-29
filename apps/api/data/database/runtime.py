@@ -1,6 +1,7 @@
 """PostgreSQL connection, function-scoped transaction and rate counters."""
 
 from contextlib import asynccontextmanager, nullcontext
+from typing import TypedDict
 
 import anyio
 from sqlalchemy import URL, Connection, NullPool, create_engine, make_url, text
@@ -9,7 +10,9 @@ from sqlalchemy.orm import Session
 
 from config.settings import env, local, origin
 from data.mail.delivery import cloud_mail_ready, local_gmail_enabled
+from data.projections import project, project_optional
 from domain.errors import DomainError, ErrorKind
+from domain.identity import SessionUser
 from domain.policies.sessions import IDLE_SECONDS
 from domain.security import digest
 
@@ -73,20 +76,30 @@ async def get_db(*, read_only: bool = False):
             await anyio.to_thread.run_sync(db.close, limiter=teardown)
 
 
-def _record_hit(db: Session | Connection, key: str, seconds: int):
-    return db.execute(
-        text("""
+class _RateHit(TypedDict):
+    hits: int
+    retry: int
+
+
+def _record_hit(db: Session | Connection, key: str, seconds: int) -> _RateHit:
+    row = (
+        db.execute(
+            text("""
         INSERT INTO rate_limits AS r VALUES (:key,1,now()+:seconds*interval '1 second')
         ON CONFLICT(key) DO UPDATE SET
           hits=CASE WHEN r.resets_at<=now() THEN 1 ELSE r.hits+1 END,
           resets_at=CASE WHEN r.resets_at<=now() THEN excluded.resets_at ELSE r.resets_at END
-        RETURNING hits,ceil(extract(epoch from resets_at-now()))::integer
+        RETURNING hits,ceil(extract(epoch from resets_at-now()))::integer AS retry
         """),
-        dict(key=digest(key), seconds=seconds),
-    ).one()
+            dict(key=digest(key), seconds=seconds),
+        )
+        .mappings()
+        .one()
+    )
+    return project(_RateHit, row)
 
 
-def _check_limit(maximum: int, hits: int, retry: int):
+def _check_limit(maximum: int, hits: int, retry: int) -> None:
     if hits > maximum:
         raise DomainError(
             ErrorKind.RATE_LIMITED,
@@ -95,19 +108,19 @@ def _check_limit(maximum: int, hits: int, retry: int):
         )
 
 
-def limit(db: Session, key: str, maximum: int, seconds: int):
+def limit(db: Session, key: str, maximum: int, seconds: int) -> None:
     # Independent transaction so validation failures count as attempts.
     with engine.begin() as conn:
         hit = _record_hit(conn, key, seconds)
-    _check_limit(maximum, *hit)
+    _check_limit(maximum, **hit)
 
 
-def consume_limit(db: Session, key: str, maximum: int, seconds: int):
+def consume_limit(db: Session, key: str, maximum: int, seconds: int) -> None:
     """Charge only committed work, using the caller's existing transaction."""
-    _check_limit(maximum, *_record_hit(db, key, seconds))
+    _check_limit(maximum, **_record_hit(db, key, seconds))
 
 
-def session_user(token: str | None, db: Session):
+def session_user(token: str | None, db: Session) -> SessionUser | None:
     if not token:
         return None
     # Release the lookup connection before dispatching the sync endpoint.
@@ -126,7 +139,7 @@ def session_user(token: str | None, db: Session):
             .mappings()
             .first()
         )
-        return dict(row) if row else None
+        return project_optional(SessionUser, row)
 
 
 def configured(*, require_mail=True):

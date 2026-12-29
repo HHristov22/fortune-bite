@@ -1,12 +1,11 @@
 """Profile changes, proof of address and account closure."""
 
 import secrets
-from collections.abc import Mapping
 from dataclasses import dataclass
 from uuid import UUID
 
 from domain.errors import ErrorKind, fail
-from domain.identity import EmailTaken, IssuedCode, email_taken
+from domain.identity import EmailTaken, IssuedCode, ProfileView, email_taken
 from domain.interfaces.auth import Account, Limit, ProfileStore
 from domain.security import digest
 from domain.services.auth_codes import CodeService
@@ -64,7 +63,7 @@ class ProfileService:
         self.profiles.set_recovery_key(account.id, digest(key))
         return key
 
-    def avatar(self, uid: UUID, avatar: int) -> Mapping:
+    def avatar(self, uid: UUID, avatar: int) -> ProfileView:
         row = self.profiles.avatar(uid, avatar)
         if row is None:
             fail(

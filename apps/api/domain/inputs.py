@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from typing import TypedDict
 
 from domain.catalog import canonical
 from domain.errors import ErrorKind, fail
@@ -25,7 +26,7 @@ class ManualFortune:
         object.__setattr__(self, "display_text", text)
 
 
-def validate_spoken(value):
+def validate_spoken(value: str) -> None:
     spoken = prepare_speech(value)
     if re.search(r"\S{101}", spoken):
         fail(
@@ -41,7 +42,13 @@ def validate_spoken(value):
         )
 
 
-def manual_values(data: ManualFortune, audio_mode: AudioMode):
+class ManualValues(TypedDict):
+    display: str
+    spoken: str | None
+    key: str
+
+
+def manual_values(data: ManualFortune, audio_mode: AudioMode) -> ManualValues:
     if audio_mode == "required":
         validate_spoken(data.display_text)
     return {

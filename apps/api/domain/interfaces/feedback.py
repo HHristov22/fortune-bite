@@ -1,7 +1,30 @@
-from typing import Literal, NamedTuple, Protocol
+from typing import Literal, NamedTuple, NotRequired, Protocol, TypedDict
 from uuid import UUID
 
-type Delivery = tuple[Literal["owner", "sender"], str, dict[str, object]]
+from domain.entities.feedback import FeedbackKind, ProblemArea
+
+
+class FeedbackAuthor(TypedDict):
+    id: UUID
+    email: str | None
+    email_verified: bool
+
+
+class OwnerPayload(TypedDict):
+    kind: FeedbackKind
+    message: str
+    rating: NotRequired[int]
+    area: NotRequired[ProblemArea]
+
+
+class ConfirmationPayload(TypedDict):
+    kind: FeedbackKind
+
+
+type Delivery = (
+    tuple[Literal["owner"], str, OwnerPayload]
+    | tuple[Literal["sender"], str, ConfirmationPayload]
+)
 
 
 class Submission(NamedTuple):

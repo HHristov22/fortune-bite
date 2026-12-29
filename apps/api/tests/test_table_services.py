@@ -99,7 +99,8 @@ def test_departing_owner_must_have_a_successor_before_deactivation():
     repo = Mock(spec_set=MembershipRepository)
     repo.membership.return_value = "owner"
     repo.pass_ownership.side_effect = DomainError(
-        ErrorKind.CONFLICT, {"code": "group_owner"}
+        ErrorKind.CONFLICT,
+        {"code": "group_owner", "message": "На трапезата няма друг човек."},
     )
     with pytest.raises(DomainError) as error:
         MembershipService(repo).leave(g, actor)

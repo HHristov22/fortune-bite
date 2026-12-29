@@ -78,7 +78,7 @@ def test_replace_voices_preserves_draws_and_requeues_current_audio():
             == 2
         )
         (row,) = audio_queue.versions(conn, before.event_id)
-        assert row.status == "pending" and row.model_revision == "glaslab-v1"
-        assert row.fingerprint == glaslab.fingerprint(row)
-        assert audio_queue.fingerprint(row) == row.fingerprint
+        assert row["status"] == "pending" and row["model_revision"] == "glaslab-v1"
+        assert row["fingerprint"] == glaslab.fingerprint(row)
+        assert audio_queue.fingerprint(row) == row["fingerprint"]
         conn.rollback()

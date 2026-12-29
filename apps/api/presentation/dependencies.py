@@ -7,6 +7,7 @@ from fastapi import Depends, Request
 
 from config.settings import local, origin, prefix
 from domain.errors import ErrorKind, fail
+from domain.identity import SessionUser
 from domain.security import digest
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -22,11 +23,11 @@ async def get_db(request: Request):
 DB = Annotated[Any, Depends(get_db, scope="function")]
 
 
-def session_user(request: Request, db: DB):
+def session_user(request: Request, db: DB) -> SessionUser | None:
     return request.app.state.session_user(request.cookies.get(prefix + "session"), db)
 
 
-def protect(request: Request):
+def protect(request: Request) -> None:
     if request.method in SAFE_METHODS:
         return
     if (
@@ -36,7 +37,7 @@ def protect(request: Request):
     ):
         fail(ErrorKind.FORBIDDEN, "origin", "Заявката е отказана.")
     if request.cookies.get(prefix + "session"):
-        user = request.state.user
+        user: SessionUser | None = request.state.user
         token = request.headers.get("x-csrf-token", "")
         if user and (
             not token
@@ -46,17 +47,17 @@ def protect(request: Request):
             fail(ErrorKind.FORBIDDEN, "csrf", "Презареди страницата и опитай отново.")
 
 
-def authenticate(request: Request, db: DB):
+def authenticate(request: Request, db: DB) -> None:
     if not request.app.state.configured(require_mail=False):
         fail(ErrorKind.UNAVAILABLE, "configuration", "Услугата не е готова.")
     request.state.user = session_user(request, db)
     protect(request)
 
 
-def current_user(request: Request):
-    if not request.state.user:
+def current_user(request: Request) -> SessionUser:
+    user: SessionUser | None = request.state.user
+    if not user:
         fail(ErrorKind.UNAUTHENTICATED, "unauthorized", "Влез в профила си.")
-    user = request.state.user
     # A legacy account may still read its data and update its profile.
     if (
         (not user["email"] or not user["gender"])
@@ -72,7 +73,7 @@ def current_user(request: Request):
     return user
 
 
-User = Annotated[dict, Depends(current_user)]
+User = Annotated[SessionUser, Depends(current_user)]
 
 
 def dispatch_after_commit(request: Request, db: DB):

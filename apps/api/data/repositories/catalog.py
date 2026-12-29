@@ -4,14 +4,14 @@ import json
 from pathlib import Path
 from uuid import UUID, uuid5
 
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 
 from domain.catalog import canonical
 
 NAMESPACE = UUID("ed230fce-ee2d-44c2-953d-b5cb22b82f08")
 
 
-def import_catalog(conn):
+def import_catalog(conn: Connection) -> int:
     records = json.loads(
         (Path(__file__).parents[2] / "builtin.bg.json").read_text(encoding="utf-8")
     )

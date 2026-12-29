@@ -1,7 +1,7 @@
 """Application failures. The HTTP boundary converts these to public error documents."""
 
 from enum import Enum, auto
-from typing import NoReturn
+from typing import NoReturn, NotRequired, TypedDict
 
 
 class ErrorKind(Enum):
@@ -14,10 +14,16 @@ class ErrorKind(Enum):
     UNAVAILABLE = auto()
 
 
+class FailureDetail(TypedDict):
+    code: str
+    message: str
+    version: NotRequired[int]
+
+
 class DomainError(Exception):
     def __init__(
-        self, kind: ErrorKind, detail: dict, *, retry_after: int | None = None
-    ):
+        self, kind: ErrorKind, detail: FailureDetail, *, retry_after: int | None = None
+    ) -> None:
         super().__init__(detail["code"])
         self.kind = kind
         self.detail = detail

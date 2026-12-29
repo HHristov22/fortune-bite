@@ -1,19 +1,33 @@
 """Account persistence and locking order for identity changes."""
 
-from collections.abc import Mapping
 from dataclasses import asdict
-from typing import NoReturn
+from typing import NoReturn, TypedDict, Unpack
 from uuid import UUID
 
 from psycopg.errors import UniqueViolation
-from sqlalchemy import select, text, update
+from sqlalchemy import ColumnElement, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from data.models.accounts import Account
+from data.projections import project_many, project_optional, scalar
 from data.repositories.ownership import pass_ownership
-from domain.identity import EmailTaken, Membership, SignupDetails
+from domain.identity import EmailTaken, Membership, ProfileView, SignupDetails
+
+
+class _MembershipRow(TypedDict):
+    id: UUID
+    owner: bool
+    archived: bool
+
+
+class _AccountChanges(TypedDict, total=False):
+    email: str | None
+    gender: str
+    email_verified: bool
+    recovery_key_digest: bytes | None
+    password_hash: str
 
 
 def _account_conflict(exc: IntegrityError) -> NoReturn:
@@ -29,7 +43,7 @@ class AccountRepository:
     def __init__(self, db: Session):
         self.db = db
 
-    def _active(self, *criteria) -> Account | None:
+    def _active(self, *criteria: ColumnElement[bool]) -> Account | None:
         return self.db.scalar(
             select(Account)
             .where(*criteria, Account.disabled_at.is_(None))
@@ -70,7 +84,7 @@ class AccountRepository:
         except IntegrityError as exc:
             _account_conflict(exc)
 
-    def _update(self, uid: UUID, **changes) -> Account:
+    def _update(self, uid: UUID, **changes: Unpack[_AccountChanges]) -> Account:
         """The caller holds the row lock. Return the persisted values even with an identity map."""
         return self.db.scalars(
             update(Account)
@@ -105,8 +119,9 @@ class AccountRepository:
             email_verified=email_verified,
         )
 
-    def avatar(self, uid: UUID, avatar: int) -> Mapping | None:
-        return (
+    def avatar(self, uid: UUID, avatar: int) -> ProfileView | None:
+        return project_optional(
+            ProfileView,
             self.db.execute(
                 text("""UPDATE users SET avatar_id=:avatar WHERE id=:u AND disabled_at IS NULL
                 RETURNING id,username,first_name,middle_name,last_name,email,avatar_id,gender,email_verified,
@@ -114,20 +129,21 @@ class AccountRepository:
                 {"avatar": avatar, "u": uid},
             )
             .mappings()
-            .one_or_none()
+            .one_or_none(),
         )
 
     def lock_memberships(self, uid: UUID) -> set[UUID]:
         # Lock tables in stable order, then memberships, then the account. A transfer
         # waiting on another departure must see its newly assigned role.
         params = {"u": uid}
-        locked = set(
-            self.db.scalars(
+        locked = {
+            scalar(UUID, table)
+            for table in self.db.scalars(
                 text("""SELECT g.id FROM memberships m JOIN groups g ON g.id=m.group_id
                 WHERE m.user_id=:u AND m.status='active' ORDER BY g.id FOR NO KEY UPDATE OF g"""),
                 params,
             )
-        )
+        }
         self.db.execute(
             text("""SELECT group_id FROM memberships
             WHERE user_id=:u AND status='active' ORDER BY group_id FOR UPDATE"""),
@@ -137,13 +153,14 @@ class AccountRepository:
 
     def active_memberships(self, uid: UUID) -> list[Membership]:
         active = self.db.execute(
-            text("""SELECT g.id,g.archived_at,m.role FROM memberships m JOIN groups g ON g.id=m.group_id
+            text("""SELECT g.id, m.role='owner' AS owner, g.archived_at IS NOT NULL AS archived
+            FROM memberships m JOIN groups g ON g.id=m.group_id
             WHERE m.user_id=:u AND m.status='active' ORDER BY g.id"""),
             {"u": uid},
         )
         return [
-            Membership(row.id, row.role == "owner", row.archived_at is not None)
-            for row in active
+            Membership(**row)
+            for row in project_many(_MembershipRow, active.mappings().all())
         ]
 
     def transfer(self, table: UUID, uid: UUID, *, archived: bool) -> None:

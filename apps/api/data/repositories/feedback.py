@@ -1,15 +1,23 @@
 import json
+from typing import TypedDict
 from uuid import UUID
 
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from config.settings import env
 from data.database.runtime import consume_limit
+from data.projections import project_optional
 from domain.interfaces.feedback import Delivery, Submission
 
 
+class _ReceiptRow(TypedDict):
+    fingerprint: bytes
+    reference: str
+
+
 class PostgresFeedbackOutbox:
-    def __init__(self, db):
+    def __init__(self, db: Session):
         self.db = db
 
     def reserve(self, user_id: UUID, maximum: int, seconds: int) -> None:
@@ -21,13 +29,18 @@ class PostgresFeedbackOutbox:
             text("SELECT pg_advisory_xact_lock(:lock)"),
             {"lock": int.from_bytes(key[:8], signed=True)},
         )
-        row = self.db.execute(
-            text(
-                "SELECT fingerprint,reference FROM feedback_outbox WHERE submission=:key AND audience='owner'"
-            ),
-            {"key": key},
-        ).first()
-        return Submission(*row) if row else None
+        row = (
+            self.db.execute(
+                text(
+                    "SELECT fingerprint,reference FROM feedback_outbox WHERE submission=:key AND audience='owner'"
+                ),
+                {"key": key},
+            )
+            .mappings()
+            .first()
+        )
+        receipt = project_optional(_ReceiptRow, row)
+        return Submission(**receipt) if receipt else None
 
     def enqueue(
         self, key: bytes, fingerprint: bytes, reference: str, deliveries: list[Delivery]

@@ -1,11 +1,13 @@
 """Invitation attempts share the same per-account limit across all tables."""
 
 import secrets
+from collections.abc import Sequence
 from typing import NoReturn
 from uuid import UUID
 
+from domain.entities import group_views as views
 from domain.errors import ErrorKind, fail
-from domain.interfaces.groups import InvitationReader, InvitationRepository, Row
+from domain.interfaces.groups import InvitationReader, InvitationRepository
 from domain.policies.group_access import missing
 from domain.policies.invitations import INVITATION_ATTEMPTS, INVITATION_WINDOW_SECONDS
 
@@ -30,14 +32,14 @@ class InvitationQueries:
     def __init__(self, repo: InvitationReader):
         self.repo = repo
 
-    def codes(self, g: UUID, actor: UUID):
+    def codes(self, g: UUID, actor: UUID) -> Sequence[views.ActiveCode]:
         self.repo.membership(g, actor, host=True)
         return self.repo.codes(g)
 
-    def incoming(self, actor: UUID):
+    def incoming(self, actor: UUID) -> Sequence[views.IncomingInvitation]:
         return self.repo.incoming(actor)
 
-    def outgoing(self, g: UUID, actor: UUID):
+    def outgoing(self, g: UUID, actor: UUID) -> Sequence[views.OutgoingInvitation]:
         self.repo.membership(g, actor)
         return self.repo.outgoing(g, actor)
 
@@ -51,7 +53,7 @@ class InvitationService:
             f"invite:{actor}", INVITATION_ATTEMPTS, INVITATION_WINDOW_SECONDS
         )
 
-    def issue(self, g: UUID, actor: UUID) -> Row:
+    def issue(self, g: UUID, actor: UUID) -> views.IssuedCode:
         """For a newly created or locked table, after charging the shared limit."""
         code = "".join(
             secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(10)
@@ -60,7 +62,7 @@ class InvitationService:
         self.repo.audit(g, actor, "code.issue")
         return {"id": code_id, "code": code}
 
-    def create_code(self, g: UUID, actor: UUID):
+    def create_code(self, g: UUID, actor: UUID) -> views.IssuedCode:
         self.count_attempt(actor)
         self.repo.membership(g, actor, lock=True)
         return self.issue(g, actor)
@@ -91,7 +93,7 @@ class InvitationService:
         self.repo.revoke_pending(g, actor)
         return g
 
-    def invite(self, g: UUID, actor: UUID, username: str):
+    def invite(self, g: UUID, actor: UUID, username: str) -> views.OutgoingInvitation:
         name = username.removeprefix("@").lower()
         self.count_attempt(actor)
         self.repo.limit(f"recipient:{actor}:{name}", 6, 600)
