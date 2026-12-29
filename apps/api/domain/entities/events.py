@@ -1,71 +1,137 @@
+"""Immutable inputs and snapshots for event operations."""
+
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Annotated, Literal
+from enum import Enum, auto
+from typing import get_args
 from uuid import UUID
 
-from pydantic import Field, field_validator
-from pydantic.json_schema import SkipJsonSchema
-
-from domain.inputs import Input, ManualFortune
-from domain.occasion import AudioMode, WriterMode, calendar_day
+from domain.inputs import ManualFortune
+from domain.occasion import AudioMode, WriterMode
 from domain.policies.contributions import MAX_FORTUNES
-from domain.voice_selection import Voice
+from domain.voice_selection import VOICE_ID_PATTERN, Voice
 
-Version = Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]
-
-
-class Action(Input):
-    expected_version: Version
+MAX_VERSION = 2**63 - 1
+_WRITER_MODES = get_args(WriterMode)
+_AUDIO_MODES = get_args(AudioMode)
 
 
+def _check_approval(value: bool | None) -> None:
+    if value is not None and not isinstance(value, bool):
+        raise ValueError("Invalid approval flag")
+
+
+def _check_version(value: int) -> None:
+    if type(value) is not int or not 1 <= value <= MAX_VERSION:
+        raise ValueError("Invalid version")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Action:
+    expected_version: int
+
+    def __post_init__(self) -> None:
+        _check_version(self.expected_version)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Fill(Action):
-    builtin_ids: list[UUID] = Field(min_length=1, max_length=MAX_FORTUNES)
-    expected_approval: bool | None = Field(default=None, strict=True)
+    builtin_ids: tuple[UUID, ...]
+    expected_approval: bool | None = None
+
+    def __post_init__(self) -> None:
+        Action.__post_init__(self)
+        _check_approval(self.expected_approval)
+        ids = tuple(self.builtin_ids)
+        if not 1 <= len(ids) <= MAX_FORTUNES or not all(
+            isinstance(item, UUID) for item in ids
+        ):
+            raise ValueError("Invalid catalog selection")
+        object.__setattr__(self, "builtin_ids", ids)
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Collect(Action):
-    confirm: bool = Field(default=False, strict=True)
-    draft: bool = Field(default=False, strict=True)
+    confirm: bool = False
+    draft: bool = False
+
+    def __post_init__(self) -> None:
+        Action.__post_init__(self)
+        if not isinstance(self.confirm, bool) or not isinstance(self.draft, bool):
+            raise ValueError("Invalid collection flags")
 
 
-class Publish(Action):
-    mode: Literal["now"] = "now"
-
-
-class Writers(Input):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SetWriters(Action):
     writer_mode: WriterMode
 
-
-class SetWriters(Action, Writers):
-    pass
-
-
-class EventSettings(Input):
-    writers: Writers | None = None
-    voice_id: Voice | None = None
-    ends_on: date | SkipJsonSchema[None] = Field(
-        default_factory=lambda: None,
-        description="Only to set the first deadline of an undated legacy draft.",
-    )
-    audio_mode: AudioMode | None = None
-
-    validate_day = field_validator("ends_on", mode="before")(calendar_day)
+    def __post_init__(self) -> None:
+        Action.__post_init__(self)
+        if self.writer_mode not in _WRITER_MODES:
+            raise ValueError("Invalid writer mode")
 
 
-class Edit(EventSettings, Action):
-    pass
+class Omitted(Enum):
+    """Distinguish a setting left unchanged from an explicit request to clear it."""
+
+    VALUE = auto()
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Edit(Action):
+    writer_mode: WriterMode | None = None
+    voice_id: Voice | None | Omitted = Omitted.VALUE
+    ends_on: date | None = None
+    audio_mode: AudioMode | None | Omitted = Omitted.VALUE
+
+    def __post_init__(self) -> None:
+        Action.__post_init__(self)
+        if self.writer_mode is not None and self.writer_mode not in _WRITER_MODES:
+            raise ValueError("Invalid writer mode")
+        if self.ends_on is not None and type(self.ends_on) is not date:
+            raise ValueError("Invalid deadline")
+        mode = self.audio_mode
+        if mode not in (None, Omitted.VALUE) and mode not in _AUDIO_MODES:
+            raise ValueError("Invalid audio mode")
+        voice = self.voice_id
+        if (
+            voice is not None
+            and voice is not Omitted.VALUE
+            and (
+                not isinstance(voice, str) or not re.fullmatch(VOICE_ID_PATTERN, voice)
+            )
+        ):
+            raise ValueError("Invalid voice")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class FortuneContent(ManualFortune):
     expected_audio_mode: AudioMode | None = None
 
+    def __post_init__(self) -> None:
+        ManualFortune.__post_init__(self)
+        mode = self.expected_audio_mode
+        if mode is not None and mode not in _AUDIO_MODES:
+            raise ValueError("Invalid audio mode")
 
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Write(FortuneContent):
-    expected_approval: bool | None = Field(default=None, strict=True)
+    expected_approval: bool | None = None
+
+    def __post_init__(self) -> None:
+        FortuneContent.__post_init__(self)
+        _check_approval(self.expected_approval)
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Revise(FortuneContent):
-    content_version: Version
+    content_version: int
+
+    def __post_init__(self) -> None:
+        FortuneContent.__post_init__(self)
+        _check_version(self.content_version)
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,12 +1,9 @@
-"""Choosing a reading and matching a recording without contacting a provider."""
+"""Recording queue limits and retry decisions."""
 
-import unicodedata
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from dataclasses import dataclass
 
-from domain.audio_identity import fingerprint as raw_fingerprint
 from domain.errors import ErrorKind, fail
-from domain.speech_text import prepare_speech
 
 
 def require_capacity(pending: int, count: int) -> None:
@@ -18,31 +15,15 @@ def require_capacity(pending: int, count: int) -> None:
         )
 
 
-def require_current_model(revisions: Iterable[str], current: str) -> None:
-    if any(revision != current for revision in revisions):
+def require_supported_models(
+    revisions: Iterable[str], supported: Container[str]
+) -> None:
+    if any(revision not in supported for revision in revisions):
         fail(
             ErrorKind.CONFLICT,
             "model_version",
             "Не можем да направим нови записи за тази баница с избрания глас.",
         )
-
-
-def fingerprint(row):
-    """Key new jobs by the exact reading submitted to the speech service."""
-    return raw_fingerprint({**row, "spoken_text": prepare_speech(row["spoken_text"])})
-
-
-def matches_fingerprint(row):
-    # Existing v1 audio and pending jobs predate automatic reading preparation.
-    recorded = row["fingerprint"]
-    return recorded == fingerprint(row) or recorded == raw_fingerprint(row)
-
-
-def reading(row):
-    if row.get("fingerprint") and row["fingerprint"] == raw_fingerprint(row):
-        # A retry of an older asset must render the original reading.
-        return unicodedata.normalize("NFC", row["spoken_text"])
-    return prepare_speech(row["spoken_text"])
 
 
 class RecordingFailure(Exception):

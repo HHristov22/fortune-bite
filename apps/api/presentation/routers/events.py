@@ -3,7 +3,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request, Response
 
-from domain.entities.events import (
+from domain.interfaces import events as ports
+from domain.services import events, fortunes
+from presentation.dependencies import DB, User
+from presentation.schemas.event_commands import (
     Action,
     Collect,
     Edit,
@@ -13,9 +16,6 @@ from domain.entities.events import (
     SetWriters,
     Write,
 )
-from domain.interfaces.events import EventLifecycle, EventReader, FortuneRepository
-from domain.services import events, fortunes
-from presentation.dependencies import DB, User
 from presentation.schemas.events import (
     ArchivePage,
     CatalogItem,
@@ -32,9 +32,15 @@ def repository(request: Request, db: DB):
     return request.app.state.events(db)
 
 
-Lifecycle = Annotated[EventLifecycle, Depends(repository)]
-Reader = Annotated[EventReader, Depends(repository)]
-Fortunes = Annotated[FortuneRepository, Depends(repository)]
+Lifecycle = Annotated[ports.EventLifecycle, Depends(repository)]
+Reader = Annotated[ports.EventReader, Depends(repository)]
+ManualSubmission = Annotated[ports.ManualSubmission, Depends(repository)]
+ProposalApproval = Annotated[ports.ProposalApproval, Depends(repository)]
+ProposalRejection = Annotated[ports.ProposalRejection, Depends(repository)]
+ProposalWithdrawal = Annotated[ports.ProposalWithdrawal, Depends(repository)]
+FortuneEditor = Annotated[ports.FortuneEditor, Depends(repository)]
+FortuneRemoval = Annotated[ports.FortuneRemoval, Depends(repository)]
+CatalogSubmission = Annotated[ports.CatalogSubmission, Depends(repository)]
 
 
 @router.get("/groups/{g}/events", response_model=list[Event] | ArchivePage)
@@ -55,17 +61,17 @@ def management(e: UUID, repo: Reader, user: User):
 
 @router.put("/events/{e}/writers", response_model=Event)
 def change_writers(e: UUID, data: SetWriters, repo: Lifecycle, user: User):
-    return events.change_writers(repo, e, user["id"], data)
+    return events.change_writers(repo, e, user["id"], data.to_domain())
 
 
 @router.patch("/events/{e}", response_model=Event)
 def edit(e: UUID, data: Edit, repo: Lifecycle, user: User):
-    return events.edit(repo, e, user["id"], data)
+    return events.edit(repo, e, user["id"], data.to_domain())
 
 
 @router.post("/events/{e}/collect", response_model=Event)
 def collect(e: UUID, data: Collect, repo: Lifecycle, user: User):
-    return events.collect(repo, e, user["id"], data)
+    return events.collect(repo, e, user["id"], data.to_domain())
 
 
 @router.get("/events/{e}/contributions/me", response_model=Contributions)
@@ -74,35 +80,35 @@ def contributions(e: UUID, repo: Reader, user: User):
 
 
 @router.post("/events/{e}/fortunes", status_code=201, response_model=Event)
-def add_fortune(e: UUID, data: Write, repo: Fortunes, user: User):
-    return fortunes.add_fortune(repo, e, user["id"], data)
+def add_fortune(e: UUID, data: Write, repo: ManualSubmission, user: User):
+    return fortunes.add_fortune(repo, e, user["id"], data.to_domain())
 
 
 @router.post("/events/{e}/proposals/{p}/approve", response_model=Event)
-def approve(e: UUID, p: UUID, repo: Fortunes, user: User):
+def approve(e: UUID, p: UUID, repo: ProposalApproval, user: User):
     return fortunes.approve(repo, e, user["id"], p)
 
 
 @router.post("/events/{e}/proposals/{p}/reject", response_model=Event)
-def reject(e: UUID, p: UUID, repo: Fortunes, user: User):
+def reject(e: UUID, p: UUID, repo: ProposalRejection, user: User):
     return fortunes.reject(repo, e, user["id"], p)
 
 
 @router.delete("/events/{e}/proposals/{p}", response_model=Event)
-def withdraw(e: UUID, p: UUID, repo: Fortunes, user: User):
+def withdraw(e: UUID, p: UUID, repo: ProposalWithdrawal, user: User):
     return fortunes.withdraw(repo, e, user["id"], p)
 
 
 @router.patch("/events/{e}/fortunes/{f}", response_model=Event)
-def update_fortune(e: UUID, f: UUID, data: Revise, repo: Fortunes, user: User):
-    return fortunes.update_fortune(repo, e, user["id"], f, data)
+def update_fortune(e: UUID, f: UUID, data: Revise, repo: FortuneEditor, user: User):
+    return fortunes.update_fortune(repo, e, user["id"], f, data.to_domain())
 
 
 @router.delete("/events/{e}/fortunes/{f}", response_model=Event)
 def remove_fortune(
     e: UUID,
     f: UUID,
-    repo: Fortunes,
+    repo: FortuneRemoval,
     user: User,
     if_match: Annotated[str, Header(pattern=r'^(?:[0-9]{1,19}|"[0-9]{1,19}")$')],
 ):
@@ -115,15 +121,15 @@ def catalog(e: UUID, repo: Reader, user: User) -> list[CatalogItem]:
 
 
 @router.post("/events/{e}/fill-builtin", response_model=Filled)
-def fill(e: UUID, data: Fill, repo: Fortunes, user: User):
-    return fortunes.fill(repo, e, user["id"], data)
+def fill(e: UUID, data: Fill, repo: CatalogSubmission, user: User):
+    return fortunes.fill(repo, e, user["id"], data.to_domain())
 
 
 @router.post(
     "/events/{e}/prepare", response_model=Event, responses={202: {"model": Event}}
 )
 def prepare(e: UUID, data: Action, repo: Lifecycle, user: User, response: Response):
-    result = events.prepare(repo, e, user["id"], data)
+    result = events.prepare(repo, e, user["id"], data.to_domain())
     if result["status"] == "preparing":
         response.status_code = 202
     return result
@@ -131,12 +137,12 @@ def prepare(e: UUID, data: Action, repo: Lifecycle, user: User, response: Respon
 
 @router.post("/events/{e}/text-only", response_model=Event)
 def text_only(e: UUID, data: Action, repo: Lifecycle, user: User):
-    return events.text_only(repo, e, user["id"], data)
+    return events.text_only(repo, e, user["id"], data.to_domain())
 
 
 @router.post("/events/{e}/publish", response_model=Event)
 def publish(e: UUID, data: Publish, repo: Lifecycle, user: User):
-    return events.publish(repo, e, user["id"], data)
+    return events.publish(repo, e, user["id"], data.to_domain())
 
 
 @router.post("/events/{e}/close", response_model=Event)
@@ -148,7 +154,7 @@ def close(
     background: BackgroundTasks,
     request: Request,
 ):
-    result = events.close_event(repo, e, user["id"], data)
+    result = events.close_event(repo, e, user["id"], data.to_domain())
     if result["audio_mode"] == "required":
         background.add_task(request.app.state.drain_after_close)
     return result

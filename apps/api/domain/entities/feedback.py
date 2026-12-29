@@ -1,31 +1,51 @@
-from typing import Literal
+"""Validated feedback accepted from any presentation adapter."""
+
+from dataclasses import dataclass
+from typing import Literal, get_args
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from domain.text import trim_padding
 
-from domain.inputs import Input
+FeedbackKind = Literal["opinion", "idea", "problem"]
+ProblemArea = Literal[
+    "login", "table", "invite", "add", "draw", "voice", "profile", "other"
+]
+MAX_MESSAGE_LENGTH = 800
+MIN_RATING = 1
+MAX_RATING = 5
 
 
-class FeedbackInput(Input):
+@dataclass(frozen=True, slots=True, repr=False)
+class Feedback:
     request_id: UUID
-    kind: Literal["opinion", "idea", "problem"]
-    message: str = Field(default="", max_length=800)
-    rating: int | None = Field(default=None, strict=True, ge=1, le=5)
-    area: (
-        Literal["login", "table", "invite", "add", "draw", "voice", "profile", "other"]
-        | None
-    ) = Field(
-        default=None, description="Required for problems. Omit for opinions and ideas."
-    )
+    kind: FeedbackKind
+    message: str = ""
+    rating: int | None = None
+    area: ProblemArea | None = None
 
-    @model_validator(mode="after")
-    def check_fields(self):
-        if self.kind != "opinion" and "rating" in self.model_fields_set:
-            raise ValueError("Unexpected rating")
-        if self.kind == "problem" and self.area is None:
-            raise ValueError("Missing problem area")
-        if self.kind != "problem" and "area" in self.model_fields_set:
+    def __post_init__(self) -> None:
+        if not isinstance(self.request_id, UUID):
+            raise ValueError("Invalid request identifier")
+        if self.kind not in get_args(FeedbackKind):
+            raise ValueError("Unknown feedback kind")
+        if not isinstance(self.message, str) or "\x00" in self.message:
+            raise ValueError("Invalid message")
+        message = trim_padding(self.message)
+        if len(message) > MAX_MESSAGE_LENGTH:
+            raise ValueError("Message too long")
+        if self.rating is not None:
+            if self.kind != "opinion":
+                raise ValueError("Unexpected rating")
+            if (
+                type(self.rating) is not int
+                or not MIN_RATING <= self.rating <= MAX_RATING
+            ):
+                raise ValueError("Invalid rating")
+        if self.kind == "problem":
+            if self.area not in get_args(ProblemArea):
+                raise ValueError("Invalid problem area")
+        elif self.area is not None:
             raise ValueError("Unexpected area")
-        if not self.message and self.rating is None:
+        if not message and self.rating is None:
             raise ValueError("Empty feedback")
-        return self
+        object.__setattr__(self, "message", message)

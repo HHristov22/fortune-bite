@@ -1,7 +1,6 @@
 """Recording jobs and storage maintenance. Launch with python -m audio_worker run."""
 
 import argparse
-import hashlib
 import json
 import re
 import time
@@ -11,41 +10,38 @@ from botocore.exceptions import ClientError
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from data.audio import glaslab
+from data.audio import formats
 from data.audio import storage as store
 from data.audio.lifecycle import expire_recordings, flush_retired
-from data.audio.queue import sample_key
 from data.database.runtime import engine
 from data.repositories.recordings import WORKABLE, claim, finish
-from domain.audio_identity import MODEL_REVISION, PROFILE
-from domain.policies.recordings import RecordingFailure, reading
+from domain.policies.recordings import RecordingFailure
 
 
 def log(action, **fields):
     print(json.dumps({"action": action, **fields}), flush=True)
 
 
+def _catalog_key(row, adapter: formats.RecordingFormat) -> str:
+    key = adapter.catalog_key(row)
+    if (
+        not store.CATALOG.fullmatch(key)
+        or not key.endswith(adapter.EXTENSION)
+        or store.media_key(key) != key
+    ):
+        raise RecordingFailure("invalid_catalog_key", permanent=True)
+    return key
+
+
 def catalog_key(row):
-    identity = [
-        "catalog-v1",
-        str(row["builtin_id"]),
-        row["spoken_text"],
-        reading(row),
-        row["voice_id"],
-        row["model_revision"],
-        PROFILE,
-        format(row["speed"], ".2f"),
-        format(row["melody"], ".2f"),
-    ]
-    digest = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode())
-    return f"catalog-{digest.hexdigest()}.mp3"
+    return _catalog_key(row, formats.registry.for_job(row))
 
 
-def cached_duration(key):
+def cached_duration(key, adapter: formats.RecordingFormat):
     try:
         size = store.size(key)
         if 0 < size <= store.MAX_BYTES:
-            return glaslab.validate_mp3(store.read(key, 0, size - 1))[1]
+            return adapter.validate_audio(store.read(key, 0, size - 1))[1]
     except (FileNotFoundError, RecordingFailure):
         pass
     return None
@@ -53,8 +49,9 @@ def cached_duration(key):
 
 def catalog_recording(row):
     """Only built-ins may be retained across events. Never hold a DB lock during I/O."""
-    key = catalog_key(row)
-    if ms := cached_duration(key):
+    adapter = formats.registry.for_job(row)
+    key = _catalog_key(row, adapter)
+    if ms := cached_duration(key, adapter):
         return key, ms, False
     # Separate workers can encounter the same missing voice at different tables.
     with engine.begin() as conn:
@@ -68,9 +65,9 @@ def catalog_recording(row):
     if not token:
         raise RecordingFailure("catalog_busy", delay=5)
     try:
-        if ms := cached_duration(key):
+        if ms := cached_duration(key, adapter):
             return key, ms, False
-        data, ms = glaslab.synthesize(row)
+        data, ms = adapter.synthesize(row)
         store.put(key, data)
         return key, ms, True
     finally:
@@ -97,7 +94,7 @@ def prewarm(limit, voices=None):
         """),
                 dict(
                     limit=limit,
-                    revision=MODEL_REVISION,
+                    revision=formats.registry.current.MODEL_REVISION,
                     all_voices=voices is None,
                     voices=voices or [],
                 ),
@@ -120,7 +117,7 @@ def prewarm(limit, voices=None):
 
 
 def sync_voices():
-    voices = glaslab.fetch_voices()
+    voices = formats.registry.current.fetch_voices()
     with engine.begin() as conn:
         conn.execute(
             text("update voices set active=false where active and not(id=any(:ids))"),
@@ -139,10 +136,12 @@ def samples(*, scheduled=False):
         voices = db.scalars(
             text("select id from voices where active order by id")
         ).all()
+    adapter = formats.registry.current
     for voice in voices:
         start = time.monotonic()
-        mp3, ms = glaslab.sample_audio(voice, scheduled=scheduled)
-        store.put(sample_key(voice), mp3)
+        key = formats.registry.sample_key(voice)
+        data, ms = adapter.sample_audio(voice, scheduled=scheduled)
+        store.put(key, data)
         log("sample", voice=voice, ms=ms, seconds=round(time.monotonic() - start, 3))
 
 
@@ -152,8 +151,7 @@ def once():
     if not job:
         return False
     start = time.monotonic()
-    key = f"{job['asset_id']}-{job['token']}.mp3"
-    error = ms = None
+    key = error = ms = None
     try:
         if job["attempts"] >= job["max_attempts"]:
             raise RecordingFailure("lease_expired", True)
@@ -161,7 +159,9 @@ def once():
             shared, ms, _ = catalog_recording(job)
             key = store.catalog_reference(shared, job["asset_id"])
         else:
-            data, ms = glaslab.synthesize(job)
+            adapter = formats.registry.for_job(job)
+            key = f"{job['asset_id']}-{job['token']}{adapter.EXTENSION}"
+            data, ms = adapter.synthesize(job)
             store.put(key, data)
     except RecordingFailure as exc:
         error = exc
@@ -233,7 +233,13 @@ def cleanup(*, seconds=15, batch=500, max_pages=20, resume_only=False):
             key
             for key, modified in entries
             if modified < cutoff
-            and re.fullmatch(r"(?:[a-f0-9-]{73}\.mp3|upload-[\w-]+)", key)
+            and (
+                re.fullmatch(r"upload-[\w-]+", key)
+                or (
+                    key.endswith(formats.registry.extensions)
+                    and re.fullmatch(r"[a-f0-9-]{73}\.[a-z0-9]+", key)
+                )
+            )
         ]
         with engine.begin() as conn:
             if keys:

@@ -1,4 +1,4 @@
-"""Private, bounded MP3 storage. Keys are generated only by the worker."""
+"""Private, bounded audio storage. Keys are generated only by the worker."""
 
 import os
 import re
@@ -12,19 +12,24 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-MAX_BYTES = 3_000_000
+from data.audio import MAX_BYTES as MAX_BYTES
+from data.audio import formats
+
 PREFIX = "fortunebite/"
-CATALOG = re.compile(r"(catalog-[0-9a-f]{64})(?:-[0-9a-f]{32})?\.mp3")
+CATALOG = re.compile(r"(catalog-[0-9a-f]{64})(?:-[0-9a-f]{32})?(\.[a-z0-9]+)")
 
 
 def catalog_reference(key, asset_id):
-    """Keep audio_assets.object_key unique while sharing the underlying MP3."""
-    return f"{key.removesuffix('.mp3')}-{asset_id.hex}.mp3"
+    """Keep audio_assets.object_key unique while sharing one catalog object."""
+    match = CATALOG.fullmatch(key)
+    if not match:
+        raise ValueError("Invalid catalog key")
+    return f"{match[1]}-{asset_id.hex}{match[2]}"
 
 
 def media_key(key):
     match = CATALOG.fullmatch(key)
-    return match[1] + ".mp3" if match else key
+    return match[1] + match[2] if match else key
 
 
 def local():
@@ -75,7 +80,7 @@ def put(key, data):
         client.put_object(
             **args,
             Body=data,
-            ContentType="audio/mpeg",
+            ContentType=formats.registry.media_type(key),
             CacheControl="private, no-store",
         )
 
@@ -177,8 +182,9 @@ def samples():
     if local():
         return {
             p.name
-            for p in directory().glob("sample-*.mp3")
-            if 0 < p.stat().st_size <= MAX_BYTES
+            for p in directory().glob("sample-*")
+            if p.name.endswith(formats.registry.extensions)
+            and 0 < p.stat().st_size <= MAX_BYTES
         }
     client, bucket = remote()
     return {

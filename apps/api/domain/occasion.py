@@ -1,6 +1,5 @@
 """Shared calendar and contribution rules for the table and its banitsa."""
 
-import re
 from datetime import date, datetime, time, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -10,14 +9,6 @@ from domain.errors import ErrorKind, fail
 SOFIA = ZoneInfo("Europe/Sofia")
 AudioMode = Literal["required", "text_only"]
 WriterMode = Literal["review", "all"]
-
-
-def calendar_day(value):
-    if not isinstance(value, str) or not re.fullmatch(
-        r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value
-    ):
-        raise ValueError("Избери дата от календара.")
-    return value
 
 
 def default_last_day() -> date:

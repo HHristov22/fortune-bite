@@ -53,7 +53,7 @@ def benchmark(name):
 
 
 def seed(conn, count, pieces, status):
-    from data.audio import queue as audio_queue
+    from data.audio import formats
 
     group = conn.scalar(
         text(
@@ -63,7 +63,7 @@ def seed(conn, count, pieces, status):
     params = dict(
         g=group,
         u=USER["id"],
-        rev=audio_queue.MODEL_REVISION,
+        rev=formats.registry.current.MODEL_REVISION,
         n=count,
         size=pieces,
         state=status,
@@ -202,6 +202,7 @@ def archive(engine):
 
 
 def legacy_enqueue(conn, eid):
+    from data.audio import formats
     from data.audio import queue as audio_queue
 
     # Successful path for new recordings in 3df37f4.
@@ -209,7 +210,7 @@ def legacy_enqueue(conn, eid):
     audio_queue.check_capacity(conn, eid, len(rows), replacing=True)
     audio_queue.invalidate(conn, eid)
     for row in rows:
-        assert row.model_revision == audio_queue.MODEL_REVISION
+        assert row.model_revision == formats.registry.current.MODEL_REVISION
         asset = conn.execute(
             text("""
             INSERT INTO audio_assets(event_id,fortune_id,fingerprint) VALUES(:e,:f,:fp)

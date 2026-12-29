@@ -1,7 +1,7 @@
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from data.audio import queue
+from data.audio import formats, queue
 from data.repositories.group_access import (
     OCCASION_ORDER,
     VISIBLE_OCCASION,
@@ -14,6 +14,10 @@ from data.repositories.stock import STOCK_SQL
 from data.repositories.voices import check_voice
 from domain.entities.events import EventState
 
+# A legacy event can return to editing and retain reusable recordings. Choose a
+# default only on its first audio preparation, never on a later reopen.
+RECORDING_REVISION = """CASE WHEN audio_mode='text_only' THEN 'unprepared'
+    WHEN model_revision='unprepared' THEN :model ELSE model_revision END"""
 READ_ONLY = (
     "(e.status='closed' OR (e.ends_at IS NOT NULL AND e.ends_at<=clock_timestamp()))"
 )
@@ -271,7 +275,7 @@ class PostgresEventRepository:
                                AND (p.builtin_id=b.id OR p.normalized_key=b.normalized_key))
                 ORDER BY b.id FOR SHARE OF b""",
             e=event.id,
-            ids=ids,
+            ids=list(ids),
         )
 
     def save_catalog(self, event, selected, proposer) -> None:
@@ -342,14 +346,9 @@ class PostgresEventRepository:
 
     def open_event(self, event) -> None:
         self.db.execute(
-            text("""UPDATE events SET status='open',starts_at=clock_timestamp(),
-                    model_revision=:model WHERE id=:e AND ends_at>clock_timestamp()"""),
-            {
-                "e": event.id,
-                "model": queue.MODEL_REVISION
-                if event.audio_mode == "required"
-                else "unprepared",
-            },
+            text(f"""UPDATE events SET status='open',starts_at=clock_timestamp(),
+                    model_revision={RECORDING_REVISION} WHERE id=:e AND ends_at>clock_timestamp()"""),
+            {"e": event.id, "model": formats.registry.current.MODEL_REVISION},
         )
 
     def propose(self, event, values, u) -> None:
@@ -394,9 +393,9 @@ class PostgresEventRepository:
     def prepare(self, e) -> None:
         self.db.execute(
             text(
-                "UPDATE events SET status='preparing',model_revision=:model WHERE id=:e"
+                f"UPDATE events SET status='preparing',model_revision={RECORDING_REVISION} WHERE id=:e"
             ),
-            {"e": e, "model": queue.MODEL_REVISION},
+            {"e": e, "model": formats.registry.current.MODEL_REVISION},
         )
 
     def has_private_text(self, e):

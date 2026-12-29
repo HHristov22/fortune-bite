@@ -6,9 +6,9 @@ from fastapi import FastAPI
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from config.settings import cloud, env, local
+from config.settings import cloud, env
 from data import auth_credentials, auth_mail
-from data.audio import lifecycle, playback, queue
+from data.audio import formats, lifecycle, playback, queue
 from data.database import runtime
 from data.database.auth import AuthTransactions
 from data.database.runtime import configured, limit
@@ -38,6 +38,7 @@ from domain.services.groups import GroupQueries, GroupService
 from domain.services.invitations import InvitationQueries, InvitationService
 from domain.services.memberships import MembershipQueries, MembershipService
 from presentation.errors import HANDLERS, ErrorHandlers, conflict, unavailable
+from presentation.schemas.auth import normalize_email
 
 
 def build_auth(db: Session) -> AuthService:
@@ -64,7 +65,7 @@ def build_auth(db: Session) -> AuthService:
         sessions,
         charge,
         independent,
-        test_environment=local,
+        normalize_email=normalize_email,
     )
     profiles = ProfileService(accounts, credentials, codes, charge)
     return AuthService(codes, sessions, registration, credentials, profiles)
@@ -108,7 +109,9 @@ def configure(app: FastAPI):
     state.inbox_subscription = subscribe
     state.feedback = build_feedback
     state.deliver_feedback = lambda key: feedback.drain(key)
-    state.audio = lambda db: AudioService(PostgresAudioRepository(db), playback, db)
+    state.audio = lambda db: AudioService(
+        PostgresAudioRepository(db), playback, db, formats.matches_fingerprint
+    )
     state.cloud = cloud
     state.after_queue_commit = queue.after_queue_commit
     state.drain_after_close = lifecycle.drain_after_close

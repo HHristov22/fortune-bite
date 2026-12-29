@@ -4,8 +4,6 @@ from dataclasses import dataclass, field
 from typing import Literal, NoReturn
 from uuid import UUID
 
-from email_validator import EmailNotValidError, validate_email
-
 from domain.errors import ErrorKind, fail
 
 
@@ -50,18 +48,6 @@ class IssuedCode:
 
 class EmailTaken(Exception):
     """The unique address was claimed concurrently."""
-
-
-def normalize_email(value: str, *, test_environment: bool) -> str:
-    try:
-        return validate_email(
-            value.strip().lower(),
-            check_deliverability=False,
-            test_environment=test_environment,
-            allow_smtputf8=False,
-        ).normalized
-    except EmailNotValidError as exc:
-        raise ValueError("email") from exc
 
 
 def email_taken() -> NoReturn:

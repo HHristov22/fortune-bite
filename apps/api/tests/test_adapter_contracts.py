@@ -3,6 +3,7 @@
 import asyncio
 import inspect
 from types import ModuleType
+from typing import TYPE_CHECKING
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -28,6 +29,18 @@ from domain.interfaces.transactions import UnitOfWork
 from domain.services.audio import AudioService
 from domain.services.invitations import InvitationService
 
+if TYPE_CHECKING:
+    # FastAPI resolves the dependency at runtime. Check each declared port in mypy too.
+    _reader: type[events.EventReader] = PostgresEventRepository
+    _lifecycle: type[events.EventLifecycle] = PostgresEventRepository
+    _manual: type[events.ManualSubmission] = PostgresEventRepository
+    _catalog: type[events.CatalogSubmission] = PostgresEventRepository
+    _approval: type[events.ProposalApproval] = PostgresEventRepository
+    _rejection: type[events.ProposalRejection] = PostgresEventRepository
+    _withdrawal: type[events.ProposalWithdrawal] = PostgresEventRepository
+    _editor: type[events.FortuneEditor] = PostgresEventRepository
+    _removal: type[events.FortuneRemoval] = PostgresEventRepository
+
 ADAPTERS: dict[type, type | ModuleType] = {
     auth.AccountLookup: AccountRepository,
     auth.ProfileStore: AccountRepository,
@@ -50,7 +63,13 @@ ADAPTERS: dict[type, type | ModuleType] = {
     groups.MembershipRepository: PostgresMembershipRepository,
     events.EventReader: PostgresEventRepository,
     events.EventLifecycle: PostgresEventRepository,
-    events.FortuneRepository: PostgresEventRepository,
+    events.ManualSubmission: PostgresEventRepository,
+    events.CatalogSubmission: PostgresEventRepository,
+    events.ProposalApproval: PostgresEventRepository,
+    events.ProposalRejection: PostgresEventRepository,
+    events.ProposalWithdrawal: PostgresEventRepository,
+    events.FortuneEditor: PostgresEventRepository,
+    events.FortuneRemoval: PostgresEventRepository,
     feedback.FeedbackOutbox: PostgresFeedbackOutbox,
     UnitOfWork: Session,
 }
@@ -83,17 +102,16 @@ def test_adapter_accepts_protocol_calls(port):
 
 
 @pytest.mark.parametrize("scheduled", [False, True])
-def test_playback_repair_commits_only_a_new_job(scheduled, monkeypatch):
+def test_playback_repair_commits_only_a_new_job(scheduled):
     repo = Mock(spec_set=audio.AudioRepository)
     repo.repair.return_value = scheduled
     work = Mock(spec_set=UnitOfWork)
-    service = AudioService(repo, playback, work)
+    service = AudioService(repo, playback, work, lambda row: True)
     event, row = uuid4(), {"asset_id": uuid4(), "object_key": "missing.mp3"}
     fortune = uuid4()
     row.update(status="ready", fortune_id=fortune)
     repo.versions.return_value = [row]
     repo.available.return_value = True
-    monkeypatch.setattr("domain.services.audio.matches_fingerprint", lambda row: True)
     key, missing = service.playback(event, fortune)
     assert key == row["object_key"]
     work.commit.assert_not_called()

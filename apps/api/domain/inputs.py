@@ -1,31 +1,28 @@
-"""Strict input values shared by creation, writing and moderation."""
+"""Text constraints shared by manual submission and moderation."""
 
 import re
-from typing import Annotated
-
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from dataclasses import dataclass
 
 from domain.catalog import canonical
 from domain.errors import ErrorKind, fail
 from domain.occasion import AudioMode
 from domain.speech_text import prepare_speech
+from domain.text import trim_padding
+
+MAX_DISPLAY_LENGTH = 400
 
 
-class Input(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ManualFortune:
+    display_text: str
 
-    @model_validator(mode="after")
-    def no_nul(self):
-        if any(isinstance(v, str) and "\x00" in v for v in vars(self).values()):
-            raise ValueError("Invalid character")
-        return self
-
-
-Text = Annotated[str, Field(min_length=1, max_length=400)]
-
-
-class ManualFortune(Input):
-    display_text: Text
+    def __post_init__(self) -> None:
+        if not isinstance(self.display_text, str):
+            raise ValueError("Invalid fortune text")
+        text = trim_padding(self.display_text)
+        if not text or len(text) > MAX_DISPLAY_LENGTH or "\x00" in text:
+            raise ValueError("Invalid fortune text")
+        object.__setattr__(self, "display_text", text)
 
 
 def validate_spoken(value):

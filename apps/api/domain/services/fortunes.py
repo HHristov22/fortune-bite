@@ -1,13 +1,25 @@
+from collections.abc import Sequence
 from uuid import UUID
 
-from domain.entities.events import (
-    Fill,
-    Revise,
-    Write,
-)
+from domain.entities.events import EventState, Fill, Revise, Write
 from domain.errors import ErrorKind, conflict, fail, stale
 from domain.inputs import manual_values
-from domain.interfaces.events import FortuneRepository
+from domain.interfaces.events import (
+    CatalogSelection,
+    CatalogSubmission,
+    FortuneCapacity,
+    FortuneEditor,
+    FortuneLookup,
+    FortunePublication,
+    FortuneRemoval,
+    FortuneText,
+    ManualAdmission,
+    ManualSubmission,
+    ProposalApproval,
+    ProposalRejection,
+    ProposalWithdrawal,
+    Row,
+)
 from domain.policies.contributions import (
     ADDING,
     MAX_FORTUNES,
@@ -18,7 +30,12 @@ from domain.policies.group_access import forbidden, missing
 from domain.services.event_access import changed, locked
 
 
-def fortune_fields(repo: FortuneRepository, event, data, exclude=None):
+def fortune_fields(
+    repo: FortuneText,
+    event: EventState,
+    data: Write | Revise,
+    exclude: UUID | None = None,
+) -> Row:
     if data.expected_audio_mode and data.expected_audio_mode != event.audio_mode:
         conflict(
             "Настройката за звук е променена. Провери я и опитай отново.",
@@ -30,7 +47,7 @@ def fortune_fields(repo: FortuneRepository, event, data, exclude=None):
     return values
 
 
-def reserve(repo: FortuneRepository, event, size):
+def reserve(repo: FortuneCapacity, event: EventState, size: int) -> None:
     """The event lock serializes additions and publication."""
     if not event.ends_at or event.ends_at <= repo.now():
         conflict("Баницата вече е прибрана.")
@@ -39,7 +56,7 @@ def reserve(repo: FortuneRepository, event, size):
         conflict(f"Една баница побира до {MAX_FORTUNES} късмета.", "capacity_full")
 
 
-def finish_addition(repo: FortuneRepository, event, u):
+def finish_addition(repo: FortunePublication, event: EventState, u: UUID) -> Row:
     repo.sync_size(event)
     # Admission and opening are atomic. Stock excludes unfinished audio only.
     if event.status not in {"open", "scheduled"}:
@@ -49,13 +66,12 @@ def finish_addition(repo: FortuneRepository, event, u):
     return changed(repo, event, u)
 
 
-def reserve_proposals(repo: FortuneRepository, e, size):
-    pending = repo.proposal_count(e)
+def reserve_proposals(pending: int, size: int) -> None:
     if pending + size > MAX_PROPOSALS:
         conflict("Изчакай прегледа на изпратените предложения.", "proposals_full")
 
 
-def checked_approval(event, role, data: Write | Fill) -> bool:
+def checked_approval(event: EventState, role: str, data: Write | Fill) -> bool:
     review = requires_approval(event.writer_mode, role)
     if data.expected_approval is not None and data.expected_approval != review:
         conflict(
@@ -65,24 +81,26 @@ def checked_approval(event, role, data: Write | Fill) -> bool:
     return review
 
 
-def add_fortune(repo: FortuneRepository, e: UUID, u: UUID, data: Write):
+def add_fortune(repo: ManualSubmission, e: UUID, u: UUID, data: Write):
     event, role = locked(repo, e, u, ADDING)
     review = checked_approval(event, role, data)
     reserve(repo, event, 1)
     values = fortune_fields(repo, event, data)
     if review:
-        reserve_proposals(repo, e, 1)
+        reserve_proposals(repo.proposal_count(e), 1)
         repo.propose(event, values, u)
         return changed(repo, event, u)
     return admit(repo, event, values, author=u, actor=u)
 
 
-def admit(repo: FortuneRepository, event, values, *, author, actor):
+def admit(
+    repo: ManualAdmission, event: EventState, values: Row, *, author: UUID, actor: UUID
+) -> Row:
     repo.admit(event, values, author)
     return finish_addition(repo, event, actor)
 
 
-def approve(repo: FortuneRepository, e: UUID, u: UUID, p: UUID):
+def approve(repo: ProposalApproval, e: UUID, u: UUID, p: UUID):
     event, _ = locked(repo, e, u, ADDING, owner=True)
     proposal = repo.proposal(e, p)
     if not proposal:
@@ -93,7 +111,7 @@ def approve(repo: FortuneRepository, e: UUID, u: UUID, p: UUID):
     if not repo.delete_proposal(e, p):
         missing()
     if proposal["builtin_id"] is not None:
-        insert_catalog(repo, event, [proposal["builtin_id"]], approved=proposal)
+        insert_catalog(repo, event, (proposal["builtin_id"],), approved=proposal)
         return finish_addition(repo, event, u)
     values = fortune_fields(
         repo,
@@ -103,7 +121,7 @@ def approve(repo: FortuneRepository, e: UUID, u: UUID, p: UUID):
     return admit(repo, event, values, author=proposal["user_id"], actor=u)
 
 
-def reject(repo: FortuneRepository, e: UUID, u: UUID, p: UUID):
+def reject(repo: ProposalRejection, e: UUID, u: UUID, p: UUID):
     event, _ = locked(repo, e, u, ADDING, owner=True)
     if not repo.delete_proposal(e, p):
         missing()
@@ -111,14 +129,16 @@ def reject(repo: FortuneRepository, e: UUID, u: UUID, p: UUID):
     return changed(repo, event, u)
 
 
-def withdraw(repo: FortuneRepository, e: UUID, u: UUID, p: UUID):
+def withdraw(repo: ProposalWithdrawal, e: UUID, u: UUID, p: UUID):
     event, _ = locked(repo, e, u, ADDING | {"draft"})
     if not repo.withdraw(e, p, u):
         missing()
     return changed(repo, event, u)
 
 
-def check_undrawn(repo: FortuneRepository, e, f, version, *, author=None):
+def check_undrawn(
+    repo: FortuneLookup, e: UUID, f: UUID, version: int, *, author: UUID | None = None
+) -> None:
     fortune = repo.fortune(e, f)
     if not fortune:
         missing()
@@ -130,7 +150,7 @@ def check_undrawn(repo: FortuneRepository, e, f, version, *, author=None):
         stale(fortune["content_version"])
 
 
-def update_fortune(repo: FortuneRepository, e: UUID, u: UUID, f: UUID, data: Revise):
+def update_fortune(repo: FortuneEditor, e: UUID, u: UUID, f: UUID, data: Revise):
     event, role = locked(repo, e, u, ADDING)
     if requires_approval(event.writer_mode, role):
         forbidden()
@@ -142,7 +162,7 @@ def update_fortune(repo: FortuneRepository, e: UUID, u: UUID, f: UUID, data: Rev
     return finish_addition(repo, event, u)
 
 
-def remove_fortune(repo: FortuneRepository, e: UUID, u: UUID, f: UUID, version: int):
+def remove_fortune(repo: FortuneRemoval, e: UUID, u: UUID, f: UUID, version: int):
     event, _ = locked(repo, e, u, ADDING, owner=True)
     check_undrawn(repo, e, f, version)
     repo.remove(e, f)
@@ -154,8 +174,13 @@ def remove_fortune(repo: FortuneRepository, e: UUID, u: UUID, f: UUID, version: 
 
 
 def insert_catalog(
-    repo: FortuneRepository, event, ids, *, proposer=None, approved=None
-):
+    repo: CatalogSelection,
+    event: EventState,
+    ids: Sequence[UUID],
+    *,
+    proposer: UUID | None = None,
+    approved: Row | None = None,
+) -> None:
     selected = repo.lock_catalog(event, ids)
     if len(selected) != len(ids) or (
         approved is not None
@@ -171,7 +196,7 @@ def insert_catalog(
     repo.save_catalog(event, selected, proposer)
 
 
-def fill(repo: FortuneRepository, e: UUID, u: UUID, data: Fill):
+def fill(repo: CatalogSubmission, e: UUID, u: UUID, data: Fill):
     event, role = locked(repo, e, u, ADDING, data)
     review = checked_approval(event, role, data)
     size = len(data.builtin_ids)
@@ -179,7 +204,7 @@ def fill(repo: FortuneRepository, e: UUID, u: UUID, data: Fill):
         fail(ErrorKind.INVALID_INPUT, "duplicate", "Избери всеки късмет само веднъж.")
     reserve(repo, event, size)
     if review:
-        reserve_proposals(repo, e, size)
+        reserve_proposals(repo.proposal_count(e), size)
         insert_catalog(repo, event, data.builtin_ids, proposer=u)
         return {**changed(repo, event, u), "added": 0, "proposed": size}
     insert_catalog(repo, event, data.builtin_ids)

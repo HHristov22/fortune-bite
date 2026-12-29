@@ -8,12 +8,22 @@ import time
 import httpx
 from imageio_ffmpeg import get_ffmpeg_exe
 
-from data.audio.storage import MAX_BYTES
-from domain.audio_identity import MODEL_REVISION
-from domain.policies.recordings import RecordingFailure, reading
+from data.audio import MAX_BYTES
+from data.audio.glaslab_v1 import (
+    MODEL_REVISION,
+    reading,
+)
+from data.audio.glaslab_v1 import catalog_key as catalog_key
+from data.audio.glaslab_v1 import fingerprint as fingerprint
+from data.audio.glaslab_v1 import matches_fingerprint as matches_fingerprint
+from data.audio.glaslab_v1 import sample_key as sample_key
+from domain.policies.recordings import RecordingFailure
+
+EXTENSION = ".mp3"
+MEDIA_TYPE = "audio/mpeg"
 
 
-def validate_mp3(data):
+def validate_audio(data: bytes) -> tuple[bytes, int]:
     # Decode a bounded stream to verify duration and reject empty audio.
     result = subprocess.run(
         [
@@ -80,14 +90,14 @@ def fetch_mp3(path, payload=None):
             raise response_failure(
                 response.status_code, response.headers.get("retry-after", "")
             )
-        if response.headers.get("content-type", "").split(";")[0] != "audio/mpeg":
+        if response.headers.get("content-type", "").split(";")[0] != MEDIA_TYPE:
             raise RecordingFailure("invalid_audio")
         data = bytearray()
         for block in response.iter_bytes(65536):
             data.extend(block)
             if len(data) > MAX_BYTES:
                 raise RecordingFailure("oversize", True)
-    return validate_mp3(data)
+    return validate_audio(bytes(data))
 
 
 def synthesize(row):

@@ -1,12 +1,13 @@
 """Password login and recovery with a shared attempt budget per account."""
 
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
 from domain.errors import ErrorKind, fail
-from domain.identity import SessionGrant, normalize_email
+from domain.identity import SessionGrant
 from domain.interfaces.auth import (
     Account,
     AccountLookup,
@@ -27,7 +28,7 @@ class CredentialService:
     sessions: SessionService
     limit: Limit
     usernames: UsernameLookup
-    test_environment: bool
+    normalize_email: Callable[[str], str]
 
     def _lookup(
         self, identifier: str, purpose: Literal["password", "recover"], ip: str
@@ -37,7 +38,7 @@ class CredentialService:
         if purpose == "password" and "@" in value and not value.startswith("@"):
             # Password login via email or handle must share one attempt budget.
             try:
-                email = normalize_email(value, test_environment=self.test_environment)
+                email = self.normalize_email(value)
             except ValueError:
                 self.limit(purpose + "-id:" + value, 10, 600)
                 return None

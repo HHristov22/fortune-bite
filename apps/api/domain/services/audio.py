@@ -1,13 +1,19 @@
+from collections.abc import Callable
+
 from domain.errors import ErrorKind, fail
-from domain.interfaces.audio import AudioRepository, RecordingReader
+from domain.interfaces.audio import AudioRepository, RecordingReader, Row
 from domain.interfaces.transactions import UnitOfWork
-from domain.policies.recordings import matches_fingerprint
 
 
 class AudioService:
     def __init__(
-        self, repo: AudioRepository, recordings: RecordingReader, work: UnitOfWork
+        self,
+        repo: AudioRepository,
+        recordings: RecordingReader,
+        work: UnitOfWork,
+        matches_fingerprint: Callable[[Row], bool],
     ):
+        self.matches_fingerprint = matches_fingerprint
         self.work = work
         self.recordings = recordings
         self.repo = repo
@@ -49,7 +55,7 @@ class AudioService:
         event = self.member(e, u)
         items = []
         for row in self.repo.versions(e):
-            status = row["status"] if matches_fingerprint(row) else "missing"
+            status = row["status"] if self.matches_fingerprint(row) else "missing"
             preview = status == "ready" and (
                 event["role"] == "owner" or row["author_id"] == u
             )
@@ -63,7 +69,7 @@ class AudioService:
                 event["status"] in ("preparing", "ready", "scheduled", "open")
                 and r["fortune_id"] == f
                 and r["status"] == "failed"
-                and matches_fingerprint(r)
+                and self.matches_fingerprint(r)
             ):
                 self.repo.reset(r["asset_id"])
                 return
@@ -95,7 +101,7 @@ class AudioService:
             if (
                 row["fortune_id"] == f
                 and row["status"] == "ready"
-                and matches_fingerprint(row)
+                and self.matches_fingerprint(row)
             ):
                 if not self.repo.available(e):
                     fail(ErrorKind.NOT_FOUND, "audio_missing", "Няма такъв запис.")

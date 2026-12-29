@@ -1,6 +1,6 @@
 """Read-only adapter for bounded playback of authorized recordings."""
 
-from data.audio import storage
+from data.audio import formats, storage
 from data.audio.queue import STORAGE_ERRORS
 from data.audio.queue import sample_key as sample_key
 
@@ -10,6 +10,10 @@ def samples() -> set[str]:
         return storage.samples()
     except STORAGE_ERRORS:
         return set()
+
+
+def media_type(key: str) -> str:
+    return formats.registry.media_type(key)
 
 
 def size(key: str) -> int:

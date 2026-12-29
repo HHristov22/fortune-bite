@@ -5,7 +5,7 @@ import json
 import secrets
 from collections.abc import Callable
 
-from domain.entities.feedback import FeedbackInput
+from domain.entities.feedback import Feedback
 from domain.errors import ErrorKind, fail
 from domain.interfaces.feedback import FeedbackOutbox
 from domain.security import digest
@@ -22,7 +22,7 @@ class FeedbackService:
         self.pepper = pepper
         self.owner_for = owner_for
 
-    def submit(self, user, data: FeedbackInput) -> tuple[str, bytes | None]:
+    def submit(self, user, data: Feedback) -> tuple[str, bytes | None]:
         if not user["email"] or not user["email_verified"]:
             fail(
                 ErrorKind.FORBIDDEN,
@@ -30,7 +30,12 @@ class FeedbackService:
                 "Потвърди имейла си, за да изпратиш отзива.",
             )
         key = digest(f"feedback:{user['id']}:{data.request_id}")
-        payload = data.model_dump(exclude={"request_id"}, exclude_none=True)
+        # Older receipts include an empty message for a rating-only opinion.
+        payload: dict[str, object] = {"kind": data.kind, "message": data.message}
+        if data.rating is not None:
+            payload["rating"] = data.rating
+        if data.area is not None:
+            payload["area"] = data.area
         fingerprint = hmac.digest(
             self.pepper,
             json.dumps(payload, sort_keys=True).encode(),

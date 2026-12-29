@@ -102,8 +102,13 @@ def _number(match: re.Match[str]) -> str:
     return result
 
 
-def prepare_speech(value: str) -> str:
+def prepare_speech_v1(value: str) -> str:
+    """Frozen reading for stored v1 recordings. New rules need a new version."""
     # Square brackets are control characters for the speech service.
     text = normalize("NFC", value).translate(str.maketrans("[]［］", "()()"))
     text = " ".join(text.split())
     return _NUMBER.sub(_number, text)
+
+
+# Validation follows the current reading. Stored recordings import their own version.
+prepare_speech = prepare_speech_v1

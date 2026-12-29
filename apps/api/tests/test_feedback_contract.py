@@ -1,13 +1,52 @@
-"""Outbox contracts with no real delivery or database connection."""
+"""Feedback contracts with no real delivery or database connection."""
 
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 
 from data.jobs import feedback
 from data.repositories.feedback import PostgresFeedbackOutbox
+from domain.entities.feedback import Feedback
 from domain.interfaces.feedback import FeedbackOutbox
 from domain.policies.delivery import prior_outcome
+from presentation.schemas.feedback import FeedbackInput
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"kind": "opinion", "area": None},
+        {"kind": "idea", "area": None},
+        {"kind": "idea", "rating": None},
+        {"kind": "problem", "area": "draw", "rating": None},
+        {"kind": "problem", "area": None},
+        {"kind": "idea", "message": "  "},
+    ],
+)
+def test_http_validation_rejects_empty_feedback_and_unexpected_null_keys(fields):
+    body = {"request_id": str(uuid4()), "message": "Отзив", **fields}
+    with pytest.raises(ValidationError):
+        FeedbackInput.model_validate(body)
+
+
+def test_http_opinion_can_omit_rating_or_send_null():
+    request_id = uuid4()
+    body = {"request_id": str(request_id), "kind": "opinion", "message": " Добре "}
+    expected = Feedback(request_id, "opinion", message="Добре")
+    assert FeedbackInput.model_validate(body).to_domain() == expected
+    assert FeedbackInput.model_validate(body | {"rating": None}).to_domain() == expected
+
+
+def test_conversion_preserves_the_original_receipt_text():
+    body = {
+        "request_id": str(uuid4()),
+        "kind": "idea",
+        "message": "\u2004\x1cИдея\x1f ",
+    }
+    request = FeedbackInput.model_validate(body)
+    assert request.to_domain().message == request.message == "\x1cИдея\x1f"
 
 
 def test_outbox_accepts_protocol_keywords(monkeypatch):

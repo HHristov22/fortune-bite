@@ -7,16 +7,18 @@ from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
+from data.audio import formats
 from data.audio import storage as store
-from domain.audio_identity import MODEL_REVISION, PROFILE
 from domain.policies.recordings import (
-    fingerprint,
-    matches_fingerprint,
     require_capacity,
-    require_current_model,
+    require_supported_models,
 )
 
 STORAGE_ERRORS = (OSError, BotoCoreError, ClientError, RuntimeError, KeyError)
+
+
+def fingerprint(row):
+    return formats.registry.for_revision(row["model_revision"]).fingerprint(row)
 
 
 def versions(db, e, fortune_id=None):
@@ -54,7 +56,9 @@ def ready(db, e):
     target = db.scalar(text("select target_count from events where id=:e"), {"e": e})
     rows = versions(db, e)
     return len(rows) == target and all(
-        r.status == "ready" and matches_fingerprint(r) and locally_present(r.object_key)
+        r.status == "ready"
+        and formats.matches_fingerprint(r)
+        and locally_present(r.object_key)
         for r in rows
     )
 
@@ -129,7 +133,9 @@ def check_capacity(db, e, count, *, replacing):
 
 def _activate(db, e, rows, *, replacing):
     """Reuse matching obsolete recordings and restore jobs for all pending assets."""
-    require_current_model((row.model_revision for row in rows), MODEL_REVISION)
+    require_supported_models(
+        (row.model_revision for row in rows), formats.registry.revisions
+    )
     check_capacity(db, e, len(rows), replacing=replacing)
     if replacing:
         invalidate(db, e)
@@ -170,4 +176,4 @@ def enqueue(db, e):
 
 
 def sample_key(voice):
-    return f"sample-{MODEL_REVISION}-{PROFILE}-{voice}.mp3"
+    return formats.registry.sample_key(voice)

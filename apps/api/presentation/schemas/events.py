@@ -6,7 +6,7 @@ from pydantic import BaseModel, computed_field
 
 from domain.occasion import AudioMode, WriterMode
 from domain.policies.contributions import MAX_FORTUNES, can_write
-from domain.voice_selection import Voice
+from presentation.schemas.inputs import Voice
 
 
 class CatalogItem(BaseModel):

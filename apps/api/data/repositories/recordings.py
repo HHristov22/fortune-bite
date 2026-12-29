@@ -4,8 +4,9 @@ import random
 
 from sqlalchemy import text
 
+from data.audio import formats
 from data.audio.queue import ready, versions
-from domain.policies.recordings import matches_fingerprint, retry_decision
+from domain.policies.recordings import retry_decision
 
 WORKABLE = """g.archived_at IS NULL AND e.audio_mode='required'
  AND e.status IN ('preparing','ready','scheduled','open')
@@ -19,11 +20,13 @@ def claim(db):
         select j.id,j.asset_id,a.event_id,a.fortune_id,j.attempts,j.max_attempts,a.fingerprint
         from jobs j join audio_assets a on a.id=j.asset_id
         join events e on e.id=a.event_id join groups g on g.id=e.group_id
-        where {WORKABLE} and a.status='pending' and ((j.status='queued' and j.run_after<=now())
+        where {WORKABLE} and e.model_revision=ANY(CAST(:revisions AS text[]))
+        and a.status='pending' and ((j.status='queued' and j.run_after<=now())
             or (j.status='running' and j.lease_until<=now()))
         and not exists (select from worker_leases where task='glaslab-backoff' and expires_at>now())
         order by j.run_after,j.id limit 1 for update of j skip locked
-    """)
+    """),
+            {"revisions": list(formats.registry.revisions)},
         )
         .mappings()
         .first()
@@ -75,7 +78,7 @@ def finish(db, job, key=None, ms=None, error=None):
     )
     if (
         not current
-        or not matches_fingerprint(current)
+        or not formats.matches_fingerprint(current)
         or current.fingerprint != job["fingerprint"]
     ):
         db.execute(

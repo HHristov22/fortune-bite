@@ -3,6 +3,7 @@
 import os
 import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
@@ -17,7 +18,7 @@ from sqlalchemy.orm import Session
 from test_groups import household
 
 from bootstrap import configure
-from data.audio import glaslab
+from data.audio import formats, glaslab
 from data.audio import queue as audio_queue
 from data.audio import storage as store
 from data.database import runtime as core
@@ -68,9 +69,9 @@ def recording(signal):
 
 def test_checked_conversion():
     with pytest.raises(RecordingFailure):
-        glaslab.validate_mp3(b"ID3invalid")
+        glaslab.validate_audio(b"ID3invalid")
     data = recording(b"\x00\x40\x00\xc0" * 1200)
-    saved, ms = glaslab.validate_mp3(data)
+    saved, ms = glaslab.validate_audio(data)
     assert saved == data and 100 <= ms < 200
 
 
@@ -102,7 +103,7 @@ def test_glaslab_contract(monkeypatch, status, permanent, delay):
     with pytest.raises(RecordingFailure) as exc:
         glaslab.synthesize(
             dict(
-                model_revision=audio_queue.MODEL_REVISION,
+                model_revision=glaslab.MODEL_REVISION,
                 voice_id="niki",
                 speed=1,
                 spoken_text="Успех!",
@@ -174,7 +175,7 @@ def queue(monkeypatch, tmp_path):
                 text("""insert into events(group_id,created_by,title,target_count,source_mode,voice_id,model_revision,status)
                 select group_id,user_id,'Празник',1,'manual','lora',:rev,'preparing'
                 from memberships where role='owner' returning id"""),
-                {"rev": audio_queue.MODEL_REVISION},
+                {"rev": glaslab.MODEL_REVISION},
             )
             conn.exec_driver_sql("""
                 insert into fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
@@ -216,6 +217,108 @@ def queue(monkeypatch, tmp_path):
         with engine.begin() as conn:
             conn.exec_driver_sql(f"drop schema {schema} cascade")
         engine.dispose()
+
+
+def test_worker_leaves_unknown_revisions_for_a_compatible_worker(queue):
+    engine, event, _ = queue
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE events SET model_revision='newer-format' WHERE id=:e"),
+            {"e": event},
+        )
+        assert recordings.claim(conn) is None
+        assert conn.execute(text("SELECT status,attempts FROM jobs")).one() == (
+            "queued",
+            0,
+        )
+        conn.execute(
+            text("UPDATE events SET model_revision=:rev WHERE id=:e"),
+            {"e": event, "rev": glaslab.MODEL_REVISION},
+        )
+        assert recordings.claim(conn)["event_id"] == event
+
+
+def test_prepare_and_reopen_keep_the_existing_recording_revision(queue, monkeypatch):
+    engine, event, client = queue
+    current = Mock(
+        MODEL_REVISION="another-v2", EXTENSION=".ogg", MEDIA_TYPE="audio/ogg"
+    )
+    monkeypatch.setattr(formats, "registry", formats.RecordingFormats(current, glaslab))
+    with engine.begin() as conn:
+        version = conn.scalar(
+            text("""UPDATE events SET status='collecting',
+            ends_at=now()+interval '1 day' RETURNING version""")
+        )
+        first = audio_queue.versions(conn, event)[0]
+    prepared = client.post(
+        f"/events/{event}/prepare", json={"expected_version": version}
+    )
+    assert prepared.status_code == 202, prepared.text
+    added = client.post(f"/events/{event}/fortunes", json={"display_text": "Празник!"})
+    assert added.status_code == 201, added.text
+    with engine.connect() as conn:
+        rows = audio_queue.versions(conn, event)
+        assert len(rows) == 2 and first.asset_id in {row.asset_id for row in rows}
+        assert all(
+            row.model_revision == "glaslab-v1" and formats.matches_fingerprint(row)
+            for row in rows
+        )
+    current.fingerprint.assert_not_called()
+
+
+def test_two_revisions_share_a_queue_and_retain_ready_audio(queue, monkeypatch):
+    engine, original, client = queue
+    current = Mock(
+        MODEL_REVISION="another-v2", EXTENSION=".ogg", MEDIA_TYPE="audio/ogg"
+    )
+    current.fingerprint.return_value = "e" * 64
+    current.matches_fingerprint.side_effect = lambda row: row["fingerprint"] == "e" * 64
+    current.synthesize.return_value = (b"new-format", 100)
+    previous = Mock(return_value=(b"earlier-format", 100))
+    monkeypatch.setattr(glaslab, "synthesize", previous)
+    monkeypatch.setattr(formats, "registry", formats.RecordingFormats(current, glaslab))
+    with engine.begin() as conn:
+        conn.exec_driver_sql("""
+            UPDATE events SET ends_at=now()+interval '1 day';
+            INSERT INTO groups(name,default_voice_id) VALUES('Втора','yavor');
+            INSERT INTO memberships(group_id,user_id,role)
+              SELECT g.id,m.user_id,m.role FROM groups g CROSS JOIN memberships m
+              WHERE g.name='Втора';
+        """)
+        new = conn.scalar(
+            text("""
+            INSERT INTO events(group_id,created_by,title,target_count,voice_id,model_revision,status,ends_at)
+            SELECT g.id,m.user_id,g.name,1,'yavor','unprepared','collecting',now()+interval '1 day'
+            FROM groups g JOIN memberships m ON g.id=m.group_id WHERE g.name='Втора' AND m.role='owner'
+            RETURNING id
+        """)
+        )
+    added = client.post(f"/events/{new}/fortunes", json={"display_text": "Празник!"})
+    assert added.status_code == 201, added.text
+    assert worker.once() and worker.once() and not worker.once()
+    previous.assert_called_once()
+    current.synthesize.assert_called_once()
+    assert previous.call_args.args[0]["event_id"] == original
+    assert current.synthesize.call_args.args[0]["event_id"] == new
+
+    with engine.begin() as conn:
+        conn.exec_driver_sql("UPDATE voices SET active=false WHERE id='lora'")
+        assert audio_queue.ready(conn, original) and audio_queue.ready(conn, new)
+        version = conn.scalar(
+            text("SELECT version FROM events WHERE id=:e"), {"e": original}
+        )
+    published = client.post(
+        f"/events/{original}/publish", json={"expected_version": version}
+    )
+    assert published.status_code == 200, published.text
+    for event, expected, mime in (
+        (original, b"earlier-format", "audio/mpeg"),
+        (new, b"new-format", "audio/ogg"),
+    ):
+        result = client.post(f"/events/{event}/draw", json={})
+        assert result.status_code == 201, result.text
+        audio = client.get(result.json()["audio_url"].removeprefix("/api/v1"))
+        assert audio.headers["Content-Type"] == mime and audio.content == expected
 
 
 def test_workers_and_crash(queue):
@@ -280,7 +383,7 @@ def test_playback_and_recovery(queue, monkeypatch, real):
         monkeypatch.setattr(
             glaslab,
             "synthesize",
-            lambda row: glaslab.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
+            lambda row: glaslab.validate_audio(recording(b"\x00\x40\x00\xc0" * 1200)),
         )
     with engine.begin() as conn:
         conn.exec_driver_sql(
@@ -369,7 +472,7 @@ def test_purge_after_automatic_close(queue, monkeypatch):
     monkeypatch.setattr(
         glaslab,
         "synthesize",
-        lambda row: glaslab.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
+        lambda row: glaslab.validate_audio(recording(b"\x00\x40\x00\xc0" * 1200)),
     )
     assert worker.once()
     archive = f"/events/{event}/archive"
@@ -431,7 +534,7 @@ def test_manual_close_immediately_removes_recordings(queue, monkeypatch):
     monkeypatch.setattr(
         glaslab,
         "synthesize",
-        lambda row: glaslab.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
+        lambda row: glaslab.validate_audio(recording(b"\x00\x40\x00\xc0" * 1200)),
     )
     assert worker.once()
     with engine.begin() as conn:
@@ -466,6 +569,16 @@ def test_preparation_counts_actual_pieces_when_empty(mode):
         path = "/events/" + group["event_id"]
 
         def pieces(count):
+            with core.engine.connect() as conn:
+                revision = conn.scalar(
+                    text("SELECT model_revision FROM events WHERE id=:e"),
+                    {"e": group["event_id"]},
+                )
+            assert revision == (
+                formats.registry.current.MODEL_REVISION
+                if count and mode == "required"
+                else "unprepared"
+            )
             preparation = host.get(path + "/preparation").json()
             assert preparation["total"] == len(preparation["items"]) == count
             return preparation["items"]
@@ -558,7 +671,7 @@ def test_live_append_preserves_recordings_and_lease(queue, monkeypatch):
     engine, event, client = queue
 
     def synth(row):
-        return glaslab.validate_mp3(
+        return glaslab.validate_audio(
             recording(
                 b"\x00\x40\x00\xc0"
                 * (1200 if row["spoken_text"] == "Радост!" else 2400)
@@ -651,7 +764,7 @@ def test_scheduled_append_does_not_open_event(queue, monkeypatch):
     monkeypatch.setattr(
         glaslab,
         "synthesize",
-        lambda row: glaslab.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
+        lambda row: glaslab.validate_audio(recording(b"\x00\x40\x00\xc0" * 1200)),
     )
     assert worker.once()
     with engine.begin() as conn:
@@ -962,7 +1075,7 @@ def test_automatic_reading(original, expected):
 def test_automatic_reading_in_background_preserves_display_and_old_assets(
     queue, monkeypatch
 ):
-    from domain.audio_identity import fingerprint as original_fingerprint
+    from audio_identity import fingerprint as original_fingerprint
 
     engine, event, _ = queue
     original = "Очакват те 12 повода за празник!"
@@ -1053,7 +1166,7 @@ def test_real_catalog_audio(monkeypatch, tmp_path):
 
 def test_catalog_cache_is_shared_but_permissions_are_not(queue, monkeypatch):
     engine, event, client = queue
-    mp3 = glaslab.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200))
+    mp3 = glaslab.validate_audio(recording(b"\x00\x40\x00\xc0" * 1200))
     calls = []
 
     def synth(row):
@@ -1141,7 +1254,7 @@ def test_catalog_version_and_busy_lease(queue, monkeypatch):
         builtin_id=uuid4(),
         spoken_text="Радост!",
         voice_id="lora",
-        model_revision=audio_queue.MODEL_REVISION,
+        model_revision=glaslab.MODEL_REVISION,
         speed=1,
         melody=1,
     )
@@ -1150,10 +1263,11 @@ def test_catalog_version_and_busy_lease(queue, monkeypatch):
         ("builtin_id", uuid4()),
         ("spoken_text", "Успех!"),
         ("voice_id", "ivo"),
-        ("model_revision", "future"),
         ("speed", 1.01),
     ):
         assert worker.catalog_key({**row, field: value}) != key
+    with pytest.raises(RecordingFailure, match="model_mismatch"):
+        worker.catalog_key({**row, "model_revision": "future"})
     with engine.begin() as conn:
         conn.execute(
             text(
@@ -1215,7 +1329,7 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
                         builtin_id=item["id"],
                         spoken_text=readings[item["id"]],
                         voice_id=voice,
-                        model_revision=audio_queue.MODEL_REVISION,
+                        model_revision=glaslab.MODEL_REVISION,
                         speed=1,
                         melody=1,
                     )
@@ -1235,7 +1349,7 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
                 assert result.status_code == 201
                 response = host.get(result.json()["audio_url"].removeprefix("/api/v1"))
                 assert response.status_code == 200
-                glaslab.validate_mp3(response.content)
+                glaslab.validate_audio(response.content)
                 assert (
                     response.content
                     == expected.pop(result.json()["display_text"]).read_bytes()

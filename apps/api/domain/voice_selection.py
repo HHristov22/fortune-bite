@@ -1,11 +1,8 @@
-from typing import Annotated
-
-from pydantic import Field
-
 from domain.errors import ErrorKind, fail
 from domain.occasion import AudioMode
 
-Voice = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
+Voice = str
+VOICE_ID_PATTERN = r"^[a-z][a-z0-9_-]{0,63}$"
 
 
 def validate_voice(active: bool | None, audio_mode: AudioMode):

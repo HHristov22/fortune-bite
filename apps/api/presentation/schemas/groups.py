@@ -6,9 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
-from domain.inputs import Input
-from domain.occasion import AudioMode, WriterMode, calendar_day, default_last_day
-from domain.voice_selection import Voice
+from domain.occasion import AudioMode, WriterMode, default_last_day
+from presentation.schemas.inputs import Input, Voice, calendar_day
 
 Kind = Literal["family", "friends", "community"]
 Role = Literal["owner", "member"]

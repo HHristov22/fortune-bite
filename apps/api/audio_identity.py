@@ -1,3 +1,5 @@
-"""Stable import for the applied GlasLab migration."""
+"""Preserve migration 0006's original reading before speech preparation."""
 
-from domain.audio_identity import fingerprint as fingerprint
+from data.audio.glaslab_v1 import raw_fingerprint as fingerprint
+
+__all__ = ["fingerprint"]

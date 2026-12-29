@@ -5,7 +5,7 @@ from domain.entities.events import (
     Action,
     Collect,
     Edit,
-    Publish,
+    Omitted,
     SetWriters,
 )
 from domain.errors import ErrorKind, conflict, fail, stale
@@ -14,7 +14,7 @@ from domain.interfaces.events import (
     EventLifecycle,
     EventReader,
 )
-from domain.occasion import initial_deadline
+from domain.occasion import WriterMode, initial_deadline
 from domain.policies.contributions import ADDING
 from domain.policies.group_access import missing
 from domain.services.event_access import changed, locked
@@ -59,12 +59,12 @@ def management(repo: EventReader, e: UUID, u: UUID):
     }
 
 
-def set_writers(repo: EventLifecycle, event, u, data):
-    if event.writer_mode == data.writer_mode:
+def set_writers(repo: EventLifecycle, event, u, mode: WriterMode):
+    if event.writer_mode == mode:
         return
     repo.membership(event.group_id, u, host=True)
     # Previously proposed texts still require an explicit decision.
-    repo.write_mode(event, data.writer_mode)
+    repo.write_mode(event, mode)
     repo.audit(event.group_id, u, "event.writers", event.id)
 
 
@@ -77,7 +77,7 @@ def change_writers(repo: EventLifecycle, e: UUID, u: UUID, data: SetWriters):
         data,
         owner=True,
     )
-    set_writers(repo, event, u, data)
+    set_writers(repo, event, u, data.writer_mode)
     return changed(repo, event, u)
 
 
@@ -91,8 +91,10 @@ def edit(repo: EventLifecycle, e: UUID, u: UUID, data: Edit):
         )
     fields = ("voice_id", "audio_mode")
     values = {k: getattr(event, k) for k in fields}
-    for key in data.model_fields_set.intersection(fields):
+    for key in fields:
         value = getattr(data, key)
+        if value is Omitted.VALUE:
+            continue
         if value is None:
             fail(
                 ErrorKind.INVALID_INPUT,
@@ -113,8 +115,8 @@ def edit(repo: EventLifecycle, e: UUID, u: UUID, data: Edit):
             )
     if audio_changed:
         repo.check_voice(values["voice_id"], values["audio_mode"])
-    if data.writers:
-        set_writers(repo, event, u, data.writers)
+    if data.writer_mode is not None:
+        set_writers(repo, event, u, data.writer_mode)
     if audio_changed or data.ends_on is not None:
         repo.save_settings(e, values)
     # Saving the deadline is the only activation step for a legacy draft.
@@ -158,15 +160,15 @@ def validate_event(repo: EventLifecycle, event):
         conflict("Добави поне един късмет.", "incomplete")
     if not event.ends_at or event.ends_at <= repo.now():
         conflict("Избери днешна или бъдеща дата.", "invalid_end")
-    if event.audio_mode == "required":
-        repo.check_voice(event.voice_id, event.audio_mode)
-        for spoken in repo.spoken(event):
-            validate_spoken(spoken)
 
 
 def prepare(repo: EventLifecycle, e: UUID, u: UUID, data: Action):
     event, _ = locked(repo, e, u, {"collecting"}, data, owner=True)
     validate_event(repo, event)
+    if event.audio_mode == "required":
+        repo.check_voice(event.voice_id, event.audio_mode)
+        for spoken in repo.spoken(event):
+            validate_spoken(spoken)
     repo.sync_size(event)
     status = "ready"
     if event.audio_mode == "required":
@@ -184,10 +186,11 @@ def text_only(repo: EventLifecycle, e: UUID, u: UUID, data: Action):
     return changed(repo, event, u, status="open" if event.status == "open" else "ready")
 
 
-def publish(repo: EventLifecycle, e: UUID, u: UUID, data: Publish):
+def publish(repo: EventLifecycle, e: UUID, u: UUID, data: Action):
     event, _ = locked(repo, e, u, {"ready"}, data, owner=True)
     validate_event(repo, event)
     if event.audio_mode == "required":
+        # A retired voice can still play a validated, already prepared recording.
         if not repo.ready(e):
             conflict("Изчакай да озвучим всички късмети.", "audio_pending")
     now = repo.now()

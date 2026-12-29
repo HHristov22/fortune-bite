@@ -63,7 +63,10 @@ def serve(request, store, key, missing=None):
             headers["Content-Range"] = f"bytes {start}-{end}/{total}"
         data = store.read(key, start, end)
         return Response(
-            data, 206 if span else 200, headers=headers, media_type="audio/mpeg"
+            data,
+            206 if span else 200,
+            headers=headers,
+            media_type=store.media_type(key),
         )
     except FileNotFoundError:
         if missing:

@@ -3,11 +3,23 @@
 from typing import Literal
 from uuid import UUID
 
+from email_validator import EmailNotValidError, validate_email
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from config.settings import local
-from domain.identity import normalize_email
 from domain.username import normalize_name
+
+
+def normalize_email(value: str) -> str:
+    try:
+        return validate_email(
+            value.strip().lower(),
+            check_deliverability=False,
+            test_environment=local,
+            allow_smtputf8=False,
+        ).normalized
+    except EmailNotValidError as exc:
+        raise ValueError("email") from exc
 
 
 class Input(BaseModel):
@@ -35,7 +47,7 @@ class Address(Input):
     @field_validator("email")
     @classmethod
     def clean_email(cls, v):
-        return normalize_email(v, test_environment=local)
+        return normalize_email(v)
 
 
 class Password(Input):

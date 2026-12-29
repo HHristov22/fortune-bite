@@ -2,6 +2,8 @@
 
 import ast
 import re
+import subprocess
+import sys
 from graphlib import TopologicalSorter
 from importlib.util import resolve_name
 from pathlib import Path
@@ -10,23 +12,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 FORBIDDEN = {
-    "domain": {
-        "data",
-        "config",
-        "presentation",
-        "fastapi",
-        "starlette",
-        "sqlalchemy",
-        "psycopg",
-        "alembic",
-        "httpx",
-        "boto3",
-        "botocore",
-        "smtplib",
-        "dotenv",
-        "os",
-        "subprocess",
-    },
+    # Domain has an additional allowlist for imports outside the standard library.
+    "domain": {"smtplib", "os", "subprocess"},
     "presentation": {
         "data",
         "sqlalchemy",
@@ -69,6 +56,10 @@ def test_layer_dependencies(layer):
     assert files
     for name, tree in files.items():
         for dep in imports(tree, name.rpartition(".")[0]):
+            if layer == "domain":
+                assert dep.split(".")[0] in sys.stdlib_module_names | {"domain"}, (
+                    f"External domain dependency: {name} -> {dep}"
+                )
             if layer == "data":
                 assert not dep.startswith("domain.services"), f"{name} -> {dep}"
             assert dep.split(".")[0] not in FORBIDDEN[layer] | ENTRYPOINTS, (
@@ -85,6 +76,26 @@ def test_layer_dependencies(layer):
                         "scalar",
                         "scalars",
                     }, name
+
+
+def test_domain_imports_without_site_packages():
+    modules = sorted(name.removesuffix(".__init__") for name, _ in sources("domain"))
+    # Isolated mode ignores PYTHONPATH. -S also excludes the virtual environment.
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            "-B",
+            "-c",
+            "import importlib, sys\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "for name in sys.argv[2:]: importlib.import_module(name)",
+            str(ROOT),
+            *modules,
+        ],
+        check=True,
+    )
 
 
 def test_no_import_cycles():
