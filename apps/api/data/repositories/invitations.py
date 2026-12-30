@@ -126,8 +126,9 @@ class PostgresInvitationRepository(PostgresGroupAccess):
         return (
             one(
                 self.db,
-                """INSERT INTO memberships(group_id,user_id) VALUES(:g,:u)
-            ON CONFLICT(group_id,user_id) DO UPDATE SET status='active',role='member',updated_at=clock_timestamp()
+                """INSERT INTO memberships(group_id,user_id,created_at) VALUES(:g,:u,clock_timestamp())
+            ON CONFLICT(group_id,user_id) DO UPDATE SET status='active',role='member',
+              rejoined_at=clock_timestamp(),updated_at=clock_timestamp()
             WHERE memberships.status='removed' RETURNING user_id""",
                 g=g,
                 u=u,

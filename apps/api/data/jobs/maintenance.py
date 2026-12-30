@@ -12,6 +12,7 @@ from sqlalchemy import text
 from data.audio.lifecycle import flush_retired
 from data.database.runtime import engine
 from data.jobs import audio as worker
+from data.jobs import recaps
 from data.projections import project
 from domain.policies.sessions import IDLE_SECONDS
 
@@ -144,6 +145,11 @@ def prune():
                     f"delete from {table} where ctid in (select ctid from {table} where {condition} limit 5000 for update skip locked)"
                 )
             )
+        conn.execute(
+            text("""
+            DELETE FROM recap_outbox WHERE created_at<now()-interval '48 hours' AND due_at IS NULL
+        """)
+        )
         # Deleting an asset queues the object key in the same transaction.
         conn.execute(
             text(f"""DELETE FROM audio_assets WHERE id IN (SELECT id FROM audio_assets
@@ -277,11 +283,16 @@ def expire_audio():
     with lease("expire-recordings") as acquired:
         if not acquired:
             return {"busy": True}
-        return {"deleted": worker.expire_recordings(), "remaining": queue_metrics()}
+        try:
+            deleted = worker.expire_recordings()
+        finally:
+            # Storage cleanup may fail after the database has closed the event.
+            recaps.drain(seconds=20)
+        return {"deleted": deleted, "remaining": queue_metrics()}
 
 
 def tick():
-    """Always give both durable queues a turn, even if one provider fails."""
+    """Always give all durable queues a turn, even if one provider fails."""
     from data.jobs import feedback
 
     try:
@@ -289,9 +300,10 @@ def tick():
     except Exception as exc:
         worker.log("maintenance_failure", task="audio", code=type(exc).__name__)
         result = {"failed": ["audio"]}
-    try:
-        feedback.drain()
-    except Exception as exc:
-        worker.log("maintenance_failure", task="feedback", code=type(exc).__name__)
-        result.setdefault("failed", []).append("feedback")
+    for name, run in (("feedback", feedback.drain), ("recaps", recaps.drain)):
+        try:
+            run()
+        except Exception as exc:
+            worker.log("maintenance_failure", task=name, code=type(exc).__name__)
+            result.setdefault("failed", []).append(name)
     return result

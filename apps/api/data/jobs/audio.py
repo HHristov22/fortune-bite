@@ -17,6 +17,7 @@ from data.audio import storage as store
 from data.audio.jobs import CatalogReading, SynthesisRequest
 from data.audio.lifecycle import expire_recordings, flush_retired
 from data.database.runtime import engine
+from data.jobs import recaps
 from data.projections import project, project_many
 from data.repositories.recordings import (
     WORKABLE,
@@ -421,6 +422,7 @@ def main():
             if time.monotonic() >= next_cleanup:
                 next_cleanup = time.monotonic() + 30
                 expire_recordings()
+                recaps.drain()
             if not once():
                 time.sleep(2)
         except Exception as exc:  # noqa: BLE001 - worker boundary must redact private errors
