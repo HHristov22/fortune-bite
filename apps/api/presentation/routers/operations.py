@@ -11,7 +11,7 @@ from config.settings import env
 from domain.errors import ErrorKind, fail
 
 router = APIRouter()
-SUPPORTED_REVISIONS = {"0027"}
+SUPPORTED_REVISIONS = {"0028"}
 
 
 class Health(BaseModel):

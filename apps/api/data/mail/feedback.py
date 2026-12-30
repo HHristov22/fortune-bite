@@ -1,11 +1,8 @@
 """Render only the content intended for the given audience."""
 
-import smtplib
 from datetime import datetime
 from html import escape
 from zoneinfo import ZoneInfo
-
-import httpx
 
 from data.mail import delivery as mail_delivery
 from data.mail.templates import Letter
@@ -129,28 +126,6 @@ def deliver_feedback(job: ClaimedDelivery, *, local: bool) -> DeliveryState:
         if job["audience"] == "owner"
         else confirmation(ref, job["payload"].get("kind"))
     )
-    try:
-        mail_delivery.deliver(
-            job["recipient"],
-            letter,
-            local=local,
-            delivery_key=f"{ref}-{job['audience']}",
-        )
-    except mail_delivery.DeliveryUnknown:
-        return "unknown"
-    except smtplib.SMTPRecipientsRefused as exc:
-        return (
-            "pending"
-            if all(400 <= v[0] < 500 for v in exc.recipients.values())
-            else "failed"
-        )
-    except smtplib.SMTPResponseException as exc:
-        return "pending" if 400 <= exc.smtp_code < 500 else "failed"
-    except httpx.HTTPStatusError as exc:
-        code = exc.response.status_code
-        return "pending" if code in (408, 409, 429) or code >= 500 else "failed"
-    except (OSError, httpx.TransportError):
-        return "pending"
-    except Exception:
-        return "failed"
-    return "sent"
+    return mail_delivery.deliver_once(
+        job["recipient"], letter, local=local, delivery_key=f"{ref}-{job['audience']}"
+    )

@@ -36,6 +36,7 @@ SELECT count(*) AS total_draws FROM draws;
 DO $$
 BEGIN
  IF (SELECT count(*) FROM builtin_fortunes WHERE active) <> 20 OR
+    to_regclass('recap_outbox') IS NULL OR to_regclass('recap_due') IS NULL OR
     NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='events'::regclass
       AND tgname='event_deadline_fixed' AND tgenabled='O') OR
     (SELECT count(*) FROM pg_trigger WHERE tgfoid='signal_table_change()'::regprocedure

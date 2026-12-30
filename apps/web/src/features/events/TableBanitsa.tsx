@@ -46,6 +46,12 @@ export function TableContent({
           </Link>
         )}
       </div>
+      {e.ends_at && (e.status === "open" || e.status === "scheduled") && (
+        <p>
+          В полунощ след последния ден всеки на трапезата ще научи по имейл на
+          кого какъв късмет се е паднал.
+        </p>
+      )}
       {!requiresManualClose(e) && (
         <div className="banitsa-layout">
           <Plate event={e} userId={userId} canDraw={canDraw} />

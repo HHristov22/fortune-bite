@@ -582,15 +582,18 @@ def test_account_scoping(account):
         remove_fixture(profile)
 
 
-@pytest.mark.parametrize("failure", ["audio", "feedback"])
-def test_scheduler_attempts_both_queues_on_failure(failure):
+@pytest.mark.parametrize("failure", ["audio", "feedback", "recaps"])
+def test_scheduler_attempts_all_queues_on_failure(failure):
     from data.jobs import maintenance
 
     with (
         patch.object(maintenance, "audio_tick", return_value={"failed": []}) as audio,
         patch.object(feedback, "drain") as mail,
+        patch.object(maintenance.recaps, "drain") as recaps,
     ):
-        (audio if failure == "audio" else mail).side_effect = RuntimeError()
+        jobs = {"audio": audio, "feedback": mail, "recaps": recaps}
+        jobs[failure].side_effect = RuntimeError()
         assert maintenance.tick()["failed"] == [failure]
         audio.assert_called_once_with()
         mail.assert_called_once_with()
+        recaps.assert_called_once_with()

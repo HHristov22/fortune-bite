@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING
 import httpx
 from email_validator import EmailNotValidError, validate_email
 
+from domain.policies.delivery import DeliveryState
+
 if TYPE_CHECKING:
     from data.mail.templates import Letter
 
@@ -158,3 +160,45 @@ def deliver(
             send_smtp(smtp, msg, delivery_key, from_addr=sender, to_addrs=[email])
         return
     raise RuntimeError("mail backend")
+
+
+def outbox_backend(*, local: bool) -> str | None:
+    backend = os.environ.get("MAIL_BACKEND")
+    port = os.environ.get("SMTP_PORT", "")
+    if backend == "mailpit" and not (
+        local
+        and os.environ.get("SMTP_HOST")
+        and 1 <= len(port) <= 5
+        and port.isascii()
+        and port.isdecimal()
+        and 1 <= int(port) <= 65535
+        and os.environ.get("SMTP_FROM")
+    ):
+        return None
+    return backend
+
+
+def deliver_once(
+    email: str, letter: "Letter", *, local: bool, delivery_key: str
+) -> DeliveryState:
+    """Map one attempted delivery to the shared outbox retry policy."""
+    try:
+        deliver(email, letter, local=local, delivery_key=delivery_key)
+    except DeliveryUnknown:
+        return "unknown"
+    except smtplib.SMTPRecipientsRefused as exc:
+        return (
+            "pending"
+            if all(400 <= v[0] < 500 for v in exc.recipients.values())
+            else "failed"
+        )
+    except smtplib.SMTPResponseException as exc:
+        return "pending" if 400 <= exc.smtp_code < 500 else "failed"
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        return "pending" if code in (408, 409, 429) or code >= 500 else "failed"
+    except (OSError, httpx.TransportError):
+        return "pending"
+    except Exception:
+        return "failed"
+    return "sent"

@@ -158,6 +158,8 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
   expect(writes).toHaveLength(0);
   await button(page, "Сложи трапеза").click();
   await expect(page.getByText("Добавени късмети · 0")).toBeVisible();
+  const recap = page.getByText(/всеки на трапезата ще научи по имейл/);
+  await expect(recap).toHaveCount(0);
   const counts = page.getByRole("table", {
     name: "Парчета от „Край камината“",
   });
@@ -210,6 +212,7 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
     1,
   );
   await expect(page.getByText("Баницата е на трапезата!")).toBeVisible();
+  await expect(recap).toBeVisible();
   await link(page, "Управление").click();
   await expect(deadline).toHaveCount(0);
   await expect(schedule).toBeVisible();

@@ -30,6 +30,7 @@ from migrations.versions import (
     account_recovery,
     audio_maintenance,
     avatars,
+    fortune_recaps,
     inbox_notifications,
     moderation,
     passwords,
@@ -194,6 +195,7 @@ def queue(monkeypatch, tmp_path):
                     moderation,
                     references,
                     audio_maintenance,
+                    fortune_recaps,
                 ):
                     step.upgrade()
             assert not audio_queue.enqueue(conn, event)

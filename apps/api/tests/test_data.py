@@ -15,6 +15,7 @@ from migrations.versions import (
     avatars,
     catalog_proposals,
     feedback,
+    fortune_recaps,
     immutable_deadline,
     inbox_notifications,
     membership,
@@ -212,6 +213,13 @@ def test_existing_draws_and_memories_survive_replacing_lists():
             table_notifications.upgrade()
             table_notifications.downgrade()
             table_notifications.upgrade()
+            fortune_recaps.upgrade()
+            fortune_recaps.downgrade()
+            fortune_recaps.upgrade()
+            assert not conn.exec_driver_sql("""
+                SELECT 1 FROM events WHERE recap_pending IS DISTINCT FROM
+                (status <> 'closed' AND (ends_at IS NULL OR ends_at > now()))
+            """).first()
             assert deadlines == dict(
                 conn.exec_driver_sql("SELECT id,ends_at FROM events").all()
             )

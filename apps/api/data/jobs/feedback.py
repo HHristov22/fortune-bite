@@ -10,7 +10,7 @@ from sqlalchemy import Connection, text
 
 from config.settings import env, local
 from data.database.runtime import configured, engine
-from data.mail.delivery import IDEMPOTENT_BACKENDS
+from data.mail.delivery import IDEMPOTENT_BACKENDS, outbox_backend
 from data.mail.feedback import deliver_feedback
 from data.models.feedback import (
     Audience,
@@ -36,19 +36,7 @@ log = logging.getLogger("uvicorn.error")
 def available_backend() -> str | None:
     if not configured():
         return None
-    backend = env.get("MAIL_BACKEND")
-    port = env.get("SMTP_PORT", "")
-    if backend == "mailpit" and not (
-        local
-        and env.get("SMTP_HOST")
-        and 1 <= len(port) <= 5
-        and port.isascii()
-        and port.isdecimal()
-        and 1 <= int(port) <= 65535
-        and env.get("SMTP_FROM")
-    ):
-        return None
-    return backend
+    return outbox_backend(local=local)
 
 
 def owner_address() -> str | None:
