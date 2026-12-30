@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from data.audio import formats
 from data.audio import storage as store
+from data.audio.jobs import CatalogReading
 from data.projections import optional_scalar, project_many, scalar
 from domain.entities.recordings import AssetStatus, RecordingIdentity, RecordingVersion
 from domain.policies.recordings import (
@@ -152,6 +153,65 @@ class _ActivatedAsset(TypedDict):
     object_key: str | None
 
 
+class _LinkedRecording(TypedDict):
+    asset_id: UUID
+    fortune_id: UUID
+    builtin_id: UUID
+    object_key: str
+    duration_ms: int
+
+
+def _attach_catalog(
+    db: Session | Connection, rows: Sequence[RecordingVersion], pending: list[UUID]
+) -> list[UUID]:
+    """Bind verified shared files without sending ready pieces through synthesis."""
+    builtins = {r["fortune_id"]: r for r in rows if r["author_id"] is None}
+    if not pending or not builtins:
+        return pending
+    links = db.execute(
+        text("""
+            SELECT a.id AS asset_id,f.id AS fortune_id,f.builtin_id,r.object_key,r.duration_ms
+            FROM audio_assets a JOIN fortunes f ON f.event_id=a.event_id AND f.id=a.fortune_id
+            JOIN events e ON e.id=f.event_id
+            JOIN builtin_recordings r ON r.builtin_id=f.builtin_id AND r.voice_id=e.voice_id
+            WHERE a.id=ANY(:ids) AND r.status='ready'
+        """),
+        {"ids": pending},
+    )
+    verified: dict[UUID, tuple[str, int]] = {}
+    for link in project_many(_LinkedRecording, links.mappings()):
+        row = builtins[link["fortune_id"]]
+        reading = CatalogReading(
+            builtin_id=link["builtin_id"],
+            spoken_text=row["spoken_text"],
+            voice_id=row["voice_id"],
+            model_revision=row["model_revision"],
+            speed=row["speed"],
+            melody=row["melody"],
+        )
+        key = link["object_key"]
+        # The event may hold an earlier text or model revision than the live catalog.
+        adapter = formats.registry.for_job(reading)
+        if adapter.catalog_key(reading) != key or not locally_present(key):
+            continue
+        asset = link["asset_id"]
+        verified[asset] = (store.catalog_reference(key, asset), link["duration_ms"])
+    if verified:
+        db.execute(
+            text("""
+            UPDATE audio_assets SET status='ready',object_key=r.key,duration_ms=r.ms
+            FROM unnest(cast(:ids AS uuid[]),cast(:keys AS text[]),cast(:durations AS int[]))
+                AS r(asset,key,ms) WHERE id=r.asset
+            """),
+            {
+                "ids": list(verified),
+                "keys": [item[0] for item in verified.values()],
+                "durations": [item[1] for item in verified.values()],
+            },
+        )
+    return [asset for asset in pending if asset not in verified]
+
+
 def _activate(
     db: Session | Connection,
     e: UUID,
@@ -186,6 +246,7 @@ def _activate(
         for asset in project_many(_ActivatedAsset, assets.mappings())
         if asset["status"] != "ready" or not locally_present(asset["object_key"])
     ]
+    pending = _attach_catalog(db, rows, pending)
     reset_many(db, pending)
     return pending
 

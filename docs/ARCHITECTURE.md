@@ -95,11 +95,11 @@ flowchart LR
 
 ## Таблици
 
-`users`, `otp_challenges`, `sessions`, `voices`, `groups`, `memberships`, `invites`, `personal_invites`, `events`, `builtin_fortunes`, `fortunes`, `draws`, `audio_assets`, `jobs`, `audit_log`, `rate_limits`, `fortune_proposals`, `archived_occasions`, `personal_fortunes`, `maintenance_runs`, `worker_leases`, `retired_objects`. Служебната alembic_version следи версията на схемата.
+`users`, `otp_challenges`, `sessions`, `voices`, `groups`, `memberships`, `invites`, `personal_invites`, `events`, `builtin_fortunes`, `builtin_recordings`, `fortunes`, `draws`, `audio_assets`, `jobs`, `audit_log`, `rate_limits`, `fortune_proposals`, `archived_occasions`, `personal_fortunes`, `maintenance_runs`, `worker_leases`, `retired_objects`, `feedback_outbox`, `recap_outbox`. Служебната alembic_version следи версията на схемата.
 
 В [схема 0023](TABLE-REVIEW.md) съставните външни ключове свързват автора на предложението с членство в същата трапеза и личния късмет с парче в същата баница. При запис се проверява членството. Имената се извличат по ID. Хешът на нормализирания текст служи за откриване на повторения. Съдържанието за четене остава в оригинал.
 
-[Създаването на трапезата](05-API.md#създаване-на-трапеза-с-баница) връща два идентификатора. `id` определя членството и поканите. `event_id` определя късметите, записите и тегленията. Всяка нова трапеза започва с една празна баница със същото име. След създаване клиентът изпраща собствен текст чрез `POST /events/{e}/fortunes` или избрани UUID от каталога чрез `POST /events/{e}/fill-builtin`. Първото прието парче отваря баницата в същата транзакция. При включен звук всяко парче става достъпно след приключване на собствената му задача. [Миграцията](04-DATA.md#една-трапеза-за-един-повод) запазва старите допълнителни поводи поотделно.
+[Създаването на трапезата](05-API.md#създаване-на-трапеза-с-баница) връща два идентификатора. `id` определя членството и поканите. `event_id` определя късметите, записите и тегленията. Всяка нова трапеза започва с една празна баница със същото име. След създаване клиентът изпраща собствен текст чрез `POST /events/{e}/fortunes` или избрани UUID от каталога чрез `POST /events/{e}/fill-builtin`. Първото прието парче отваря баницата в същата транзакция. При включен звук парче с [готов запис](AUDIO.md#готови-записи-на-вградените-късмети) става достъпно веднага. Останалите изчакват своя запис. [Миграцията](04-DATA.md#една-трапеза-за-един-повод) запазва старите допълнителни поводи поотделно.
 
 ## HTTP операции
 

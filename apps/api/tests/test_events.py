@@ -1299,6 +1299,65 @@ def test_table_creation_rejects_embedded_fortunes(party):
     assert owner.post("/catalog/suggestion", json={}).status_code == 404
 
 
+def test_changed_database_text_requires_a_new_selection(party):
+    clients, _, _, path = party
+    owner = start(party)
+    with core.engine.begin() as conn:
+        key = str(
+            conn.scalar(
+                text(
+                    "INSERT INTO builtin_fortunes(display_text) VALUES ('Първи вариант') RETURNING id"
+                )
+            )
+        )
+
+    def choice():
+        return next(
+            item for item in check(owner.get(path + "/catalog")) if item["id"] == key
+        )
+
+    try:
+        prior = choice()
+        initial = version(owner, path)
+        with core.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE builtin_fortunes SET display_text='Нов вариант' WHERE id=:key"
+                ),
+                {"key": key},
+            )
+        current = choice()
+        assert current["content_version"] == prior["content_version"] + 1
+        data = {
+            "expected_version": initial,
+            "builtin_ids": [key],
+            "builtin_versions": {key: prior["content_version"]},
+        }
+        for actor in (owner, clients["guest"]):
+            result = check(actor.post(path + "/fill-builtin", json=data), 409)
+            assert result["detail"]["code"] == "catalog_changed"
+        assert version(owner, path) == initial
+        data["builtin_versions"][key] = current["content_version"]
+        assert check(owner.post(path + "/fill-builtin", json=data))["added"] == 1
+        with core.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE builtin_fortunes SET display_text='Следващ вариант' WHERE id=:key"
+                ),
+                {"key": key},
+            )
+        assert (
+            check(owner.post(path + "/draw", json={}), 201)["display_text"]
+            == current["display_text"]
+        )
+    finally:
+        with core.engine.begin() as conn:
+            conn.execute(
+                text("UPDATE builtin_fortunes SET active=false WHERE id=:key"),
+                {"key": key},
+            )
+
+
 def test_catalog_requires_explicit_atomic_selection(party):
     clients, _, _, path = party
     owner = start(party)
@@ -1377,7 +1436,7 @@ def test_last_piece_removal_and_draw_protection(party):
     assert owner.delete(url, headers={"If-Match": "1"}).status_code == 409
 
 
-def test_catalog_sync_drops_unused_entries_without_breaking_prior_tables(party):
+def test_catalog_seed_respects_database_changes_and_prior_tables(party):
     owner = start(party)
     path = party[-1]
     with core.engine.begin() as conn:
@@ -1388,19 +1447,19 @@ def test_catalog_sync_drops_unused_entries_without_breaking_prior_tables(party):
     try:
         check(action(owner, path, "fill-builtin", builtin_ids=[str(old)]))
         with core.engine.begin() as conn:
+            conn.execute(
+                text("UPDATE builtin_fortunes SET active=false WHERE id=ANY(:ids)"),
+                {"ids": [old, unused]},
+            )
             assert import_catalog(conn) == 20
             assert (
                 conn.scalar(
-                    text("select active from builtin_fortunes where id=:id"),
-                    {"id": old},
+                    text(
+                        "select count(*) from builtin_fortunes where id=ANY(:ids) and not active"
+                    ),
+                    {"ids": [old, unused]},
                 )
-                is False
-            )
-            assert (
-                conn.scalar(
-                    text("select id from builtin_fortunes where id=:id"), {"id": unused}
-                )
-                is None
+                == 2
             )
         assert len(check(owner.get(path + "/catalog"))) == 20
         assert check(owner.post(path + "/draw", json={}), 201)[
@@ -1522,6 +1581,11 @@ def test_pending_catalog_proposal_survives_catalog_refresh(party):
             )
         assert owner.post(decision + "/approve").status_code == 409
         with core.engine.begin() as conn:
+            assert import_catalog(conn) == 21
+            conn.execute(
+                text("update builtin_fortunes set active=false where id=:key"),
+                {"key": key},
+            )
             assert import_catalog(conn) == 20
             assert (
                 conn.scalar(

@@ -189,8 +189,13 @@ def insert_catalog(
     *,
     proposer: UUID | None = None,
     approved: ProposalForApproval | None = None,
+    versions: tuple[tuple[UUID, int], ...] | None = None,
 ) -> None:
     selected = repo.lock_catalog(event, ids)
+    if versions is not None and dict(versions) != {
+        item["id"]: item["content_version"] for item in selected
+    }:
+        conflict("Каталогът се промени. Избери късметите отново.", "catalog_changed")
     if len(selected) != len(ids) or (
         approved is not None
         and (
@@ -214,7 +219,13 @@ def fill(repo: CatalogSubmission, e: UUID, u: UUID, data: Fill) -> FilledEvent:
     reserve(repo, event, size)
     if review:
         reserve_proposals(repo.proposal_count(e), size)
-        insert_catalog(repo, event, data.builtin_ids, proposer=u)
+    insert_catalog(
+        repo,
+        event,
+        data.builtin_ids,
+        proposer=u if review else None,
+        versions=data.builtin_versions,
+    )
+    if review:
         return {**changed(repo, event, u), "added": 0, "proposed": size}
-    insert_catalog(repo, event, data.builtin_ids)
     return {**finish_addition(repo, event, u), "added": size, "proposed": 0}

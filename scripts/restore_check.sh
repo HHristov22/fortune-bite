@@ -29,13 +29,26 @@ if [ "$restored" != "$1" ]; then
   echo "Restored database does not match Alembic head $1" >&2
   exit 1
 fi
+catalog_counts() {
+  psql -XAt -v ON_ERROR_STOP=1 "$1" -c 'SELECT count(*),count(*) FILTER(WHERE active),
+    (SELECT count(object_key) FROM builtin_recordings) FROM builtin_fortunes'
+}
+before=$(catalog_counts "$POSTGRES_DB")
+after=$(catalog_counts "$target")
+if [ "$before" != "$after" ]; then
+  echo 'Catalog counts differ after restore' >&2
+  exit 1
+fi
 echo "Restored Alembic revision $restored"
 psql -X -v ON_ERROR_STOP=1 "$target" <<'SQL'
 SELECT count(*) AS active_catalog FROM builtin_fortunes WHERE active;
 SELECT count(*) AS total_draws FROM draws;
 DO $$
 BEGIN
- IF (SELECT count(*) FROM builtin_fortunes WHERE active) <> 20 OR
+ IF EXISTS (SELECT FROM builtin_fortunes b LEFT JOIN builtin_recordings r ON r.builtin_id=b.id
+        GROUP BY b.id HAVING count(r.voice_id)<>2) OR
+    NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='builtin_fortunes'::regclass
+      AND tgname='builtin_readers' AND tgenabled='O') OR
     to_regclass('recap_outbox') IS NULL OR to_regclass('recap_due') IS NULL OR
     NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='events'::regclass
       AND tgname='event_deadline_fixed' AND tgenabled='O') OR

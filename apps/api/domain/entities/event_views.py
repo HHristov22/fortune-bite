@@ -86,6 +86,7 @@ class ManagementView(ContributionsView, MemberCounts):
 
 class CatalogChoice(TypedDict):
     id: UUID
+    content_version: int
     display_text: str
     added: bool
 
@@ -94,6 +95,7 @@ class CatalogEntry(TypedDict):
     """Only the locked catalog selection includes the reading and deduplication key."""
 
     id: UUID
+    content_version: int
     display_text: str
     spoken_text: str | None
     normalized_key: str

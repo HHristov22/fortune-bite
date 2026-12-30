@@ -327,3 +327,32 @@ test("an unavailable current voice is retained without resending the deadline", 
   expect(response.request().postDataJSON()).not.toHaveProperty("ends_on");
   await expect(page.getByText(/^До .* включително$/)).toBeVisible();
 });
+
+test("reopening the picker reads the edited catalog without a table change", async ({
+  page,
+}) => {
+  await account(page, ["Яна", "Иванова", "Тестова"]);
+  await link(page, "Сложи трапеза").click();
+  await page.getByLabel("Име на трапезата").fill("Промяна в каталога");
+  await button(page, "Сложи трапеза").click();
+  await button(page, "Добави късмети").click();
+  const browse = button(page, "Добави от каталога");
+  await browse.click();
+  const dialog = page.getByRole("dialog", { name: "Избери от каталога" });
+  await expect(dialog.getByRole("checkbox")).toHaveCount(20);
+  await dialog.getByRole("button", { name: "Затвори", exact: true }).click();
+  const replacement = "Нов късмет от базата!";
+  await page.route("**/api/v1/events/*/catalog", async (route) => {
+    const response = await route.fetch();
+    const [item] = await response.json();
+    await route.fulfill({
+      response,
+      json: [{ ...item, display_text: replacement }],
+    });
+  });
+  await browse.click();
+  await expect(dialog.getByRole("checkbox")).toHaveCount(1);
+  await expect(
+    dialog.getByRole("checkbox", { name: replacement }),
+  ).toBeVisible();
+});

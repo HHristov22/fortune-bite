@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
+from uuid import UUID
 
 import boto3
 from botocore.config import Config
@@ -19,7 +20,7 @@ PREFIX = "fortunebite/"
 CATALOG = re.compile(r"(catalog-[0-9a-f]{64})(?:-[0-9a-f]{32})?(\.[a-z0-9]+)")
 
 
-def catalog_reference(key, asset_id):
+def catalog_reference(key: str, asset_id: UUID) -> str:
     """Keep audio_assets.object_key unique while sharing one catalog object."""
     match = CATALOG.fullmatch(key)
     if not match:
@@ -27,7 +28,7 @@ def catalog_reference(key, asset_id):
     return f"{match[1]}-{asset_id.hex}{match[2]}"
 
 
-def media_key(key):
+def media_key(key: str) -> str:
     match = CATALOG.fullmatch(key)
     return match[1] + match[2] if match else key
 

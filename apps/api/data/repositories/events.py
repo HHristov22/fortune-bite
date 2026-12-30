@@ -336,7 +336,7 @@ class PostgresEventRepository:
     def catalog(self, e: UUID, u: UUID, owner: bool) -> Sequence[CatalogChoice]:
         records = rows(
             self.db,
-            """SELECT b.id,b.display_text,
+            """SELECT b.id,b.content_version,b.display_text,
                 EXISTS(SELECT FROM fortunes f WHERE f.event_id=:e
                        AND (f.builtin_id=b.id OR f.normalized_key=b.normalized_key)
                 UNION ALL SELECT FROM fortune_proposals p WHERE p.event_id=:e
@@ -355,7 +355,7 @@ class PostgresEventRepository:
         # Hold a shared lock through commit so a catalog refresh cannot change approved text.
         records = rows(
             self.db,
-            """SELECT b.id,b.display_text,b.spoken_text,b.normalized_key FROM builtin_fortunes b
+            """SELECT b.id,b.content_version,b.display_text,b.spoken_text,b.normalized_key FROM builtin_fortunes b
                 WHERE b.active AND b.id=ANY(CAST(:ids AS uuid[]))
                 AND NOT EXISTS(SELECT FROM fortunes f WHERE f.event_id=:e
                                AND (f.builtin_id=b.id OR f.normalized_key=b.normalized_key))

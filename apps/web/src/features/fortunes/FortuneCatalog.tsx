@@ -24,16 +24,19 @@ export function FortuneCatalog({
   const catalog = useData(eventCatalog(eventId, version));
   const [query, search] = useState("");
   const submit = useRef<HTMLButtonElement>(null);
-  const [selection, choose] = useState<string[]>([]);
-  const selected = new Set(selection);
+  const [selection, choose] = useState(new Map<string, number>());
   const items = catalog.data ?? [];
+  const selected = items.filter(
+    (item) =>
+      !item.added &&
+      selection.has(item.id) &&
+      selection.get(item.id) === item.content_version,
+  );
   const needle = query.trim().toLocaleLowerCase("bg");
   const matches = items.filter((item) =>
     item.display_text.toLocaleLowerCase("bg").includes(needle),
   );
-  const ids = items
-    .filter((item) => !item.added && selected.has(item.id))
-    .map((item) => item.id);
+  const ids = selected.map((item) => item.id);
   const full = ids.length >= capacity;
   const { intent, changed, confirmChange } = useFortuneIntent(review);
   const save = useChange(
@@ -44,16 +47,22 @@ export function FortuneCatalog({
           expected_version: version,
           expected_approval: intent.review,
           builtin_ids: ids,
+          builtin_versions: Object.fromEntries(
+            selected.map((item) => [item.id, item.content_version]),
+          ),
         },
         refresh,
       ),
     done,
   );
-  function toggle(id: string, checked: boolean) {
+  function toggle(id: string, revision: number, checked: boolean) {
     save.reset();
-    choose((current) =>
-      checked ? [...current, id] : current.filter((value) => value !== id),
-    );
+    choose((current) => {
+      const next = new Map(current);
+      if (checked) next.set(id, revision);
+      else next.delete(id);
+      return next;
+    });
   }
   return (
     <Modal
@@ -101,15 +110,17 @@ export function FortuneCatalog({
                   : "В момента каталогът е празен."}
               </p>
             )}
-            {matches.map(({ id, display_text, added }) => (
+            {matches.map(({ id, display_text, added, content_version }) => (
               <label key={id} className="catalog-option">
                 <input
                   type="checkbox"
-                  checked={!added && selected.has(id)}
+                  checked={!added && ids.includes(id)}
                   disabled={
-                    added || save.isPending || (full && !selected.has(id))
+                    added || save.isPending || (full && !ids.includes(id))
                   }
-                  onChange={(ev) => toggle(id, ev.target.checked)}
+                  onChange={(ev) =>
+                    toggle(id, content_version, ev.target.checked)
+                  }
                 />
                 <span>
                   {display_text}
@@ -139,7 +150,8 @@ export function FortuneCatalog({
             !ids.length ||
             ids.length > capacity ||
             save.isPending ||
-            catalog.isFetching
+            catalog.isFetching ||
+            catalog.isError
           }
           onClick={() => save.mutate(undefined)}
         >

@@ -25,12 +25,18 @@ class Action(Input):
 
 class Fill(Action):
     builtin_ids: list[UUID] = Field(min_length=1, max_length=MAX_FORTUNES)
+    builtin_versions: dict[UUID, Version] | None = Field(
+        default=None, max_length=MAX_FORTUNES
+    )
     expected_approval: bool | None = Field(default=None, strict=True)
 
     def to_domain(self) -> commands.Fill:
         return commands.Fill(
             expected_version=self.expected_version,
             builtin_ids=tuple(self.builtin_ids),
+            builtin_versions=tuple(self.builtin_versions.items())
+            if self.builtin_versions is not None
+            else None,
             expected_approval=self.expected_approval,
         )
 

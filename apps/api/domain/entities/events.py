@@ -38,6 +38,7 @@ class Action:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Fill(Action):
     builtin_ids: tuple[UUID, ...]
+    builtin_versions: tuple[tuple[UUID, int], ...] | None = None
     expected_approval: bool | None = None
 
     def __post_init__(self) -> None:
@@ -49,6 +50,11 @@ class Fill(Action):
         ):
             raise ValueError("Invalid catalog selection")
         object.__setattr__(self, "builtin_ids", ids)
+        if self.builtin_versions is not None:
+            versions = tuple((key, version) for key, version in self.builtin_versions)
+            for _, version in versions:
+                _check_version(version)
+            object.__setattr__(self, "builtin_versions", versions)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

@@ -135,6 +135,9 @@ export async function chooseFortunes(page: Page, ...texts: string[]) {
   expect(payload.expected_approval).toBe(false);
   expect(payload.builtin_ids).toHaveLength(texts.length);
   expect(new Set(payload.builtin_ids).size).toBe(texts.length);
+  expect(Object.keys(payload.builtin_versions)).toEqual(payload.builtin_ids);
+  for (const id of payload.builtin_ids)
+    expect(payload.builtin_versions[id]).toBeGreaterThan(0);
   expect(payload).not.toHaveProperty("count");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   for (const text of texts)
