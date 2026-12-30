@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager, nullcontext
 from typing import TypedDict
 
 import anyio
-from sqlalchemy import URL, Connection, NullPool, create_engine, make_url, text
+from sqlalchemy import URL, Connection, create_engine, make_url, text
 from sqlalchemy.exc import ArgumentError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -53,11 +53,14 @@ engine = create_engine(
     **options,
     hide_parameters=True,
     connect_args={"connect_timeout": 4, "prepare_threshold": None},
-    **(
-        {"pool_size": 12, "max_overflow": 12, "pool_pre_ping": True}
-        if local
-        else {"poolclass": NullPool}
-    ),
+    # Reuse a few TLS connections per warm function. Neon still handles
+    # transaction pooling. Probe on checkout after a freeze or idle disconnect.
+    pool_pre_ping=True,
+    pool_size=12 if local else 4,
+    max_overflow=12 if local else 4,
+    pool_timeout=30 if local else 4,
+    pool_recycle=-1 if local else 300,
+    pool_use_lifo=True,
 )
 
 
