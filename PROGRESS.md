@@ -509,3 +509,9 @@ Vercel Web Analytics е ограничен до основния Production ад
 ## 30.12.2026 · Подготовка на клона за GitHub
 
 След одобрение за commit и push проверихме клона с `git status --short --branch`, `git remote -v` и `git ls-remote --heads origin`. В `refactor/architecture` има 19 локални комита след `origin/main` и 20 файла за последния комит. Минаха `git diff --check origin/main`, 10 теста на скриптовете, `python3 -B scripts/check_kit.py`, `sh -n` за двата променени shell скрипта и `uv run --locked pytest -q tests/test_schema.py` от `apps/api`. `git push --dry-run origin HEAD:refs/heads/refactor/architecture` потвърди създаването на отделен клон. Следват `git push -u origin HEAD:refs/heads/refactor/architecture` и сверяване на отдалечения commit с локалния `HEAD`.
+
+## 30.12.2026 · Проверка преди сливане с main
+
+- След `git push --set-upstream origin HEAD:refs/heads/refactor/architecture` сверихме `070a9ea` с `git ls-remote --heads origin`. Всички 20 комита са в GitHub. Няма разлика с локалния клон. При подготовката на PR проверихме `git status --short --branch`, `git remote -v` и основата `908df02`.
+- С `vercel inspect`, справка за внедряването през `vercel api` и GET към `/api/v1/ready` потвърдихме, че домейнът обслужва `908df02` от main и връща 200. Този API приема само 0025. Поправихме [записа за Production](docs/DEPLOYMENT.md#работна-среда) според проверката и дневника от 29 декември. Няма промени в Neon или Vercel.
+- В `apps/api` минаха `uv run --locked alembic heads` и `uv run --locked pytest -q tests/test_schema.py`. От корена минаха `scripts/qa.sh -q tests/test_data.py --tb=short --show-capture=no`, `python3 -B scripts/check_kit.py` и `git diff --check origin/main`. Новият API изисква 0026. Следват PR и проверката verify. Преди автоматичното внедряване от main са нужни одобрение за Neon, пауза, проверен архив и миграция.
