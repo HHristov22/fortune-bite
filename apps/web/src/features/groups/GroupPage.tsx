@@ -1,11 +1,11 @@
-import { group } from "./api";
+import { overview } from "./api";
 import { EventList } from "../events/EventList";
-import { TableBanitsa } from "../events/TableBanitsa";
+import { TableContent } from "../events/TableBanitsa";
 import { useTableData } from "../../shared/api/requestPolicy";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { Settings } from "lucide-react";
 import { Back, Feedback } from "../../shared/components/ui";
-import { kinds, Role } from "./GroupSummary";
+import { kinds, Role } from "./GroupLabels";
 import { Members } from "./Members";
 import { SettingsForm } from "./SettingsForm";
 import { Inviter } from "../invitations/Inviter";
@@ -21,8 +21,9 @@ export function GroupPage({
 }) {
   const { groupId = "" } = useParams();
   const base = "/groups/" + groupId;
-  const { data: g, error } = useTableData(group(groupId), 15000);
-  if (!g)
+  const { data, error } = useTableData(overview(groupId), 4000);
+  const g = data?.group;
+  if (!data || !g)
     return (
       <>
         <Back to="/groups">Моите трапези</Back>
@@ -72,8 +73,14 @@ export function GroupPage({
       </div>
       {g.has_legacy ? (
         <EventList groupId={g.id} host={host} />
-      ) : g.event_id ? (
-        <TableBanitsa key={g.event_id} eventId={g.event_id} userId={userId} />
+      ) : data.event ? (
+        <TableContent
+          key={data.event.id}
+          event={data.event}
+          userId={userId}
+          counts={data.counts}
+          canDraw={data.can_draw}
+        />
       ) : (
         <p>Трапезата е вдигната.</p>
       )}

@@ -1,13 +1,27 @@
 import type { components } from "../../api/generated/types";
 import { read, write } from "../../shared/api/endpoints";
+import { minute } from "../../shared/api/client";
 import type { Refresh } from "../changes";
 
 export type Group = components["schemas"]["Group"];
 type NewTable = components["schemas"]["NewTable"];
 
-export const groups = read("/groups");
-export const archives = read("/groups/archived");
-export const group = (g: string) => read("/groups/{g}", { path: { g } });
+export type Overview = components["schemas"]["TableOverview"];
+export const groups = {
+  ...read("/groups"),
+  freshFor: minute,
+  keepFor: 5 * minute,
+};
+export const overview = (g: string) => ({
+  ...read("/groups/{g}/overview", { path: { g } }),
+  freshFor: (data: Overview) => (data.event?.read_only ? 30 * minute : 15_000),
+  keepFor: 30 * minute,
+});
+export const archives = {
+  ...read("/groups/archived"),
+  freshFor: 30 * minute,
+  keepFor: 30 * minute,
+};
 export const groupMembers = (g: string) =>
   read("/groups/{g}/members", { path: { g } });
 

@@ -232,3 +232,20 @@ test("fortune removal binds the event and version to the request and refreshes t
   expect(new Headers(options.headers).get("If-Match")).toBe("7");
   expect(changed()).toContain("/events/1/catalog");
 });
+
+test("the combined view follows its occasion, including a change of policy", async () => {
+  const changed = cache();
+  for (const [table, id] of [
+    ["a", "1"],
+    ["b", "2"],
+  ]) {
+    client.setQueryData(["/groups/" + table + "/overview"], { event: { id } });
+  }
+  await changeWriters(
+    "1",
+    { expected_version: 1, writer_mode: "all" },
+    refresh,
+  );
+  expect(changed()).toContain("/groups/a/overview");
+  expect(changed()).not.toContain("/groups/b/overview");
+});

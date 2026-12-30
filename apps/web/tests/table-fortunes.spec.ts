@@ -41,6 +41,10 @@ test("the owner can reach only closure on a published occasion without a deadlin
 test("ready recordings added and removed elsewhere follow the table poll", async ({
   page,
 }) => {
+  // No server writes take place for these mocked recordings. Exercise fallback reads.
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "EventSource", { value: undefined });
+  });
   await account(page, ["Мария", "Иванова", "Колева"]);
   const fortunes = ["Радост!", "Здраве!"].map((display_text) => ({
     id: randomUUID(),
@@ -54,24 +58,28 @@ test("ready recordings added and removed elsewhere follow the table poll", async
   const started = new Date().toISOString();
   let visible = fortunes.slice(0, 1);
   let version = 2;
-  // The second contribution is already recorded before the next /manage poll.
-  await page.route("**/api/v1/events/*/manage", async (route) => {
+  // The second contribution is already recorded before the next overview poll.
+  await page.route("**/api/v1/groups/*/overview", async (route) => {
     const response = await route.fetch();
     const count = visible.length;
+    const view = await response.json();
     await route.fulfill({
       response,
       json: {
-        ...(await response.json()),
-        status: "open",
-        starts_at: started,
-        version,
-        target_count: count,
-        count,
-        remaining: count,
-        total: count,
-        failed: 0,
-        pending: 0,
-        fortunes: visible,
+        ...view,
+        event: {
+          ...view.event,
+          status: "open",
+          starts_at: started,
+          version,
+          target_count: count,
+          count,
+          remaining: count,
+          total: count,
+          failed: 0,
+          pending: 0,
+          fortunes: visible,
+        },
       },
     });
   });

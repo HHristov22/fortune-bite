@@ -21,7 +21,7 @@ export function FortuneCatalog({
   dismiss: () => void;
   done: () => void;
 }) {
-  const catalog = useData(eventCatalog(eventId));
+  const catalog = useData(eventCatalog(eventId, version));
   const [query, search] = useState("");
   const submit = useRef<HTMLButtonElement>(null);
   const [selection, choose] = useState<string[]>([]);

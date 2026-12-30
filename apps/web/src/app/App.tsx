@@ -1,17 +1,52 @@
 import { Feedback, Clipboard } from "../shared/components/ui";
 import { useSession } from "../features/authentication/useSession";
-import { History } from "../features/history/History";
-import { Manage, EventPage } from "../features/events/EventPage";
-import { Dashboard } from "../features/groups/Dashboard";
-import { Inbox } from "../features/invitations/Inbox";
-import { Join } from "../features/invitations/Join";
-import { SettingsForm } from "../features/groups/SettingsForm";
-import { GroupPage } from "../features/groups/GroupPage";
-import { lazy, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Routes, Link, Route, Navigate, useLocation } from "react-router-dom";
 import { Home } from "../features/home/Home";
 import { AccountMenu } from "./AccountMenu";
-import { ProfilePage } from "../features/profile/ProfilePage";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { csrfCookie, prefetch } from "../shared/api/client";
+import { groups, overview } from "../features/groups/api";
+import { voices } from "../features/audio/api";
+
+const History = lazy(() =>
+  import("../features/history/History").then((m) => ({ default: m.History })),
+);
+const Inbox = lazy(() =>
+  import("../features/invitations/Inbox").then((m) => ({ default: m.Inbox })),
+);
+const Join = lazy(() =>
+  import("../features/invitations/Join").then((m) => ({ default: m.Join })),
+);
+const ProfilePage = lazy(() =>
+  import("../features/profile/ProfilePage").then((m) => ({
+    default: m.ProfilePage,
+  })),
+);
+const GroupPage = lazy(() =>
+  import("../features/groups/GroupPage").then((m) => ({
+    default: m.GroupPage,
+  })),
+);
+const SettingsForm = lazy(() =>
+  import("../features/groups/SettingsForm").then((m) => ({
+    default: m.SettingsForm,
+  })),
+);
+const Dashboard = lazy(() =>
+  import("../features/groups/Dashboard").then((m) => ({
+    default: m.Dashboard,
+  })),
+);
+const Manage = lazy(() =>
+  import("../features/events/EventPage").then((m) => ({ default: m.Manage })),
+);
+const EventPage = lazy(() =>
+  import("../features/events/EventPage").then((m) => ({
+    default: m.EventPage,
+  })),
+);
 
 const Auth = lazy(() =>
   import("../features/authentication/Auth").then((m) => ({ default: m.Auth })),
@@ -19,6 +54,7 @@ const Auth = lazy(() =>
 
 export function App() {
   const { pathname } = useLocation();
+  const client = useQueryClient();
   const [registered, setRegistered] = useState(false);
   // Keep the invitation in memory only, including during sign in or registration.
   const [invitation, setInvitation] = useState(() =>
@@ -28,6 +64,24 @@ export function App() {
   );
 
   const { me, logout, error, refetch, isPending } = useSession();
+  // Load the target module and its authenticated data alongside /me. The
+  // workspace stays hidden until the profile request confirms this session.
+  useEffect(() => {
+    if (!isPending || !csrfCookie(document.cookie)) return;
+    const match = pathname.match(
+      /^\/groups\/([0-9a-f-]{36})(?:\/manage)?\/?$/i,
+    );
+    if (match) {
+      void import("../features/groups/GroupPage");
+      void prefetch(client, overview(match[1]));
+    } else if (pathname === "/groups/new") {
+      void import("../features/groups/SettingsForm");
+      void prefetch(client, voices);
+    } else if (pathname === "/" || pathname === "/groups") {
+      void import("../features/groups/Dashboard");
+      void prefetch(client, groups);
+    }
+  }, [client, isPending, pathname]);
   useEffect(() => {
     if (!["/groups", "/register", "/groups/join"].includes(pathname))
       setRegistered(false);
@@ -35,6 +89,8 @@ export function App() {
 
     document.querySelector<HTMLElement>("main")?.focus();
   }, [pathname]);
+  if (isPending && pathname === "/" && !csrfCookie(document.cookie))
+    return <Home />;
   if (isPending || (!me && error))
     return (
       <main className="welcome">
@@ -91,53 +147,58 @@ export function App() {
               </Link>
             </section>
           )}
-        {(!me.email || !me.gender) && pathname !== "/profile" ? (
-          <Navigate to="/profile" replace />
-        ) : (
-          <Routes>
-            <Route
-              path="/groups"
-              element={
-                invitation ? (
-                  <Navigate to="/groups/join" replace />
-                ) : (
-                  <Dashboard />
-                )
-              }
-            />
-            <Route path="/groups/new" element={<SettingsForm />} />
-            <Route
-              path="/groups/join"
-              element={
-                <Join invitation={invitation} clearInvitation={setInvitation} />
-              }
-            />
-            <Route
-              path="/groups/:groupId"
-              element={<GroupPage userId={me.id} />}
-            />
-            <Route
-              path="/groups/:groupId/manage"
-              element={<GroupPage userId={me.id} manage />}
-            />
-            <Route
-              path="/groups/:groupId/events/new"
-              element={<Navigate to="../.." relative="path" replace />}
-            />
-            <Route
-              path="/events/:eventId/manage"
-              element={<Manage userId={me.id} />}
-            />
-            <Route
-              path="/events/:eventId"
-              element={<EventPage userId={me.id} />}
-            />
-            <Route path="/profile" element={<ProfilePage me={me} />} />
-            <Route path="/history" element={<History />} />
-            <Route path="/invitations" element={<Inbox />} />
-            <Route path="*" element={<Navigate to="/groups" replace />} />
-          </Routes>
-        )}
+        <Suspense fallback={<Feedback busy />}>
+          {(!me.email || !me.gender) && pathname !== "/profile" ? (
+            <Navigate to="/profile" replace />
+          ) : (
+            <Routes>
+              <Route
+                path="/groups"
+                element={
+                  invitation ? (
+                    <Navigate to="/groups/join" replace />
+                  ) : (
+                    <Dashboard />
+                  )
+                }
+              />
+              <Route path="/groups/new" element={<SettingsForm />} />
+              <Route
+                path="/groups/join"
+                element={
+                  <Join
+                    invitation={invitation}
+                    clearInvitation={setInvitation}
+                  />
+                }
+              />
+              <Route
+                path="/groups/:groupId"
+                element={<GroupPage userId={me.id} />}
+              />
+              <Route
+                path="/groups/:groupId/manage"
+                element={<GroupPage userId={me.id} manage />}
+              />
+              <Route
+                path="/groups/:groupId/events/new"
+                element={<Navigate to="../.." relative="path" replace />}
+              />
+              <Route
+                path="/events/:eventId/manage"
+                element={<Manage userId={me.id} />}
+              />
+              <Route
+                path="/events/:eventId"
+                element={<EventPage userId={me.id} />}
+              />
+              <Route path="/profile" element={<ProfilePage me={me} />} />
+              <Route path="/history" element={<History />} />
+              <Route path="/invitations" element={<Inbox />} />
+              <Route path="*" element={<Navigate to="/groups" replace />} />
+            </Routes>
+          )}
+        </Suspense>
       </main>
     </div>
   );

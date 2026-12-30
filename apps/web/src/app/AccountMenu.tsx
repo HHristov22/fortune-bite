@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import {
   History,
@@ -12,11 +12,17 @@ import {
 } from "lucide-react";
 import { useInbox } from "../features/invitations/useInbox";
 import { InvitationNotice } from "../features/invitations/InvitationNotice";
-import { FeedbackDialog } from "../features/feedback/FeedbackDialog";
+
 import { Logo } from "../shared/components/Logo";
 import { Avatar } from "../shared/components/Avatar";
 import { Feedback } from "../shared/components/ui";
 import type { components } from "../api/generated/types";
+
+const FeedbackDialog = lazy(() =>
+  import("../features/feedback/FeedbackDialog").then((m) => ({
+    default: m.FeedbackDialog,
+  })),
+);
 
 type Profile = components["schemas"]["Profile"];
 type Props = {
@@ -30,6 +36,7 @@ export function AccountMenu({ me, signOut, busy, error }: Props) {
   const invitations = useInbox();
   const count = invitations?.length;
   const [open, setOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [feedback, setFeedback] = useState(false);
   const mobile = useRef(false);
   const restore = useRef(false);
@@ -106,6 +113,7 @@ export function AccountMenu({ me, signOut, busy, error }: Props) {
         onClick={() => {
           mobile.current = drawer;
           setOpen(false);
+          setLoaded(true);
           setFeedback(true);
         }}
       >
@@ -168,12 +176,16 @@ export function AccountMenu({ me, signOut, busy, error }: Props) {
         </div>
         {open && links(true)}
       </dialog>
-      <FeedbackDialog
-        key={location.key}
-        open={feedback}
-        me={me}
-        close={closeFeedback}
-      />
+      {loaded && (
+        <Suspense fallback={null}>
+          <FeedbackDialog
+            key={location.key}
+            open={feedback}
+            me={me}
+            close={closeFeedback}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

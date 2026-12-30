@@ -28,9 +28,11 @@ function occasionLabel(e: Occasion) {
 export function GroupCounts({
   groupId,
   events,
+  rows,
 }: {
   groupId: string;
   events: Occasion[];
+  rows?: components["schemas"]["DrawCount"][];
 }) {
   const [choice, select] = useState("");
   const event =
@@ -68,7 +70,11 @@ export function GroupCounts({
       <p className="sr-only" role="status" aria-atomic="true">
         Показваме парчетата от баницата „{labels.get(event.id)}“.
       </p>
-      <PortionCounts groupId={groupId} event={event} />
+      {rows ? (
+        <CountsTable rows={rows} title={event.title} />
+      ) : (
+        <PortionCounts groupId={groupId} event={event} />
+      )}
     </section>
   );
 }
@@ -87,28 +93,38 @@ function PortionCounts({
   return (
     <>
       <Feedback error={counts.error} busy={counts.isPending} />
-      {counts.data && (
-        <table aria-label={"Парчета от „" + event.title + "“"}>
-          <thead>
-            <tr>
-              <th scope="col">На трапезата</th>
-              <th scope="col">Парчета</th>
-            </tr>
-          </thead>
-          <tbody>
-            {counts.data.map((row) => (
-              <tr key={row.username}>
-                <th scope="row">
-                  <Person person={row} />
-                </th>
-                <td>
-                  <strong>{row.draw_count}</strong>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      {counts.data && <CountsTable rows={counts.data} title={event.title} />}
     </>
+  );
+}
+
+function CountsTable({
+  rows,
+  title,
+}: {
+  rows: components["schemas"]["DrawCount"][];
+  title: string;
+}) {
+  return (
+    <table aria-label={"Парчета от „" + title + "“"}>
+      <thead>
+        <tr>
+          <th scope="col">На трапезата</th>
+          <th scope="col">Парчета</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={row.username}>
+            <th scope="row">
+              <Person person={row} />
+            </th>
+            <td>
+              <strong>{row.draw_count}</strong>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

@@ -39,9 +39,13 @@ export function useChange<T, R = void>(
   fn: (data: T, refresh: Refresh) => Promise<R>,
   onSuccess?: (result: R) => void,
 ) {
+  const refresh = useRefresh();
+  return useAction((data: T) => fn(data, refresh), onSuccess);
+}
+
+export function useRefresh() {
   const client = useQueryClient();
   const rules = useContext(QueryRules);
   if (!rules) throw new Error("Missing query rules");
-  const refresh = bindRefresh(client, rules);
-  return useAction((data: T) => fn(data, refresh), onSuccess);
+  return bindRefresh(client, rules);
 }

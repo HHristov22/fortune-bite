@@ -1,3 +1,4 @@
+import { minute } from "../../shared/api/client";
 import { historyPage, pageSize } from "./api";
 import { historyPollInterval } from "./queries";
 import { Link, useSearchParams } from "react-router-dom";
@@ -17,6 +18,8 @@ export function History() {
   const history = useInfiniteQuery({
     queryKey: ["/history", event, draw],
     initialPageParam: "",
+    staleTime: 5 * minute,
+    gcTime: 5 * minute,
     queryFn: ({ pageParam, signal }) =>
       historyPage(event, draw, pageParam, signal),
     refetchInterval: (q) => historyPollInterval(q.state.data?.pages),

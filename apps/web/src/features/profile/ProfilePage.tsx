@@ -15,10 +15,19 @@ export function ProfilePage({ me }: { me: Profile }) {
   const [confirming, setConfirming] = useState(false);
   const incomplete = !me.gender || !me.email;
   const [choice, choose] = useState<number>();
-  const save = useAction(changeAvatar, (profile) => {
-    account.replace(profile);
-    choose(undefined);
-  });
+  const save = useAction(
+    async (avatar: number) => {
+      account.avatar(me.id, avatar, me.avatar_id);
+      try {
+        const saved = await changeAvatar(avatar);
+        account.avatar(me.id, saved.avatar_id, avatar);
+      } catch (error) {
+        account.avatar(me.id, me.avatar_id, avatar);
+        throw error;
+      }
+    },
+    () => choose(undefined),
+  );
 
   return (
     <>

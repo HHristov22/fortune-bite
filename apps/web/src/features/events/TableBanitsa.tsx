@@ -1,9 +1,8 @@
-import { management } from "./api";
-import { useTableData } from "../../shared/api/requestPolicy";
+import type { components } from "../../api/generated/types";
 import { Link } from "react-router-dom";
 import { GroupCounts } from "./GroupCounts";
 import { Settings2 } from "lucide-react";
-import { Feedback } from "../../shared/components/ui";
+
 import { Proposals } from "../fortunes/Proposals";
 import type { Management } from "../../shared/api/events";
 import { labels, Schedule } from "./EventHeading";
@@ -13,31 +12,20 @@ import { WriterPolicy } from "./EventSettings";
 import { requiresManualClose } from "./legacy";
 import { Writings } from "../fortunes/Writings";
 
-export function TableBanitsa({
-  eventId,
-  userId,
-}: {
-  eventId: string;
-  userId: string;
-}) {
-  const { data: e, error } = useTableData(management(eventId), 4000);
-  if (!e) return <Feedback busy={!error} error={error} />;
-  return (
-    <>
-      <Feedback error={error} />
-      <TableContent event={e} userId={userId} />
-    </>
-  );
-}
-
 export function TableContent({
   event: e,
   userId,
+  counts: people,
+  canDraw,
 }: {
   event: Management;
   userId: string;
+  counts?: components["schemas"]["DrawCount"][];
+  canDraw?: boolean;
 }) {
-  const counts = <GroupCounts groupId={e.group_id} events={[e]} />;
+  const counts = (
+    <GroupCounts groupId={e.group_id} events={[e]} rows={people} />
+  );
   if (e.read_only)
     return (
       <>
@@ -60,7 +48,7 @@ export function TableContent({
       </div>
       {!requiresManualClose(e) && (
         <div className="banitsa-layout">
-          <Plate event={e} userId={userId} />
+          <Plate event={e} userId={userId} canDraw={canDraw} />
           <div className="stack">
             <Writings event={e} userId={userId} />
             <Proposals event={e} />

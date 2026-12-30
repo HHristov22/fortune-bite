@@ -17,15 +17,17 @@ export function activityHandler(touch: () => void) {
 export function useActivity(userId?: string) {
   useEffect(() => {
     if (!userId) return;
+    const initial = csrfCookie(document.cookie);
+    const valid = () => initial && csrfCookie(document.cookie) === initial;
     const interact = activityHandler(() => {
-      if (!csrfCookie(document.cookie)) {
+      if (!valid()) {
         window.dispatchEvent(new Event("session-ended"));
         return;
       }
       void recordActivity().catch(() => undefined);
     });
     const check = () => {
-      if (!document.hidden && !csrfCookie(document.cookie))
+      if (!document.hidden && !valid())
         window.dispatchEvent(new Event("session-ended"));
     };
     const events = ["pointerdown", "keydown", "wheel", "touchstart"];
