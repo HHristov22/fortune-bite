@@ -51,6 +51,7 @@ class MemberCounts(TypedDict):
 
 
 class FortuneVersion(TypedDict):
+    source: Literal["builtin", "manual"]
     author_id: UUID | None
     content_version: int
 
@@ -60,7 +61,6 @@ class FortuneView(FortuneVersion):
     display_text: str
     author_name: str | None
     drawn: bool
-    source: Literal["builtin", "manual"]
 
 
 class ProposalView(TypedDict):

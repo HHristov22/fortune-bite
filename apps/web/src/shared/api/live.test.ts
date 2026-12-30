@@ -12,5 +12,7 @@ test("the first forthcoming change is independent of database writes", () => {
   expect(nextBoundary(events, now + 31000)).toBe(false);
   expect(
     nextBoundary([{ ends_at: null }, { starts_at: "2028-01-01" }], now),
-  ).toBe(false);
+  ).toBe(2_000_000_000);
+  expect(nextBoundary([{ ends_at: null }], now)).toBe(false);
+  expect(nextBoundary([events[0]], now - 60_000)).toBe(90100);
 });

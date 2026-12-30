@@ -32,7 +32,7 @@ def versions(
     result = db.execute(
         text(
             """
-      select f.event_id,f.id fortune_id,f.author_id,coalesce(f.spoken_text,f.display_text) AS spoken_text,f.content_version,
+      select f.event_id,f.id fortune_id,f.author_id,f.builtin_id,coalesce(f.spoken_text,f.display_text) AS spoken_text,f.content_version,
              e.voice_id,e.model_revision,1.00 AS speed,1.00 AS melody,
              a.fingerprint,a.status,a.object_key,a.id asset_id,j.last_error_code
       from events e join fortunes f on e.id=f.event_id
@@ -165,7 +165,7 @@ def _attach_catalog(
     db: Session | Connection, rows: Sequence[RecordingVersion], pending: list[UUID]
 ) -> list[UUID]:
     """Bind verified shared files without sending ready pieces through synthesis."""
-    builtins = {r["fortune_id"]: r for r in rows if r["author_id"] is None}
+    builtins = {r["fortune_id"]: r for r in rows if r["builtin_id"] is not None}
     if not pending or not builtins:
         return pending
     links = db.execute(

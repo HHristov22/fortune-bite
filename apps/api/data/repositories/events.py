@@ -300,7 +300,9 @@ class PostgresEventRepository:
     def fortune(self, e: UUID, f: UUID) -> FortuneVersion | None:
         record = one(
             self.db,
-            "SELECT author_id,content_version FROM fortunes WHERE event_id=:e AND id=:f",
+            """SELECT author_id,content_version,
+                CASE WHEN builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source
+                FROM fortunes WHERE event_id=:e AND id=:f""",
             e=e,
             f=f,
         )
@@ -368,16 +370,21 @@ class PostgresEventRepository:
         return project_many(CatalogEntry, records)
 
     def save_catalog(
-        self, event: EventState, selected: Sequence[CatalogEntry], proposer: UUID | None
+        self,
+        event: EventState,
+        selected: Sequence[CatalogEntry],
+        contributor: UUID,
+        *,
+        review: bool,
     ) -> None:
         # lock_catalog holds the selected rows FOR SHARE until commit. Copy them
         # inside PostgreSQL once, without resending the full texts for every item.
         statement = (
             """INSERT INTO fortune_proposals(event_id,group_id,user_id,builtin_id,display_text,spoken_text,normalized_key)
                SELECT :e,:g,:u,id,display_text,spoken_text,normalized_key"""
-            if proposer is not None
-            else """INSERT INTO fortunes(event_id,group_id,builtin_id,display_text,spoken_text,normalized_key)
-               SELECT :e,:g,id,display_text,spoken_text,normalized_key"""
+            if review
+            else """INSERT INTO fortunes(event_id,group_id,author_id,builtin_id,display_text,spoken_text,normalized_key)
+               SELECT :e,:g,:u,id,display_text,spoken_text,normalized_key"""
         )
         self.db.execute(
             text(
@@ -387,7 +394,7 @@ class PostgresEventRepository:
             {
                 "e": event.id,
                 "g": event.group_id,
-                "u": proposer,
+                "u": contributor,
                 "ids": [row["id"] for row in selected],
             },
         )
@@ -506,7 +513,7 @@ class PostgresEventRepository:
     def has_private_text(self, e: UUID) -> int | None:
         marker = self.db.scalar(
             text(
-                """select 1 from fortunes where event_id=:e and author_id is not null
+                """select 1 from fortunes where event_id=:e and builtin_id is null
                         union all select 1 from fortune_proposals where event_id=:e limit 1"""
             ),
             dict(e=e),

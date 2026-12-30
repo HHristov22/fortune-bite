@@ -163,7 +163,13 @@ def test_midnight_and_catchup_send_private_copies_once(table, monkeypatch):
             assert (
                 body.index("Късмет 1") < body.index("Късмет 2") < body.index("Късмет 3")
             )
-            assert body.count("Яна Попов") == 2 and body.count("Иво Попов") == 1
+            assert body.count("От Яна Попов") == 3
+            assert body.count("Яна Попов") == 5 and body.count("Иво Попов") == 1
+            assert (
+                body.index("Късмет 1")
+                < body.index("От Яна Попов")
+                < body.index("Късмет 2")
+            )
             assert not any(
                 term in body
                 for term in ("Лично", "rct0", "@example.test", "Късмет 4", "Сия")
@@ -304,6 +310,7 @@ def test_local_day_escaped_content_and_long_tables(instant, day):
             [
                 dict(
                     name="Иво <b>",
+                    author_name="Яна <b>",
                     avatar_id=5,
                     display_text="<a> & пожелание",
                 )
@@ -314,6 +321,8 @@ def test_local_day_escaped_content_and_long_tables(instant, day):
         assert "Име &lt;&amp;&gt;" in letter.html
         assert letter.html.count("&lt;a&gt; &amp; пожелание") == count
         assert letter.text.count("<a> & пожелание") == count
+        assert letter.html.count("От Яна &lt;b&gt;") == count
+        assert letter.text.count("От Яна <b>") == count
         assert len(letter.html.encode()) < 90000
 
 

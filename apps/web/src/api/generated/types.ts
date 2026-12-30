@@ -1190,6 +1190,8 @@ export interface components {
         };
         /** ArchivedFortune */
         ArchivedFortune: {
+            /** Recipient Name */
+            recipient_name: string | null;
             /** Display Text */
             display_text: string;
             /**

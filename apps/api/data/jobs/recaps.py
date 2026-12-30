@@ -14,6 +14,7 @@ from data.mail.delivery import IDEMPOTENT_BACKENDS, deliver_once, outbox_backend
 from data.mail.recap import Draw, recap_letter
 from data.mail.templates import Letter
 from data.projections import project_many, project_optional
+from data.repositories.recap import RECAP_ORDER, RECAP_ROWS
 from domain.policies.delivery import (
     MAX_AGE_HOURS,
     MAX_ATTEMPTS,
@@ -92,17 +93,14 @@ def _draws(conn: Connection, event_id: UUID) -> list[Draw]:
     return project_many(
         Draw,
         conn.execute(
-            text("""
-            SELECT CASE WHEN m.status='active' THEN u.first_name || ' ' || u.last_name END AS name,
-                   CASE WHEN m.status='active' THEN u.avatar_id END AS avatar_id,
-                   f.display_text
-            FROM draws d
-            JOIN fortunes f ON f.event_id=d.event_id AND f.id=d.fortune_id
-            JOIN users u ON u.id=d.user_id
-            JOIN memberships m ON m.group_id=d.group_id AND m.user_id=d.user_id
-            WHERE d.event_id=:event AND d.hidden_at IS NULL AND u.disabled_at IS NULL
-            ORDER BY d.drawn_at,d.id
-            """),
+            text(
+                RECAP_ROWS
+                + """
+                SELECT recipient_name AS name,avatar_id,display_text,author_name
+                FROM results WHERE draw_id IS NOT NULL
+            """
+                + RECAP_ORDER
+            ),
             {"event": event_id},
         ).mappings(),
     )

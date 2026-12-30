@@ -178,7 +178,7 @@ test("a late guest can draw in review mode without approval", async ({
   await expect(button(host, "Код за трапезата")).toHaveCount(0);
   await button(host, "Добави късмети").click();
   await expect(host.getByLabel("Текст на късмета")).toBeVisible();
-  await chooseFortunes(host, catalogFortunes[0]);
+  await chooseFortunes(host, "Христо Христов", catalogFortunes[0]);
   await expect(host.getByText("Добавени късмети · 1")).toBeVisible();
   await expect(button(host, "Нов късмет")).toBeVisible();
   await link(host, "Управление").click();
@@ -195,7 +195,7 @@ test("a late guest can draw in review mode without approval", async ({
   const popup = guest.getByRole("dialog", { name: "Твоят късмет" });
   const fortune = await popup.locator("blockquote").innerText();
   expect(fortune).toBe(catalogFortunes[0]);
-  await expect(popup.locator(".strip b")).toHaveText("От FortuneBite");
+  await expect(popup.locator(".strip b")).toHaveText("От Христо Христов");
   await guest.keyboard.press("Escape");
   await expect(popup).toHaveCount(0);
   await expect(button(guest, "Нов късмет")).toHaveCount(0);
@@ -315,22 +315,21 @@ test("a guest can propose an exact catalog text and draw it only after approval"
   await host.reload();
   await expect(host.getByText("За одобрение · 1")).toBeVisible();
   await expect(host.getByText(text, { exact: true })).toBeVisible();
-  await expect(host.getByText("От FortuneBite", { exact: true })).toBeVisible();
   await expect(
-    host.getByText("Предложено от Христо Христов", { exact: true }),
+    host.getByText("От Христо Христов", { exact: true }),
   ).toBeVisible();
   await expect(button(host, "Нов късмет")).toHaveCount(0);
   await button(host, "Одобри").click();
   await expect(host.getByText("Добавени късмети · 1")).toBeVisible();
   await expect(
     host.locator(".fortune-sheets .entry").filter({ hasText: text }),
-  ).toContainText("От FortuneBite");
+  ).toContainText("От Христо Христов");
   await guest.bringToFront();
   await guest.reload();
   await button(guest, "Нов късмет").click();
   const popup = guest.getByRole("dialog", { name: "Твоят късмет" });
   await expect(popup.locator("blockquote")).toHaveText(text);
-  await expect(popup.locator(".strip b")).toHaveText("От FortuneBite");
+  await expect(popup.locator(".strip b")).toHaveText("От Христо Христов");
   await popup.getByRole("button", { name: "Затвори", exact: true }).click();
   await expect(button(guest, "Нов късмет")).toHaveCount(0);
   await Promise.all([host.close(), guest.close()]);

@@ -164,7 +164,12 @@ class CatalogSelection(Protocol):
         self, event: EventState, ids: Sequence[UUID]
     ) -> Sequence[CatalogEntry]: ...
     def save_catalog(
-        self, event: EventState, selected: Sequence[CatalogEntry], proposer: UUID | None
+        self,
+        event: EventState,
+        selected: Sequence[CatalogEntry],
+        contributor: UUID,
+        *,
+        review: bool,
     ) -> None: ...
 
 

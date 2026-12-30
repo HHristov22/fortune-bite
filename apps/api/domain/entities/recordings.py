@@ -43,6 +43,7 @@ class RecordingMetadata(RecordingIdentity):
 
 
 class RecordingVersion(RecordingMetadata):
+    builtin_id: UUID | None
     author_id: UUID | None
     asset_id: UUID | None
     last_error_code: str | None

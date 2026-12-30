@@ -170,7 +170,11 @@ for (const size of [1, 2]) {
     async ({ page }) => {
       await table(page);
       await button(page, "Добави късмети").click();
-      await chooseFortunes(page, ...catalogFortunes.slice(0, size));
+      await chooseFortunes(
+        page,
+        "Мария Петрова",
+        ...catalogFortunes.slice(0, size),
+      );
       const delayed = gate();
       const ids = new Set<string>();
       const statuses: number[] = [];

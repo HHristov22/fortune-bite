@@ -16,6 +16,7 @@ from data.projections import (
     project_many,
     scalar,
 )
+from data.repositories.recap import RECAP_ORDER, RECAP_ROWS
 from data.repositories.stock import (
     DRAWN,
     RECORDINGS,
@@ -89,14 +90,16 @@ class PostgresDrawRepository:
         )
 
     def archive(self, e: UUID) -> Sequence[ArchiveEntry]:
-        # Do not join draws. The same list includes both claimed and unclaimed texts.
         rows = self.db.execute(
-            text("""SELECT f.display_text, u.first_name || ' ' || u.last_name AS author_name,
-              CASE WHEN f.builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source,
-              NULL::text AS audio_url
-              FROM fortunes f LEFT JOIN users u ON u.id=f.author_id AND u.disabled_at IS NULL
-              WHERE f.event_id=:e ORDER BY f.id"""),
-            {"e": e},
+            text(
+                RECAP_ROWS
+                + """
+                SELECT display_text,author_name,source,recipient_name,NULL::text AS audio_url
+                FROM results
+            """
+                + RECAP_ORDER
+            ),
+            {"event": e},
         )
         return project_many(ArchiveEntry, rows.mappings())
 

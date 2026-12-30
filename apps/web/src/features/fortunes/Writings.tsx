@@ -72,7 +72,9 @@ export function Writings({
           {e.fortunes.map((f) => {
             const recording = byFortune.get(f.id);
             const canEdit =
-              f.author_id === userId && (e.is_owner || e.writer_mode === "all");
+              f.source === "manual" &&
+              f.author_id === userId &&
+              (e.is_owner || e.writer_mode === "all");
             return (
               <article key={f.id} className="entry fortune-sheet">
                 <p>{f.display_text}</p>

@@ -215,7 +215,14 @@ def test_concurrent_draws():
             archive = c.get(url + "/archive", headers=headers[1]).json()
             assert len(archive) == 100
             assert all(
-                set(item) == {"display_text", "author_name", "source", "audio_url"}
+                set(item)
+                == {
+                    "display_text",
+                    "author_name",
+                    "source",
+                    "audio_url",
+                    "recipient_name",
+                }
                 for item in archive
             )
             assert c.post(url + "/draw", headers=headers[0], json={}).json() == original

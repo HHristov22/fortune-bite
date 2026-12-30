@@ -198,7 +198,7 @@ def test_catalog_submission_can_only_submit_selected_entries(role):
     )
     repo.lock_catalog.assert_called_once_with(event, ids)
     repo.save_catalog.assert_called_once_with(
-        event, entries, user if role == "guest" else None
+        event, entries, user, review=role == "guest"
     )
     assert (result["added"], result["proposed"]) == (
         (0, 2) if role == "guest" else (2, 0)
@@ -222,7 +222,7 @@ def test_approval_preserves_source_and_does_not_resubmit(catalog):
     repo.open_event.assert_called_once_with(event)
     if catalog:
         repo.lock_catalog.assert_called_once_with(event, (builtin_id,))
-        repo.save_catalog.assert_called_once_with(event, [entry], None)
+        repo.save_catalog.assert_called_once_with(event, [entry], author, review=False)
         repo.admit.assert_not_called()
     else:
         assert repo.admit.call_args.args[2] == author
@@ -255,7 +255,11 @@ def test_withdrawal_only_allows_the_users_own_proposal():
 def test_author_can_revise_text_and_discard_old_audio_without_removal():
     repo = command_repo(FortuneEditor, role="owner")
     event, author, fortune = repo.lock.return_value, uuid4(), uuid4()
-    repo.fortune.return_value = {"author_id": author, "content_version": 2}
+    repo.fortune.return_value = {
+        "author_id": author,
+        "content_version": 2,
+        "source": "manual",
+    }
     repo.drawn.return_value = False
     repo.duplicate.return_value = False
     data = Revise(display_text="Здраве", content_version=2)

@@ -1,22 +1,3 @@
-.account-nav button.fb-entry {
-  background: #fff0cd;
-  color: #154238;
-  margin: 0;
-}
-.account-nav button.fb-entry:hover {
-  background: #ffe5a7;
-}
-.account-nav .fb-entry svg {
-  color: #aa2336;
-}
-.account-nav hr {
-  border: 0;
-  border-top: 1px solid var(--rule);
-  margin-top: 0.35rem;
-}
-.account-nav hr + button {
-  margin-top: 0;
-}
 body:has(dialog.feedback-ui[open]) {
   overflow: hidden;
 }

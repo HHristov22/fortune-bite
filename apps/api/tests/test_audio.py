@@ -1171,7 +1171,7 @@ def test_automatic_reading_in_background_preserves_display_and_old_assets(
 def test_prewarm_selected_readers(queue, monkeypatch):
     engine, _, _ = queue
     with engine.begin() as conn:
-        assert import_catalog(conn) == 20
+        assert import_catalog(conn) == 10
     calls = []
 
     def cached(row):
@@ -1179,9 +1179,9 @@ def test_prewarm_selected_readers(queue, monkeypatch):
         return worker.catalog_key(row), 5000, False
 
     monkeypatch.setattr(worker, "catalog_recording", cached)
-    assert worker.prewarm(20, ["lora", "yavor"]) == dict(generated=0, reused=40)
-    assert worker.prewarm(20) == dict(generated=0, reused=40)
-    assert len(set(calls)) == 40
+    assert worker.prewarm(10, ["lora", "yavor"]) == dict(generated=0, reused=20)
+    assert worker.prewarm(10) == dict(generated=0, reused=20)
+    assert len(set(calls)) == 20
     assert {voice for _, voice in calls} == {"lora", "yavor"}
     with pytest.raises(ValueError):
         worker.prewarm(21)
@@ -1198,7 +1198,7 @@ def test_real_catalog_audio(monkeypatch, tmp_path):
     with core.engine.connect() as conn:
         assert (
             conn.scalar(text("select count(*) from builtin_fortunes where active"))
-            == 20
+            == 10
         )
         assert set(conn.scalars(text("select id from voices where active"))) == {
             "ivo",
@@ -1363,7 +1363,7 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
         glaslab, "synthesize", lambda _: pytest.fail("Unexpected synthesis")
     )
     readers = ["lora", "yavor"]
-    assert worker.prewarm(20, readers) == dict(generated=0, reused=40)
+    assert worker.prewarm(10, readers) == dict(generated=0, reused=20)
     with core.engine.connect() as conn:
         readings = dict(
             conn.execute(
@@ -1402,13 +1402,13 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
                 )
                 for item in choices
             }
-            assert len(expected) == 20
+            assert len(expected) == 10
             selected = host.post(
                 base + "/fill-builtin", json={"builtin_ids": ids, "expected_version": 1}
             )
             assert selected.status_code == 200 and selected.json()["status"] == "open"
             assert not worker.once()
-            assert host.get(base + "/me").json()["remaining"] == 20
+            assert host.get(base + "/me").json()["remaining"] == 10
             for _ in range(len(ids)):
                 result = host.post(base + "/draw", json={"request_id": str(uuid4())})
                 assert result.status_code == 201
@@ -1421,7 +1421,7 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
                 )
                 received.add(response.content)
             assert not expected
-    assert len(received) == 40
+    assert len(received) == 20
 
 
 @pytest.mark.parametrize("cached", [True, False])
