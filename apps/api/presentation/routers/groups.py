@@ -32,6 +32,7 @@ from presentation.schemas.groups import (
     Outgoing,
     Recipient,
     Removal,
+    TableOverview,
 )
 
 router = APIRouter(tags=["groups"])
@@ -97,6 +98,11 @@ def delete_group(g: UUID, service: Groups, user: User) -> None:
 @router.get("/groups/{g}", response_model=Group)
 def get_group(g: UUID, service: TableViews, user: User) -> views.Group:
     return service.get(g, user["id"])
+
+
+@router.get("/groups/{g}/overview", response_model=TableOverview)
+def overview(g: UUID, service: TableViews, user: User) -> views.TableOverview:
+    return service.overview(g, user["id"])
 
 
 @router.get("/groups/{g}/counts", response_model=list[DrawCount])

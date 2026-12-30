@@ -1756,3 +1756,98 @@ def test_closed_author_identifier_stays_internal(party):
             )
             == users["guest"]
         )
+
+
+def test_table_overview_matches_authorized_reads_and_counts_only_one_statement():
+    from sqlalchemy import event
+
+    with household(events.router, draws.router) as (clients, _):
+        host, guest, other = (clients[k] for k in ("maria", "hristo", "yana"))
+        table = check(
+            host.post("/groups", json={"name": "Празник", "audio_mode": "text_only"}),
+            201,
+        )
+        group, occasion = "/groups/" + table["id"], "/events/" + table["event_id"]
+        url = group + "/overview"
+        assert guest.get(url).status_code == 404
+        for client in (guest, other):
+            check(client.post("/groups/join", json={"code": table["code"]}))
+
+        def compare(client):
+            queries = []
+
+            def capture(*_):
+                queries.append(1)
+
+            event.listen(core.engine, "before_cursor_execute", capture)
+            try:
+                view = check(client.get(url))
+            finally:
+                event.remove(core.engine, "before_cursor_execute", capture)
+            assert len(queries) == 1  # household injects identity
+            header = check(client.get(group))
+            assert view["group"] == {
+                k: header[k]
+                for k in ("id", "name", "role", "role_label", "kind", "has_legacy")
+            }
+            assert view["event"] == check(client.get(occasion + "/manage"))
+            assert view["counts"] == check(
+                client.get(group + "/counts?event_id=" + table["event_id"])
+            )
+            assert view["can_draw"] == check(client.get(occasion + "/me"))["can_draw"]
+            assert not {
+                "request_id",
+                "draw_id",
+                "object_key",
+                "middle_name",
+                "csrf_digest",
+                "email",
+            } & set(key for row in view["counts"] for key in row)
+            return view
+
+        assert not compare(guest)["can_draw"]
+        check(
+            host.post(occasion + "/fortunes", json={"display_text": "Изненада!"}), 201
+        )
+        check(
+            guest.post(occasion + "/fortunes", json={"display_text": "Предложение!"}),
+            201,
+        )
+        assert len(compare(host)["event"]["proposals"]) == 1
+        assert not compare(guest)["event"]["fortunes"]
+        assert not compare(other)["event"]["proposals"]
+        assert compare(guest)["can_draw"]
+        check(guest.post(occasion + "/draw", json={"request_id": str(uuid4())}), 201)
+        assert sum(row["draw_count"] for row in compare(other)["counts"]) == 1
+        assert not compare(host)["can_draw"]
+        check(action(host, occasion, "close"))
+        assert compare(guest)["event"]["read_only"]
+        assert guest.delete(group + "/membership").status_code == 204
+        assert guest.get(url).status_code == 404
+        assert host.delete(group).status_code == 204
+        assert host.get(url).status_code == 404
+
+
+def test_overview_keeps_unfinished_audio_off_the_plate_and_routes_legacy_tables():
+    with household(events.router) as (clients, _):
+        host = clients["maria"]
+        table = check(host.post("/groups", json={"name": "С глас"}), 201)
+        url = "/groups/" + table["id"] + "/overview"
+        check(
+            host.post(
+                "/events/" + table["event_id"] + "/fortunes",
+                json={"display_text": "Усмивки!"},
+            ),
+            201,
+        )
+        view = check(host.get(url))
+        assert not view["can_draw"] and view["event"]["pending"] == 1
+        assert "object_key" not in str(view) and "fingerprint" not in str(view)
+        with core.engine.begin() as conn:
+            conn.execute(
+                text("UPDATE events SET legacy_extra=true WHERE id=:e"),
+                {"e": table["event_id"]},
+            )
+        legacy = check(host.get(url))
+        assert legacy["group"]["has_legacy"] and legacy["event"] is None
+        assert not legacy["counts"] and not legacy["can_draw"]

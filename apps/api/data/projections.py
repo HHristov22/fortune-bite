@@ -52,3 +52,13 @@ def project_many[T: Mapping[str, object]](
     contract: type[T], rows: Iterable[Columns]
 ) -> list[T]:
     return [project(contract, row) for row in rows]
+
+
+def project_json[T: Mapping[str, object]](contract: type[T], value: str) -> T:
+    """Decode PostgreSQL JSON aggregates, including nested UUIDs, without coercing types."""
+    adapter: TypeAdapter[T] = _adapter(contract)
+    try:
+        return adapter.validate_json(value, strict=True, extra="forbid")
+    except ValidationError:
+        pass
+    raise ProjectionError(f"{contract.__name__} JSON projection failed")

@@ -4,7 +4,13 @@ from datetime import datetime
 from typing import Literal, TypedDict
 from uuid import UUID
 
-from domain.entities.event_views import EventStatus
+from domain.entities.event_views import (
+    EventStatus,
+    EventView,
+    FortuneView,
+    ManagementView,
+    ProposalView,
+)
 from domain.entities.stock import Stock
 from domain.voice_selection import Voice
 
@@ -21,13 +27,16 @@ class TableRole(TypedDict):
     role_label: Literal["Чорбаджия", "Чорбаджийка", "Гост", "Гостенка"]
 
 
-class TableDetails(TableRole):
+class TableHeader(TableRole):
     id: UUID
     name: str
     kind: Literal["family", "friends", "community"]
+    has_legacy: bool
+
+
+class TableDetails(TableHeader):
     default_voice_id: Voice
     occasion_status: EventStatus | None
-    has_legacy: bool
     nearest_event: NearestEvent | None
 
 
@@ -91,3 +100,19 @@ class IncomingInvitation(InvitationReceipt):
 
 class OutgoingInvitation(InvitationReceipt):
     username: str
+
+
+class TableSnapshot(TypedDict):
+    group: TableHeader
+    event: EventView | None
+    counts: list[DrawCount]
+    fortunes: list[FortuneView]
+    proposals: list[ProposalView]
+    as_of: datetime
+
+
+class TableOverview(TypedDict):
+    group: TableHeader
+    event: ManagementView | None
+    counts: list[DrawCount]
+    can_draw: bool

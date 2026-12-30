@@ -4,7 +4,9 @@ from collections.abc import Sequence
 from uuid import UUID
 
 from domain.entities import group_views as views
+from domain.entities.event_views import ManagementView
 from domain.entities.groups import TableSettings
+from domain.interfaces.draws import DrawEvent
 from domain.interfaces.groups import (
     GroupReader,
     GroupView,
@@ -13,6 +15,7 @@ from domain.interfaces.groups import (
 )
 from domain.occasion import initial_deadline
 from domain.policies.group_access import missing, require_role
+from domain.services.draws import draw_window
 
 
 def _group(repo: GroupView, g: UUID, actor: UUID) -> views.Group:
@@ -34,6 +37,44 @@ class GroupQueries:
 
     def get(self, g: UUID, actor: UUID) -> views.Group:
         return _group(self.repo, g, actor)
+
+    def overview(self, g: UUID, actor: UUID) -> views.TableOverview:
+        snapshot = self.repo.snapshot(g, actor)
+        if snapshot is None:
+            missing()
+        group, event, counts = snapshot["group"], snapshot["event"], snapshot["counts"]
+        if event is None:
+            return dict(group=group, event=None, counts=[], can_draw=False)
+        owner = event["is_owner"]
+        show_proposals = not event["read_only"] or (
+            owner and event["status"] != "closed"
+        )
+        details: ManagementView = {
+            **event,
+            "can_manage": owner and not event["read_only"],
+            "has_legacy": group["has_legacy"],
+            "proposals": snapshot["proposals"] if show_proposals else [],
+            "fortunes": snapshot["fortunes"],
+            "member_count": len(counts),
+            "drawn_count": sum(row["draw_count"] > 0 for row in counts),
+        }
+        window = draw_window(
+            DrawEvent(
+                status=event["status"],
+                timezone=event["timezone"],
+                title=event["title"],
+                starts_at=event["starts_at"],
+                ends_at=event["ends_at"],
+                purge_after=None,
+            ),
+            snapshot["as_of"],
+        )
+        return dict(
+            group=group,
+            event=details,
+            counts=counts,
+            can_draw=window.open_now and event["remaining"] > 0,
+        )
 
     def counts(
         self, g: UUID, actor: UUID, event: UUID | None

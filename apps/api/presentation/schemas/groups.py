@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
 
 from domain.occasion import AudioMode, WriterMode, default_last_day
+from presentation.schemas.events import Management
 from presentation.schemas.inputs import Input, Voice, calendar_day
 
 Kind = Literal["family", "friends", "community"]
@@ -134,3 +135,19 @@ class AudioOverview(BaseModel):
     failed: int
     voices: int
     synced: datetime | None
+
+
+class TableHeader(BaseModel):
+    id: UUID
+    name: str
+    kind: Kind
+    role: Role
+    role_label: RoleLabel
+    has_legacy: bool
+
+
+class TableOverview(BaseModel):
+    group: TableHeader
+    event: Management | None
+    counts: list[DrawCount]
+    can_draw: bool
