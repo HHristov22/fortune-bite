@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from config.settings import local, origin
+from data.database import runtime
 from data.database.runtime import engine
 from domain.security import digest
 from main import app
@@ -148,6 +149,22 @@ async def burst(url, headers):
         return results
 
 
+@pytest.fixture(params=["local", "function"])
+def draw_pool(request, monkeypatch):
+    # Exercise both pool limits against the exact same loopback-only database.
+    assert local
+    if request.param == "local":
+        yield
+        return
+    bounded = runtime.build_engine(bounded=True)
+    monkeypatch.setattr(runtime, "engine", bounded)
+    try:
+        yield
+    finally:
+        bounded.dispose()
+
+
+@pytest.mark.usefixtures("draw_pool")
 def test_concurrent_draws():
     with (
         fixture() as (events, headers, ids),

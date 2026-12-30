@@ -32,6 +32,7 @@ from presentation.schemas.groups import (
     Outgoing,
     Recipient,
     Removal,
+    TableOverview,
 )
 
 router = APIRouter(tags=["groups"])
@@ -97,6 +98,11 @@ def delete_group(g: UUID, service: Groups, user: User) -> None:
 @router.get("/groups/{g}", response_model=Group)
 def get_group(g: UUID, service: TableViews, user: User) -> views.Group:
     return service.get(g, user["id"])
+
+
+@router.get("/groups/{g}/overview", response_model=TableOverview)
+def overview(g: UUID, service: TableViews, user: User) -> views.TableOverview:
+    return service.overview(g, user["id"])
 
 
 @router.get("/groups/{g}/counts", response_model=list[DrawCount])
@@ -186,7 +192,7 @@ def inbox(service: InvitationViews, user: User) -> Sequence[views.IncomingInvita
     response_class=StreamingResponse,
     responses={
         200: {
-            "description": "Refresh the signed-in user's inbox on each sync event.",
+            "description": "Private SSE hints. Refresh inbox on sync and tables on ready, tables or access.",
             "content": {"text/event-stream": {"schema": {"type": "string"}}},
         }
     },

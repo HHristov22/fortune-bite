@@ -28,6 +28,7 @@ from migrations.versions import (
     signup_codes,
     simplify_data,
     table_access,
+    table_notifications,
 )
 
 
@@ -208,6 +209,9 @@ def test_existing_draws_and_memories_survive_replacing_lists():
                 )
             immutable_deadline.downgrade()
             immutable_deadline.upgrade()
+            table_notifications.upgrade()
+            table_notifications.downgrade()
+            table_notifications.upgrade()
             assert deadlines == dict(
                 conn.exec_driver_sql("SELECT id,ends_at FROM events").all()
             )

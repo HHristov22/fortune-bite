@@ -12,7 +12,10 @@ export function VoicePicker({
   existing?: boolean;
 }) {
   const id = useId();
-  const voices = useData(availableVoices);
+  // A saved reader may have been retired since the creation form.
+  const voices = useData(
+    existing ? { ...availableVoices, freshFor: 0 } : availableVoices,
+  );
   const [value, set] = useState(initial);
   const choices = voices.data?.filter(
     (v) => v.id === "lora" || v.id === "yavor",

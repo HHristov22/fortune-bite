@@ -99,12 +99,15 @@ test("a guest confirms a changed action after a conflict and after a poll", asyn
 test("a failed refresh preserves the draft but revoked access removes it", async ({
   page,
 }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "EventSource", { value: undefined });
+  });
   await table(page);
   await button(page, "Добави късмети").click();
   const draft = page.getByLabel("Текст на късмета");
   await draft.fill("Първа идея");
   let status = 503;
-  await page.route("**/api/v1/events/*/manage", (route) =>
+  await page.route("**/api/v1/groups/*/overview", (route) =>
     route.fulfill({
       status,
       json: {
@@ -202,9 +205,18 @@ for (const size of [1, 2]) {
         await page.keyboard.press("Escape");
         await expect(dialog).toHaveCount(0);
       }
-      const refreshed = page.waitForResponse("**/api/v1/events/*/me");
       delayed.release();
-      const results = (await (await refreshed).json()).results;
+      const session = await page.request.get(
+        "/api/v1/groups/" +
+          new URL(page.url()).pathname.split("/")[2] +
+          "/overview",
+      );
+      const { event } = await session.json();
+      const results = (
+        await (
+          await page.request.get("/api/v1/events/" + event.id + "/me")
+        ).json()
+      ).results;
       expect(results).toHaveLength(size);
       expect(
         results.filter((item: { draw_id: string }) => ids.has(item.draw_id)),
@@ -220,3 +232,69 @@ for (const size of [1, 2]) {
     },
   );
 }
+
+test("the protected table preloads alongside the session without a waterfall", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "EventSource", { value: undefined });
+  });
+  await table(page);
+  const waitMe = gate();
+  const calls: string[] = [];
+  page.on("request", (r) => {
+    const path = new URL(r.url()).pathname;
+    if (/\/api\/v1\/(groups|events)\//.test(path)) calls.push(path);
+  });
+  await page.route("**/api/v1/me", async (route) => {
+    await waitMe.wait;
+    await route.continue();
+  });
+  const session = page.waitForRequest("**/api/v1/me");
+  const overview = page.waitForResponse("**/api/v1/groups/*/overview");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  try {
+    await session;
+    expect((await overview).ok()).toBe(true);
+    await expect(
+      page.getByRole("heading", { name: "Край елхата" }),
+    ).toHaveCount(0);
+  } finally {
+    waitMe.release();
+  }
+  await expect(button(page, "Добави късмети")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Кой колко парчета е изял?" }),
+  ).toBeVisible();
+  expect(calls).toEqual([expect.stringMatching(/\/overview$/)]);
+});
+
+test("one live stream replaces polling and catches another client's edit", async ({
+  page,
+}) => {
+  let streams = 0;
+  let loads = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/invitations/stream")) streams++;
+    if (r.url().endsWith("/overview")) loads++;
+  });
+  await table(page);
+  await expect.poll(() => streams).toEqual(1);
+  // One normal fallback interval must pass with the live page still idle.
+  await page.waitForTimeout(600);
+  const initial = loads;
+  await page.waitForTimeout(4400);
+  expect(loads).toEqual(initial);
+  const url = new URL(page.url());
+  const csrf = (await page.context().cookies()).find((c) => c.name === "csrf");
+  const response = await page.request.patch("/api/v1" + url.pathname, {
+    data: { name: "До огъня" },
+    headers: { "X-CSRF-Token": csrf!.value, Origin: url.origin },
+  });
+  expect(response.ok()).toBe(true);
+  await expect(page.getByRole("heading", { name: "До огъня" })).toBeVisible({
+    timeout: 3000,
+  });
+  expect(loads).toEqual(initial + 1);
+  expect(streams).toEqual(1);
+});

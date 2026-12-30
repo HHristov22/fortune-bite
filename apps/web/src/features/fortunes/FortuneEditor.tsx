@@ -1,8 +1,10 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { prefetch } from "../../shared/api/client";
 import { useChange } from "../changes";
 import { MAX_FORTUNES } from "../../api/generated/limits";
 import { useState } from "react";
 import { BookOpen, Plus } from "lucide-react";
-import { addFortune, editFortune } from "./api";
+import { addFortune, editFortune, catalog } from "./api";
 import type { components } from "../../api/generated/types";
 import type { Celebration } from "../../shared/api/events";
 import { FortuneCatalog } from "./FortuneCatalog";
@@ -12,13 +14,19 @@ import { useFortuneIntent } from "./useFortuneIntent";
 type Fortune = components["schemas"]["Fortune"];
 
 export function AddFortunes({ event: e }: { event: Celebration }) {
+  const client = useQueryClient();
   const [mode, show] = useState<"editor" | "catalog">();
   const eventId = e.id;
   const review = e.writer_mode === "review" && !e.is_owner;
   if (!e.can_write || e.count >= MAX_FORTUNES || e.read_only) return null;
   return (
     <>
-      <button onClick={() => show("editor")}>
+      <button
+        onClick={() => {
+          void prefetch(client, catalog(eventId, e.version));
+          show("editor");
+        }}
+      >
         <Plus />
         {review ? "Предложи късмет" : "Добави късмети"}
       </button>

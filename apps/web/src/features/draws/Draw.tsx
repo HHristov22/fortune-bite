@@ -1,13 +1,22 @@
-import { useDraw } from "./useDraw";
+import { useDraw, type Tray } from "./useDraw";
 import { Feedback, Modal } from "../../shared/components/ui";
 import { Banitsa } from "../../shared/components/Banitsa";
 import { trayCount } from "../../shared/components/Pastry";
 import { Strip } from "./Strip";
 
-export function Draw({ eventId, userId }: { eventId: string; userId: string }) {
+export function Draw({
+  eventId,
+  userId,
+  tray,
+}: {
+  eventId: string;
+  userId: string;
+  tray?: Tray;
+}) {
   const { me, draw, isPending, result, dismiss, error } = useDraw(
     eventId,
     userId,
+    tray,
   );
   if (!me.data) return <Feedback error={me.error} busy={me.isPending} />;
   return (

@@ -1,3 +1,5 @@
+import { useFallback } from "../../shared/api/live";
+import { minute } from "../../shared/api/client";
 import { historyPage, pageSize } from "./api";
 import { historyPollInterval } from "./queries";
 import { Link, useSearchParams } from "react-router-dom";
@@ -14,12 +16,16 @@ export function History() {
   const [params] = useSearchParams();
   const event = params.get("event");
   const draw = params.get("draw");
+  const fallback = useFallback(15000);
   const history = useInfiniteQuery({
     queryKey: ["/history", event, draw],
     initialPageParam: "",
+    staleTime: 5 * minute,
+    gcTime: 5 * minute,
     queryFn: ({ pageParam, signal }) =>
       historyPage(event, draw, pageParam, signal),
-    refetchInterval: (q) => historyPollInterval(q.state.data?.pages),
+    refetchInterval: (q) =>
+      fallback ? historyPollInterval(q.state.data?.pages) : false,
     getNextPageParam: (last) =>
       last.length === pageSize ? last[last.length - 1].draw_id : undefined,
   });

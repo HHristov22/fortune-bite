@@ -26,10 +26,13 @@ async def observe(request, call_next):
         response = error(request, 500, "internal", "Възникна грешка. Опитай отново.")
     if getattr(request.state, "audio_queued", False):
         response.background = BackgroundTask(request.app.state.drain_audio)
+    # Time to response headers, independent of streamed bytes and background jobs.
+    elapsed = round(1000 * (time.monotonic() - start), 1)
     response.headers.update(
         {
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
+            "Server-Timing": f"app;dur={elapsed}",
             "X-Request-ID": request.state.rid,
             "Referrer-Policy": "no-referrer",
         }
@@ -40,7 +43,7 @@ async def observe(request, call_next):
                 request_id=request.state.rid,
                 route=getattr(request.scope.get("route"), "path", "unknown"),
                 status=response.status_code,
-                ms=round(1000 * (time.monotonic() - start), 1),
+                ms=elapsed,
             )
         )
     )

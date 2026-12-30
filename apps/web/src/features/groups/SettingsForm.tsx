@@ -5,9 +5,13 @@ import { Deadline, Reading } from "../events/TableFields";
 import { useWriters } from "../events/Writers";
 import { useNavigate } from "react-router-dom";
 import { Back, Feedback } from "../../shared/components/ui";
-import { kinds } from "./GroupSummary";
+import { kinds } from "./GroupLabels";
 
-export function SettingsForm({ group: g }: { group?: Group }) {
+export function SettingsForm({
+  group: g,
+}: {
+  group?: Pick<Group, "name" | "id" | "kind">;
+}) {
   const nav = useNavigate();
   const { rules, field } = useWriters({
     is_owner: true,

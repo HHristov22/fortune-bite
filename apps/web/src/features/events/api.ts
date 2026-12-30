@@ -1,9 +1,12 @@
+import { nextBoundary } from "../../shared/api/live";
 import type { components } from "../../api/generated/types";
 import { read, write } from "../../shared/api/endpoints";
 import type { Refresh } from "../changes";
 
 export const management = (e: string) => ({
   ...read("/events/{e}/manage", { path: { e } }),
+  boundary: (event: components["schemas"]["Management"]) =>
+    nextBoundary([event]),
   stopPolling: (event: components["schemas"]["Management"]) => event.read_only,
 });
 export const archivedFortunes = (e: string) =>
@@ -19,6 +22,7 @@ export function currentEvents(g: string) {
   });
   return {
     path: request.path,
+    boundary: nextBoundary,
     async load(signal: AbortSignal) {
       const current = await request.load(signal);
       if (!Array.isArray(current))

@@ -1,7 +1,8 @@
+import { day } from "../../shared/api/client";
 import { read, write } from "../../shared/api/endpoints";
 import type { Refresh } from "../changes";
 
-export const voices = read("/voices");
+export const voices = { ...read("/voices"), freshFor: day, keepFor: day };
 export const preparation = (e: string) =>
   read("/events/{e}/preparation", { path: { e } });
 

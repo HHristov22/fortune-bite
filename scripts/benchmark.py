@@ -47,6 +47,7 @@ def benchmark(name):
                VALUES(:id,'bench@example.test','bbb0001','А','Б','В',1,'male')"""),
             USER,
         )
+    table_reads(runtime.engine)
     archive(runtime.engine)
     enqueue(runtime.engine)
     mixed(runtime.engine)
@@ -94,6 +95,67 @@ def seed(conn, count, pieces, status):
         params,
     )
     return group, ids
+
+
+def table_reads(engine):
+    """Time authenticated HTTP reads. Count the SQL, including session lookups."""
+    from fastapi.testclient import TestClient
+
+    from data.repositories.auth_sessions import SessionRepository
+    from domain.security import digest
+    from main import app
+
+    token = uuid4().hex
+    with Session(engine) as db, db.begin():
+        group, [eid] = seed(db, 1, 20, "open")
+        SessionRepository(db).add(USER["id"], digest(token), digest(uuid4().hex))
+    paths = {
+        "separate": [
+            f"/groups/{group}",
+            f"/events/{eid}/manage",
+            f"/events/{eid}/me",
+            f"/groups/{group}/counts?event_id={eid}",
+        ],
+    }
+    if "/api/v1/groups/{g}/overview" in app.openapi()["paths"]:
+        paths["overview"] = [f"/groups/{group}/overview"]
+
+    statements = 0
+
+    def count(*_):
+        nonlocal statements
+        statements += 1
+
+    with TestClient(app) as client:
+        client.cookies.set("session", token)
+        event.listen(engine, "before_cursor_execute", count)
+        try:
+            for name, routes in paths.items():
+                samples = []
+                for _ in range(22):
+                    statements = 0
+                    start = perf_counter()
+                    responses = [client.get("/api/v1" + route) for route in routes]
+                    assert all(r.status_code == 200 for r in responses)
+                    samples.append((perf_counter() - start) * 1000)
+                warm = sorted(samples[1:])
+                print(
+                    "table",
+                    name,
+                    "HTTP",
+                    len(routes),
+                    "SQL",
+                    statements,
+                    "first_ms",
+                    round(samples[0], 2),
+                    "warm_median_ms",
+                    round(median(warm), 2),
+                    "warm_p95_ms",
+                    round(warm[ceil(len(warm) * 0.95) - 1], 2),
+                    flush=True,
+                )
+        finally:
+            event.remove(engine, "before_cursor_execute", count)
 
 
 def measured(conn, run):

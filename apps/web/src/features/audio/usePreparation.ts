@@ -1,3 +1,4 @@
+import { useFallback } from "../../shared/api/live";
 import { preparation, processAudio } from "./api";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -63,11 +64,12 @@ export function usePreparation(event: RecordingState) {
   const enabled =
     event.audio_mode === "required" && event.count > 0 && !event.read_only;
   const poll = event.pending > 0 || event.status === "preparing";
+  const fallback = useFallback(3000);
   const progress = useQuery({
     ...preparationQuery(event),
     enabled,
     refetchInterval: (query) =>
-      poll || stillPending(query.state.data) ? 3000 : false,
+      poll || stillPending(query.state.data) ? (fallback ?? false) : false,
   });
   const pending = stillPending(progress.data);
   useEffect(() => {

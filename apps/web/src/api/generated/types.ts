@@ -433,6 +433,23 @@ export interface paths {
         patch: operations["update_group_api_v1_groups__g__patch"];
         trace?: never;
     };
+    "/api/v1/groups/{g}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Overview */
+        get: operations["overview_api_v1_groups__g__overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/groups/{g}/counts": {
         parameters: {
             query?: never;
@@ -2319,6 +2336,42 @@ export interface components {
             /** Test Mail */
             test_mail: boolean;
         };
+        /** TableHeader */
+        TableHeader: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "family" | "friends" | "community";
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "owner" | "member";
+            /**
+             * Role Label
+             * @enum {string}
+             */
+            role_label: "Чорбаджия" | "Чорбаджийка" | "Гост" | "Гостенка";
+            /** Has Legacy */
+            has_legacy: boolean;
+        };
+        /** TableOverview */
+        TableOverview: {
+            group: components["schemas"]["TableHeader"];
+            event: components["schemas"]["Management"] | null;
+            /** Counts */
+            counts: components["schemas"]["DrawCount"][];
+            /** Can Draw */
+            can_draw: boolean;
+        };
         /** Verify */
         Verify: {
             /**
@@ -3742,6 +3795,55 @@ export interface operations {
             };
         };
     };
+    overview_api_v1_groups__g__overview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                g: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableOverview"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     draw_counts_api_v1_groups__g__counts_get: {
         parameters: {
             query?: {
@@ -4300,7 +4402,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Refresh the signed-in user's inbox on each sync event. */
+            /** @description Private SSE hints. Refresh inbox on sync and tables on ready, tables or access. */
             200: {
                 headers: {
                     [name: string]: unknown;

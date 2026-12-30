@@ -1,3 +1,4 @@
+import { useFallback } from "../../shared/api/live";
 import { groups as activeGroups, archives as archivedGroups } from "./api";
 import { TableActions } from "./TableActions";
 import { useData } from "../../shared/api/client";
@@ -7,7 +8,7 @@ import { DeleteTable } from "./DeleteTable";
 import { date } from "../../shared/time";
 
 export function Dashboard() {
-  const groups = useData(activeGroups, 10000);
+  const groups = useData(activeGroups, useFallback(10000));
   const archives = useData(archivedGroups);
   return (
     <>

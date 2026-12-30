@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager, nullcontext
 from typing import TypedDict
 
 import anyio
-from sqlalchemy import URL, Connection, NullPool, create_engine, make_url, text
+from sqlalchemy import URL, Connection, create_engine, make_url, text
 from sqlalchemy.exc import ArgumentError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -48,17 +48,25 @@ except (KeyError, ValueError, RuntimeError, ArgumentError):
     connection_url = "postgresql+psycopg://"
     options = {"creator": unavailable}
 
-engine = create_engine(
-    connection_url,
-    **options,
-    hide_parameters=True,
-    connect_args={"connect_timeout": 4, "prepare_threshold": None},
-    **(
-        {"pool_size": 12, "max_overflow": 12, "pool_pre_ping": True}
-        if local
-        else {"poolclass": NullPool}
-    ),
-)
+
+def build_engine(*, bounded: bool):
+    return create_engine(
+        connection_url,
+        **options,
+        hide_parameters=True,
+        connect_args={"connect_timeout": 4, "prepare_threshold": None},
+        # Reuse a few TLS connections per warm function. Neon still handles
+        # transaction pooling. Probe on checkout after a freeze or idle disconnect.
+        pool_pre_ping=True,
+        pool_size=4 if bounded else 12,
+        max_overflow=4 if bounded else 12,
+        pool_timeout=4 if bounded else 30,
+        pool_recycle=300 if bounded else -1,
+        pool_use_lifo=True,
+    )
+
+
+engine = build_engine(bounded=not local)
 
 
 @asynccontextmanager

@@ -1,43 +1,30 @@
-import {
-  ArrowRight,
-  House,
-  HeartHandshake,
-  Globe2,
-  Crown,
-  UserRound,
-} from "lucide-react";
+import { kinds, Role } from "./GroupLabels";
+import { useQueryClient } from "@tanstack/react-query";
+import { prefetch } from "../../shared/api/client";
+import { overview } from "./api";
+import { ArrowRight, House, HeartHandshake, Globe2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { components } from "../../api/generated/types";
 import { Pastry, trayCount } from "../../shared/components/Pastry";
 
 type Group = components["schemas"]["Group"];
-export const kinds = {
-  family: "Семейство",
-  friends: "Приятели",
-  community: "Общност",
-};
 const symbols = { family: House, friends: HeartHandshake, community: Globe2 };
-export function Role({
-  role,
-  label,
-}: {
-  role: Group["role"];
-  label: Group["role_label"];
-}) {
-  const Symbol = role === "member" ? UserRound : Crown;
-  return (
-    <span className={"role-label " + role}>
-      <Symbol />
-      {label}
-    </span>
-  );
-}
 export function GroupSummary({ group: g }: { group: Group }) {
+  const client = useQueryClient();
+  function warm() {
+    void import("./GroupPage");
+    void prefetch(client, overview(g.id));
+  }
   const Kind = symbols[g.kind];
   const event = g.nearest_event;
   const tray = event ? trayCount(event) : { total: 0, remaining: 0 };
   return (
-    <Link className={"card group-summary " + g.kind} to={"/groups/" + g.id}>
+    <Link
+      onPointerEnter={warm}
+      onFocus={warm}
+      className={"card group-summary " + g.kind}
+      to={"/groups/" + g.id}
+    >
       <div className="row spread">
         <span className="kind-label">
           <Kind />

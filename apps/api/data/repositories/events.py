@@ -61,12 +61,16 @@ EVENT = f"""SELECT e.id,e.title,e.group_id,e.version,s.added AS target_count,e.t
     CASE WHEN e.status IN ('open','scheduled') AND e.ends_at<=clock_timestamp() THEN 'closed'
          WHEN e.status='scheduled' AND e.starts_at<=clock_timestamp() THEN 'open' ELSE e.status END AS status,
     s.added AS count,s.total,s.remaining,s._recordings FROM events e CROSS JOIN LATERAL ({STOCK_SQL}) s """
-FORTUNES = """SELECT f.id,display_text,
+FORTUNE_ROWS = """SELECT f.id,display_text,
     EXISTS(SELECT FROM draws d WHERE d.event_id=f.event_id AND d.fortune_id=f.id) AS drawn,
     u.first_name || ' ' || u.last_name AS author_name,u.id AS author_id,content_version,
     CASE WHEN builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source FROM fortunes f
     LEFT JOIN users u ON u.id=f.author_id AND u.disabled_at IS NULL
-    WHERE event_id=:e """
+    """
+FORTUNES = FORTUNE_ROWS + " WHERE f.event_id=:e "
+PROPOSAL_ROWS = """SELECT p.id,p.display_text,u.first_name || ' ' || u.last_name AS author_name,
+    CASE WHEN p.builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source
+    FROM fortune_proposals p JOIN users u ON u.id=p.user_id AND u.disabled_at IS NULL """
 
 
 READABLE_EVENT = f"""FROM events b WHERE b.id=:e AND {RETAINED.format(event="b")}
@@ -104,10 +108,8 @@ class PostgresEventRepository:
     def proposals(self, e: UUID, u: UUID, owner: bool) -> Sequence[ProposalView]:
         records = rows(
             self.db,
-            """SELECT p.id,p.display_text,u.first_name || ' ' || u.last_name AS author_name,
-            CASE WHEN p.builtin_id IS NULL THEN 'manual' ELSE 'builtin' END AS source
-            FROM fortune_proposals p JOIN users u ON u.id=p.user_id AND u.disabled_at IS NULL
-            WHERE p.event_id=:e AND (:owner OR p.user_id=:u) ORDER BY p.created_at,p.id""",
+            PROPOSAL_ROWS
+            + """WHERE p.event_id=:e AND (:owner OR p.user_id=:u) ORDER BY p.created_at,p.id""",
             e=e,
             u=u,
             owner=owner,
@@ -368,19 +370,26 @@ class PostgresEventRepository:
     def save_catalog(
         self, event: EventState, selected: Sequence[CatalogEntry], proposer: UUID | None
     ) -> None:
+        # lock_catalog holds the selected rows FOR SHARE until commit. Copy them
+        # inside PostgreSQL once, without resending the full texts for every item.
         statement = (
             """INSERT INTO fortune_proposals(event_id,group_id,user_id,builtin_id,display_text,spoken_text,normalized_key)
-               VALUES(:e,:g,:u,:id,:display_text,:spoken_text,:normalized_key)"""
+               SELECT :e,:g,:u,id,display_text,spoken_text,normalized_key"""
             if proposer is not None
             else """INSERT INTO fortunes(event_id,group_id,builtin_id,display_text,spoken_text,normalized_key)
-               VALUES(:e,:g,:id,:display_text,:spoken_text,:normalized_key)"""
+               SELECT :e,:g,id,display_text,spoken_text,normalized_key"""
         )
         self.db.execute(
-            text(statement),
-            [
-                {**entry, "e": event.id, "g": event.group_id, "u": proposer}
-                for entry in selected
-            ],
+            text(
+                statement
+                + " FROM builtin_fortunes WHERE id=ANY(CAST(:ids AS uuid[])) ORDER BY id"
+            ),
+            {
+                "e": event.id,
+                "g": event.group_id,
+                "u": proposer,
+                "ids": [row["id"] for row in selected],
+            },
         )
 
     def text_only(self, e: UUID) -> None:

@@ -1,3 +1,4 @@
+import { useFallback } from "./live";
 import { useEffect, useState } from "react";
 import { ApiError, useData, type Resource } from "./client";
 
@@ -25,7 +26,7 @@ export function useReadableData<T>({
 }
 
 export function useTableData<T>(resource: Resource<T>, interval: number) {
-  const query = useData<T>(resource, interval);
+  const query = useData<T>(resource, useFallback(interval));
   return {
     data: useReadableData(query),
     error: query.error,

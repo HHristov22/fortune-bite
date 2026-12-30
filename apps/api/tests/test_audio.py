@@ -998,6 +998,19 @@ def test_scheduled_retry_without_an_open_browser(queue, monkeypatch):
         )
 
 
+def test_idle_tick_skips_empty_queue_and_storage_leases(queue, monkeypatch):
+    engine, _, _ = queue
+    with engine.begin() as conn:
+        conn.exec_driver_sql("UPDATE jobs SET run_after=now()+interval '1 hour'")
+    drain, scan = Mock(), Mock()
+    monkeypatch.setattr(housekeeping, "drain", drain)
+    monkeypatch.setattr(housekeeping, "scan", scan)
+    tick = housekeeping.audio_tick()
+    assert tick["remaining"]["due"] == 0 and not tick["failed"]
+    drain.assert_not_called()
+    scan.assert_not_called()
+
+
 def test_multiple_deletion_pages_skip_failed_objects(queue, monkeypatch):
     engine, _, _ = queue
     with engine.begin() as conn:

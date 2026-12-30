@@ -1,11 +1,17 @@
+import { useFallback } from "../../shared/api/live";
 import { useQueryClient } from "@tanstack/react-query";
-import { useChange } from "../changes";
+import { useChange, useRefresh } from "../changes";
 import { myDraws, drawFortune } from "./api";
 import { useEffect, useRef, useState } from "react";
 import type { components } from "../../api/generated/types";
-import { isTransient, useTableData } from "../../shared/api/requestPolicy";
+import { useData } from "../../shared/api/client";
+import { isTransient, useReadableData } from "../../shared/api/requestPolicy";
 
 type Personal = components["schemas"]["Personal"];
+export type Tray = Pick<
+  Personal,
+  "remaining" | "total" | "pending" | "failed" | "can_draw"
+>;
 type Result = components["schemas"]["Result"];
 
 function readPending(key: string) {
@@ -39,21 +45,31 @@ function recordResult(old: Personal | undefined, result: Result) {
 
 // The workspace is keyed by account and the draw by event. Retain the same
 // request across retries and reloads until either endpoint confirms the result.
-export function useDraw(eventId: string, userId: string) {
+export function useDraw(eventId: string, userId: string, tray?: Tray) {
   const client = useQueryClient();
+  const refresh = useRefresh();
   const resource = myDraws(eventId);
   const { path } = resource;
-  const me = useTableData(resource, 5000);
   const key = "draw:" + userId + ":/events/" + eventId;
-  const pending = useRef<string | null>(null);
+  const [restored] = useState(() => readPending(key));
+  const pending = useRef<string | null>(restored);
+  const [recover, setRecover] = useState(!!restored);
   const [result, setResult] = useState<Result>();
-
-  useEffect(() => {
-    pending.current = readPending(key);
-    return () => {
+  // The table already knows the stock. Only look up private results when
+  // recovering an interrupted draw or viewing a standalone legacy occasion.
+  const interval = useFallback(5000);
+  const personal = useData(
+    resource,
+    recover ? 5000 : interval,
+    !tray || recover,
+  );
+  const mine = useReadableData(personal);
+  useEffect(
+    () => () => {
       pending.current = null;
-    };
-  }, [key]);
+    },
+    [],
+  );
 
   const { mutate, data, error, isPending, reset } = useChange(
     async (request_id: string, refresh) => {
@@ -70,23 +86,46 @@ export function useDraw(eventId: string, userId: string) {
   );
 
   useEffect(() => {
+    if (!tray || !isPending || recover) return;
+    const slow = window.setTimeout(() => setRecover(true), 1800);
+    return () => window.clearTimeout(slow);
+  }, [!!tray, isPending, recover]);
+
+  useEffect(() => {
     const id = pending.current;
     if (!id) return;
-    const polled = me.data?.results.find((r) => r.request_id === id);
+    const polled = mine?.results.find((r) => r.request_id === id);
     const confirmed = polled ?? (data?.request_id === id ? data : undefined);
     if (confirmed) {
       // Detach from a late POST so it cannot reopen a dismissed result or
       // replace a subsequent draw with an error.
+      if (polled && !data) refresh({ kind: "draw", event: eventId })(false);
       reset();
       setResult(confirmed);
-      if (!polled && !me.error)
+      if (!tray && !polled && !personal.error)
         client.setQueryData<Personal>([path], (old) =>
           recordResult(old, confirmed),
         );
-    } else if (!error || isTransient(error)) return;
+    } else if (!error || isTransient(error)) {
+      if (error) setRecover(true);
+      return;
+    }
+    setRecover(false);
     storePending(key, null);
     pending.current = null;
-  }, [me.data, me.error, data, error, key, path, reset, client]);
+  }, [
+    mine,
+    personal.error,
+    data,
+    error,
+    key,
+    path,
+    reset,
+    client,
+    tray,
+    refresh,
+    eventId,
+  ]);
 
   function draw() {
     const id = (pending.current ??= crypto.randomUUID());
@@ -95,7 +134,11 @@ export function useDraw(eventId: string, userId: string) {
   }
 
   return {
-    me,
+    me: {
+      data: tray ?? mine,
+      error: !tray || recover ? personal.error : null,
+      isPending: personal.isPending,
+    },
     draw,
     error,
     isPending,

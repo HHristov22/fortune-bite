@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from datetime import datetime
+from typing import TypedDict
 from uuid import UUID
 
 from sqlalchemy import text
@@ -12,9 +13,11 @@ from data.projections import (
     ProjectionError,
     optional_scalar,
     project,
+    project_json,
     project_many,
     scalar,
 )
+from data.repositories.events import EVENT, FORTUNE_ROWS, PROPOSAL_ROWS
 from data.repositories.group_access import (
     OCCASION_ORDER,
     RETAINED,
@@ -28,6 +31,7 @@ from data.repositories.group_access import (
 from data.repositories.stock import RECORDINGS, STOCK_SQL, recording_counts, with_stock
 from data.repositories.voices import check_voice
 from domain.entities import group_views as views
+from domain.entities.event_views import EventView, FortuneView, ProposalView
 from domain.entities.groups import TableSettings
 from domain.occasion import AudioMode
 from domain.voice_selection import Voice
@@ -75,7 +79,67 @@ def _with_nearest_event(row: RowMapping) -> views.Group:
     return project(views.Group, result)
 
 
+PORTIONS = f"""SELECT u.username,u.first_name,u.last_name,u.avatar_id,m.role,{ROLE_LABEL_SQL},
+    coalesce(t.draw_count,0) AS draw_count
+    FROM memberships m JOIN users u ON u.id=m.user_id
+    LEFT JOIN (
+        SELECT d.user_id,count(*) AS draw_count FROM draws d
+        WHERE d.event_id={{event}} GROUP BY d.user_id
+    ) t ON t.user_id=m.user_id
+    WHERE m.group_id=:g AND m.status='active' AND u.disabled_at IS NULL
+    ORDER BY u.username"""
+
+
+class _Sections(TypedDict):
+    group: views.TableHeader
+    counts: list[views.DrawCount]
+    fortunes: list[FortuneView]
+    proposals: list[ProposalView]
+
+
+# One statement, one MVCC snapshot. Start with the caller's membership, then
+# scope every collection to its primary event. No recipient or recording keys
+# enter the sections. Legacy tables keep their separate occasion selector.
+OVERVIEW = f"""
+WITH visible AS MATERIALIZED (
+    SELECT g.id,g.name,g.kind,m.role,{ROLE_LABEL_SQL},
+        EXISTS(SELECT FROM events x WHERE x.group_id=g.id AND x.legacy_extra) AS has_legacy
+    FROM groups g JOIN memberships m ON m.group_id=g.id JOIN users u ON u.id=m.user_id
+    WHERE g.id=:g AND m.user_id=:u AND m.status='active'
+        AND u.disabled_at IS NULL AND g.archived_at IS NULL
+)
+SELECT event.*,statement_timestamp() AS as_of,
+    json_build_object(
+        'group',row_to_json(t),
+        'counts',ARRAY(SELECT c FROM ({PORTIONS.format(event="event.id")}) c WHERE event.id IS NOT NULL),
+        'fortunes',ARRAY(SELECT f FROM (
+            {FORTUNE_ROWS} WHERE f.event_id=event.id AND (event.is_owner OR f.author_id=:u)
+            ORDER BY f.id
+        ) f),
+        'proposals',ARRAY(SELECT p FROM (
+            {PROPOSAL_ROWS} WHERE p.event_id=event.id AND (event.is_owner OR p.user_id=:u)
+            ORDER BY p.created_at,p.id
+        ) p)
+    )::text AS sections
+FROM visible t
+LEFT JOIN LATERAL (
+    {EVENT} WHERE e.group_id=t.id AND NOT e.legacy_extra AND NOT t.has_legacy
+        AND {RETAINED.format(event="e")}
+) event ON true
+"""
+
+
 class PostgresGroupRepository(PostgresGroupAccess):
+    def snapshot(self, g: UUID, u: UUID) -> views.TableSnapshot | None:
+        row = one(self.db, OVERVIEW, g=g, u=u)
+        if row is None:
+            return None
+        fields = dict(row)
+        sections = project_json(_Sections, fields.pop("sections"))
+        as_of = scalar(datetime, fields.pop("as_of"))
+        event = with_stock(EventView, fields) if fields["id"] is not None else None
+        return {**sections, "event": event, "as_of": as_of}
+
     def groups(self, u: UUID) -> Sequence[views.Group]:
         return [
             _with_nearest_event(row)
@@ -153,15 +217,7 @@ class PostgresGroupRepository(PostgresGroupAccess):
             views.DrawCount,
             rows(
                 self.db,
-                f"""SELECT u.username,u.first_name,u.last_name,u.avatar_id,m.role,{ROLE_LABEL_SQL},
-            coalesce(t.draw_count,0) AS draw_count
-            FROM memberships m JOIN users u ON u.id=m.user_id
-            LEFT JOIN (
-                SELECT d.user_id,count(*) AS draw_count FROM draws d
-                WHERE d.event_id=:event GROUP BY d.user_id
-            ) t ON t.user_id=m.user_id
-            WHERE m.group_id=:g AND m.status='active' AND u.disabled_at IS NULL
-            ORDER BY u.username""",
+                PORTIONS.format(event=":event"),
                 g=g,
                 event=event,
             ),
