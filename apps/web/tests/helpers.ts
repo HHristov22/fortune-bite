@@ -132,6 +132,7 @@ export async function chooseFortunes(page: Page, ...texts: string[]) {
   );
   await add.click();
   const payload = (await submission).postDataJSON();
+  expect(payload.expected_approval).toBe(false);
   expect(payload.builtin_ids).toHaveLength(texts.length);
   expect(new Set(payload.builtin_ids).size).toBe(texts.length);
   expect(payload).not.toHaveProperty("count");

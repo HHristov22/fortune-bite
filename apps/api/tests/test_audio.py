@@ -3,7 +3,8 @@
 import os
 import subprocess
 from pathlib import Path
-from uuid import uuid4
+from unittest.mock import Mock
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -14,14 +15,17 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy import event as sql_event
 from sqlalchemy.orm import Session
+from test_groups import household
 
-import audio
-import audio_store as store
-import audio_worker as worker
-import core
-import draws
-import events
-import housekeeping
+from bootstrap import configure
+from data.audio import formats, glaslab
+from data.audio import queue as audio_queue
+from data.audio import storage as store
+from data.database import runtime as core
+from data.jobs import audio as worker
+from data.jobs import maintenance as housekeeping
+from data.repositories import recordings
+from domain.policies.recordings import RecordingFailure
 from migrations.versions import (
     account_recovery,
     audio_maintenance,
@@ -35,6 +39,8 @@ from migrations.versions import (
     simplify_data,
     table_access,
 )
+from presentation.dependencies import current_user
+from presentation.routers import audio, draws, events
 
 
 def recording(signal):
@@ -62,10 +68,10 @@ def recording(signal):
 
 
 def test_checked_conversion():
-    with pytest.raises(worker.Failure):
-        worker.validate_mp3(b"ID3invalid")
+    with pytest.raises(RecordingFailure):
+        glaslab.validate_audio(b"ID3invalid")
     data = recording(b"\x00\x40\x00\xc0" * 1200)
-    saved, ms = worker.validate_mp3(data)
+    saved, ms = glaslab.validate_audio(data)
     assert saved == data and 100 <= ms < 200
 
 
@@ -93,18 +99,36 @@ def test_glaslab_contract(monkeypatch, status, permanent, delay):
         )
 
     monkeypatch.delenv("GLASLAB_URL", raising=False)
-    monkeypatch.setattr(worker.httpx, "stream", response)
-    with pytest.raises(worker.Failure) as exc:
-        worker.synthesize(
+    monkeypatch.setattr(glaslab.httpx, "stream", response)
+    with pytest.raises(RecordingFailure) as exc:
+        glaslab.synthesize(
             dict(
-                model_revision=audio.MODEL_REVISION,
+                model_revision=glaslab.MODEL_REVISION,
                 voice_id="niki",
                 speed=1,
                 spoken_text="Успех!",
             )
         )
     assert (exc.value.permanent, exc.value.delay) == (permanent, delay)
+    assert exc.value.shared_backoff == (status == 429)
     assert exc.value.code == ("invalid_audio" if status == 200 else f"glaslab_{status}")
+
+
+@pytest.mark.parametrize("scheduled", [True, False])
+def test_sample_retry_budget(monkeypatch, scheduled):
+    attempts = []
+    pauses = []
+
+    def fetch(path):
+        attempts.append(path)
+        raise glaslab.response_failure(503, "10")
+
+    monkeypatch.setattr(glaslab, "fetch_mp3", fetch)
+    monkeypatch.setattr(glaslab.time, "sleep", pauses.append)
+    with pytest.raises(RecordingFailure, match="glaslab_503"):
+        glaslab.sample_audio("lora", scheduled=scheduled)
+    assert attempts == ["/v1/voices/lora/sample"] * (1 if scheduled else 4)
+    assert pauses == ([] if scheduled else [10, 10, 30])
 
 
 @pytest.fixture
@@ -151,7 +175,7 @@ def queue(monkeypatch, tmp_path):
                 text("""insert into events(group_id,created_by,title,target_count,source_mode,voice_id,model_revision,status)
                 select group_id,user_id,'Празник',1,'manual','lora',:rev,'preparing'
                 from memberships where role='owner' returning id"""),
-                {"rev": audio.MODEL_REVISION},
+                {"rev": glaslab.MODEL_REVISION},
             )
             conn.exec_driver_sql("""
                 insert into fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
@@ -172,11 +196,12 @@ def queue(monkeypatch, tmp_path):
                     audio_maintenance,
                 ):
                     step.upgrade()
-            assert not audio.enqueue(conn, event)
+            assert not audio_queue.enqueue(conn, event)
             users = dict(
                 conn.execute(text("select role,user_id from memberships")).all()
             )
         app = FastAPI()
+        configure(app)
         app.include_router(audio.router)
         app.include_router(draws.router)
         app.include_router(events.router)
@@ -184,7 +209,7 @@ def queue(monkeypatch, tmp_path):
         def identity(request: Request):
             return {"id": users[request.headers["actor"]]}
 
-        app.dependency_overrides[core.current_user] = identity
+        app.dependency_overrides[current_user] = identity
         with TestClient(app, headers={"actor": "owner"}) as client:
             yield engine, event, client
     finally:
@@ -194,46 +219,177 @@ def queue(monkeypatch, tmp_path):
         engine.dispose()
 
 
+def test_worker_leaves_unknown_revisions_for_a_compatible_worker(queue):
+    engine, event, _ = queue
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE events SET model_revision='newer-format' WHERE id=:e"),
+            {"e": event},
+        )
+        assert recordings.claim(conn) is None
+        assert conn.execute(text("SELECT status,attempts FROM jobs")).one() == (
+            "queued",
+            0,
+        )
+        conn.execute(
+            text("UPDATE events SET model_revision=:rev WHERE id=:e"),
+            {"e": event, "rev": glaslab.MODEL_REVISION},
+        )
+        assert recordings.claim(conn)["event_id"] == event
+
+
+def test_prepare_and_reopen_keep_the_existing_recording_revision(queue, monkeypatch):
+    engine, event, client = queue
+    current = Mock(
+        MODEL_REVISION="another-v2",
+        EXTENSION=".ogg",
+        MEDIA_TYPE="audio/ogg",
+        BACKOFF_KEY="another-backoff",
+    )
+    monkeypatch.setattr(formats, "registry", formats.RecordingFormats(current, glaslab))
+    with engine.begin() as conn:
+        version = conn.scalar(
+            text("""UPDATE events SET status='collecting',
+            ends_at=now()+interval '1 day' RETURNING version""")
+        )
+        first = audio_queue.versions(conn, event)[0]
+    prepared = client.post(
+        f"/events/{event}/prepare", json={"expected_version": version}
+    )
+    assert prepared.status_code == 202, prepared.text
+    added = client.post(f"/events/{event}/fortunes", json={"display_text": "Празник!"})
+    assert added.status_code == 201, added.text
+    with engine.connect() as conn:
+        rows = audio_queue.versions(conn, event)
+        assert len(rows) == 2 and first["asset_id"] in {row["asset_id"] for row in rows}
+        assert all(
+            row["model_revision"] == "glaslab-v1" and formats.matches_fingerprint(row)
+            for row in rows
+        )
+    current.fingerprint.assert_not_called()
+
+
+def test_two_revisions_share_a_queue_and_retain_ready_audio(queue, monkeypatch):
+    engine, original, client = queue
+    current = Mock(
+        MODEL_REVISION="another-v2",
+        EXTENSION=".ogg",
+        MEDIA_TYPE="audio/ogg",
+        BACKOFF_KEY="another-backoff",
+    )
+    current.fingerprint.return_value = "e" * 64
+
+    def compatible(row):
+        # The draw projection must preserve the types and decimal precision
+        # that the adapter saw while recording, even through SQL JSON aggregates.
+        return (
+            row["fingerprint"] == "e" * 64
+            and isinstance(row["event_id"], UUID)
+            and isinstance(row["fortune_id"], UUID)
+            and str(row["speed"]) == str(row["melody"]) == "1.00"
+        )
+
+    current.matches_fingerprint.side_effect = compatible
+    current.synthesize.return_value = (b"new-format", 100)
+    previous = Mock(return_value=(b"earlier-format", 100))
+    monkeypatch.setattr(glaslab, "synthesize", previous)
+    monkeypatch.setattr(formats, "registry", formats.RecordingFormats(current, glaslab))
+    with engine.begin() as conn:
+        conn.exec_driver_sql("""
+            UPDATE events SET ends_at=now()+interval '1 day';
+            INSERT INTO groups(name,default_voice_id) VALUES('Втора','yavor');
+            INSERT INTO memberships(group_id,user_id,role)
+              SELECT g.id,m.user_id,m.role FROM groups g CROSS JOIN memberships m
+              WHERE g.name='Втора';
+        """)
+        new = conn.scalar(
+            text("""
+            INSERT INTO events(group_id,created_by,title,target_count,voice_id,model_revision,status,ends_at)
+            SELECT g.id,m.user_id,g.name,1,'yavor','unprepared','collecting',now()+interval '1 day'
+            FROM groups g JOIN memberships m ON g.id=m.group_id WHERE g.name='Втора' AND m.role='owner'
+            RETURNING id
+        """)
+        )
+    added = client.post(f"/events/{new}/fortunes", json={"display_text": "Празник!"})
+    assert added.status_code == 201, added.text
+    with engine.begin() as conn:
+        recordings.pause_provider(conn, glaslab.BACKOFF_KEY, 60)
+        conn.exec_driver_sql("UPDATE jobs SET run_after=now()-interval '16 minutes'")
+    assert worker.queue_metrics()["overdue_seconds"] >= 960
+    assert worker.once() and not worker.once()
+    assert worker.queue_metrics()["overdue_seconds"] == 0
+    previous.assert_not_called()
+    current.synthesize.assert_called_once()
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DELETE FROM worker_leases WHERE task='glaslab-backoff'")
+    assert worker.once() and not worker.once()
+    previous.assert_called_once()
+    current.synthesize.assert_called_once()
+    assert previous.call_args.args[0]["event_id"] == original
+    assert current.synthesize.call_args.args[0]["event_id"] == new
+
+    with engine.begin() as conn:
+        conn.exec_driver_sql("UPDATE voices SET active=false WHERE id='lora'")
+        assert audio_queue.ready(conn, original) and audio_queue.ready(conn, new)
+        version = conn.scalar(
+            text("SELECT version FROM events WHERE id=:e"), {"e": original}
+        )
+    published = client.post(
+        f"/events/{original}/publish", json={"expected_version": version}
+    )
+    assert published.status_code == 200, published.text
+    for event, expected, mime in (
+        (original, b"earlier-format", "audio/mpeg"),
+        (new, b"new-format", "audio/ogg"),
+    ):
+        assert client.get(f"/events/{event}/me").json()["remaining"] == 1
+        result = client.post(f"/events/{event}/draw", json={})
+        assert result.status_code == 201, result.text
+        audio = client.get(result.json()["audio_url"].removeprefix("/api/v1"))
+        assert audio.headers["Content-Type"] == mime and audio.content == expected
+
+
 def test_workers_and_crash(queue):
     engine, event, client = queue
     with Session(engine) as first, first.begin():
-        stale = worker.claim(first)
+        stale = recordings.claim(first)
         with Session(engine) as second, second.begin():
-            assert worker.claim(second) is None
+            assert recordings.claim(second) is None
     with engine.begin() as conn:
         conn.exec_driver_sql("update jobs set lease_until=now()-interval '1 second'")
-        current = worker.claim(conn)
+        current = recordings.claim(conn)
         assert current["attempts"] == 1 and current["token"] != stale["token"]
-        assert not worker.finish(conn, stale, "old.mp3", 100)
-        worker.finish(conn, current, error=worker.Failure("glaslab_429", delay=40))
+        assert not recordings.finish(conn, stale, "old.mp3", 100)
+        recordings.finish(conn, current, error=glaslab.response_failure(429, "40"))
         assert conn.scalar(
             text("select run_after>now()+interval '39 seconds' from jobs")
         )
         conn.exec_driver_sql("update jobs set run_after=now()")
-        assert worker.claim(conn) is None
+        assert recordings.claim(conn) is None
         conn.exec_driver_sql(
             "update worker_leases set expires_at=now() where task='glaslab-backoff'"
         )
-        job = worker.claim(conn)
-        worker.finish(conn, job, error=worker.Failure("glaslab_401", True))
+        job = recordings.claim(conn)
+        recordings.finish(conn, job, error=glaslab.response_failure(401))
         assert conn.scalar(text("select status from jobs")) == "failed"
     path = f"/events/{event}/fortunes/{job['fortune_id']}/retry"
-    assert client.post(path, json={}, headers={"actor": "member"}).status_code == 202
+    response = client.post(path, json={}, headers={"actor": "member"})
+    assert response.status_code == 202 and response.json() == {"status": "queued"}
     assert client.post(path, json={}).status_code == 409
     with engine.begin() as conn:
-        old = worker.claim(conn)
-        audio.invalidate(conn, event)
+        old = recordings.claim(conn)
+        audio_queue.invalidate(conn, event)
         conn.exec_driver_sql("update events set voice_id='yavor'")
-        assert not audio.enqueue(conn, event)
-        new = worker.claim(conn)
+        assert not audio_queue.enqueue(conn, event)
+        new = recordings.claim(conn)
         assert old["fingerprint"] != new["fingerprint"]
         conn.exec_driver_sql(
             "update fortunes set spoken_text='Усмивки!', content_version=content_version+1"
         )
-        assert not worker.finish(conn, new, "stale.mp3", 100)
-        assert not audio.ready(conn, event)
-        assert not audio.enqueue(conn, event)
-        assert worker.claim(conn)["fingerprint"] != new["fingerprint"]
+        assert not recordings.finish(conn, new, "stale.mp3", 100)
+        assert not audio_queue.ready(conn, event)
+        assert not audio_queue.enqueue(conn, event)
+        assert recordings.claim(conn)["fingerprint"] != new["fingerprint"]
 
 
 @pytest.mark.parametrize(
@@ -253,9 +409,9 @@ def test_playback_and_recovery(queue, monkeypatch, real):
     engine, event, client = queue
     if not real:
         monkeypatch.setattr(
-            worker,
+            glaslab,
             "synthesize",
-            lambda row: worker.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
+            lambda row: glaslab.validate_audio(recording(b"\x00\x40\x00\xc0" * 1200)),
         )
     with engine.begin() as conn:
         conn.exec_driver_sql(
@@ -277,7 +433,7 @@ def test_playback_and_recovery(queue, monkeypatch, real):
         (b"ID3", b"\xff")
     )
     with engine.begin() as conn:
-        assert audio.enqueue(conn, event)
+        assert audio_queue.enqueue(conn, event)
     published = client.post(
         f"/events/{event}/publish",
         json={"expected_version": detail["version"], "mode": "now"},
@@ -342,9 +498,9 @@ def test_six_samples(queue):
 def test_purge_after_automatic_close(queue, monkeypatch):
     engine, event, client = queue
     monkeypatch.setattr(
-        worker,
+        glaslab,
         "synthesize",
-        lambda row: worker.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
+        lambda row: glaslab.validate_audio(recording(b"\x00\x40\x00\xc0" * 1200)),
     )
     assert worker.once()
     archive = f"/events/{event}/archive"
@@ -404,9 +560,9 @@ def test_purge_after_automatic_close(queue, monkeypatch):
 def test_manual_close_immediately_removes_recordings(queue, monkeypatch):
     engine, event, client = queue
     monkeypatch.setattr(
-        worker,
+        glaslab,
         "synthesize",
-        lambda row: worker.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
+        lambda row: glaslab.validate_audio(recording(b"\x00\x40\x00\xc0" * 1200)),
     )
     assert worker.once()
     with engine.begin() as conn:
@@ -431,18 +587,126 @@ def test_manual_close_immediately_removes_recordings(queue, monkeypatch):
     assert client.get(f"/events/{event}/archive").json()[0]["display_text"] == "Радост!"
 
 
+@pytest.mark.parametrize("mode", ["text_only", "required"])
+def test_preparation_counts_actual_pieces_when_empty(mode):
+    with household(events.router, audio.router) as (clients, _):
+        host = clients["maria"]
+        group = host.post(
+            "/groups", json={"name": "Проверка", "audio_mode": mode}
+        ).json()
+        path = "/events/" + group["event_id"]
+
+        def pieces(count):
+            with core.engine.connect() as conn:
+                revision = conn.scalar(
+                    text("SELECT model_revision FROM events WHERE id=:e"),
+                    {"e": group["event_id"]},
+                )
+            assert revision == (
+                formats.registry.current.MODEL_REVISION
+                if count and mode == "required"
+                else "unprepared"
+            )
+            preparation = host.get(path + "/preparation").json()
+            assert preparation["total"] == len(preparation["items"]) == count
+            return preparation["items"]
+
+        pieces(0)
+        assert (
+            host.post(path + "/fortunes", json={"display_text": "Празник!"}).status_code
+            == 201
+        )
+        piece = pieces(1)[0]
+        assert host.delete(
+            path + "/fortunes/" + piece["fortune_id"], headers={"If-Match": "1"}
+        ).is_success
+        pieces(0)
+
+
+def test_append_after_collect_restores_ready_audio_and_requeues_cancelled_jobs(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("AUDIO_DIR", str(tmp_path))
+    monkeypatch.setenv("STORAGE_BACKEND", "local")
+    with household(events.router, audio.router) as (clients, _):
+        host = clients["maria"]
+        group = host.post(
+            "/groups", json={"name": "Проверка", "audio_mode": "required"}
+        ).json()
+        event = group["event_id"]
+        path = "/events/" + event
+
+        def append(phrase):
+            result = host.post(path + "/fortunes", json={"display_text": phrase})
+            assert result.status_code == 201, result.text
+            return result.json()["version"]
+
+        append("Радост!")
+        version = append("Празник!")
+        # Reproduce a legacy partially prepared event on the current schema.
+        store.put("ready.mp3", recording(b"\x00\x40\x00\xc0" * 1200))
+        with core.engine.begin() as conn:
+            conn.execute(
+                text("UPDATE events SET status='preparing',starts_at=NULL WHERE id=:e"),
+                {"e": event},
+            )
+            ready, pending = conn.scalars(
+                text("SELECT id FROM audio_assets WHERE event_id=:e ORDER BY id"),
+                {"e": event},
+            )
+            conn.execute(
+                text(
+                    "UPDATE audio_assets SET status='ready',object_key='ready.mp3',duration_ms=100 WHERE id=:a"
+                ),
+                {"a": ready},
+            )
+            conn.execute(
+                text("UPDATE jobs SET status='succeeded',attempts=1 WHERE asset_id=:a"),
+                {"a": ready},
+            )
+            conn.execute(
+                text("""UPDATE jobs SET status='running',attempts=2,lease_token=gen_random_uuid(),
+                     lease_until=now()+interval '2 minutes' WHERE asset_id=:a"""),
+                {"a": pending},
+            )
+        back = host.post(
+            path + "/collect", json={"expected_version": version, "confirm": True}
+        )
+        assert back.status_code == 200 and back.json()["status"] == "collecting"
+        append("И още един!")
+        with core.engine.connect() as conn:
+            rows = conn.execute(
+                text("""SELECT a.id,a.status,a.object_key,j.status AS job,j.attempts,
+                     j.lease_token,j.run_after<=now() AS due,a.obsolete_at
+                     FROM audio_assets a LEFT JOIN jobs j ON j.asset_id=a.id WHERE event_id=:e"""),
+                {"e": event},
+            ).all()
+        assert len(rows) == 3 and {ready, pending} <= {r.id for r in rows}
+        assert all(r.obsolete_at is None for r in rows)
+        for r in rows:
+            if r.id == ready:
+                assert (r.status, r.object_key, r.job) == (
+                    "ready",
+                    "ready.mp3",
+                    "succeeded",
+                )
+            else:
+                assert (r.status, r.job, r.attempts) == ("pending", "queued", 0)
+                assert r.due and r.lease_token is None
+
+
 def test_live_append_preserves_recordings_and_lease(queue, monkeypatch):
     engine, event, client = queue
 
     def synth(row):
-        return worker.validate_mp3(
+        return glaslab.validate_audio(
             recording(
                 b"\x00\x40\x00\xc0"
                 * (1200 if row["spoken_text"] == "Радост!" else 2400)
             )
         )
 
-    monkeypatch.setattr(worker, "synthesize", synth)
+    monkeypatch.setattr(glaslab, "synthesize", synth)
     assert worker.once()
     with engine.begin() as conn:
         conn.exec_driver_sql(
@@ -467,11 +731,11 @@ def test_live_append_preserves_recordings_and_lease(queue, monkeypatch):
 
     append("Успех!")
     with engine.begin() as conn:
-        claimed = worker.claim(conn)
+        claimed = recordings.claim(conn)
         assert claimed["spoken_text"] == "Успех!"
     append("Пътуване!")
     with engine.begin() as conn:
-        audio.enqueue_new(conn, event)
+        audio_queue.enqueue_new(conn, event)
         assert conn.scalar(text("select count(*) from jobs")) == 3
         assert (
             conn.scalar(text("select lease_token from jobs where status='running'"))
@@ -506,7 +770,7 @@ def test_live_append_preserves_recordings_and_lease(queue, monkeypatch):
     data, ms = synth(claimed)
     store.put("second.mp3", data)
     with engine.begin() as conn:
-        assert worker.finish(conn, claimed, "second.mp3", ms)
+        assert recordings.finish(conn, claimed, "second.mp3", ms)
     result = client.post(draw_path, json=request)
     assert result.status_code == 201
     second = result.json()["draw_id"]
@@ -526,9 +790,9 @@ def test_live_append_preserves_recordings_and_lease(queue, monkeypatch):
 def test_scheduled_append_does_not_open_event(queue, monkeypatch):
     engine, event, client = queue
     monkeypatch.setattr(
-        worker,
+        glaslab,
         "synthesize",
-        lambda row: worker.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200)),
+        lambda row: glaslab.validate_audio(recording(b"\x00\x40\x00\xc0" * 1200)),
     )
     assert worker.once()
     with engine.begin() as conn:
@@ -550,7 +814,7 @@ def test_catalog_is_atomic_and_retains_historical_voices(queue, monkeypatch):
     engine, _, _ = queue
     rows = [dict(id="new_voice", name="Искра", language="bg")]
     monkeypatch.setattr(
-        worker.httpx,
+        glaslab.httpx,
         "get",
         lambda *a, **k: httpx.Response(
             200, json=rows, request=httpx.Request("GET", "https://example.test")
@@ -558,7 +822,7 @@ def test_catalog_is_atomic_and_retains_historical_voices(queue, monkeypatch):
     )
     assert worker.sync_voices() == 1
     rows[0]["id"] = "../broken"
-    with pytest.raises(worker.Failure):
+    with pytest.raises(RecordingFailure):
         worker.sync_voices()
     with engine.connect() as conn:
         assert conn.scalars(text("select label from voices where active")).all() == [
@@ -569,7 +833,7 @@ def test_catalog_is_atomic_and_retains_historical_voices(queue, monkeypatch):
 
 
 def test_retention_reactivation_retry_and_leases(queue, monkeypatch):
-    import housekeeping as maintenance
+    from data.jobs import maintenance
 
     engine, event, _ = queue
     monkeypatch.setattr(maintenance, "engine", engine)
@@ -583,11 +847,11 @@ def test_retention_reactivation_retry_and_leases(queue, monkeypatch):
             "update audio_assets set obsolete_at=now()-interval '73 hours'"
         )
         store.put("old.mp3", b"old")
-        assert audio.enqueue(conn, event)
+        assert audio_queue.enqueue(conn, event)
     maintenance.prune()
     assert store.size("old.mp3") == 3
     with engine.begin() as conn:
-        audio.invalidate(conn, event)
+        audio_queue.invalidate(conn, event)
         assert not conn.scalar(
             text("select obsolete_at<now()-interval '72 hours' from audio_assets")
         )
@@ -605,7 +869,7 @@ def test_retention_reactivation_retry_and_leases(queue, monkeypatch):
     assert maintenance.report()["retired_objects"] == 1
     with engine.begin() as conn:
         conn.exec_driver_sql("update retired_objects set retry_after=now()")
-        assert not audio.enqueue(conn, event)
+        assert not audio_queue.enqueue(conn, event)
     maintenance.prune()
     maintenance.prune()
     assert maintenance.report()["retired_objects"] == 0
@@ -619,10 +883,11 @@ def test_cron_is_private(monkeypatch):
 
     token = uuid4().hex
     monkeypatch.setenv("CRON_SECRET", token)
-    monkeypatch.setattr(main.housekeeping, "queue_metrics", lambda: {})
-    monkeypatch.setattr(main.housekeeping, "daily", lambda: {"failed": []})
-    monkeypatch.setattr(main.audio_lifecycle, "expire_recordings", lambda: 1)
-    with TestClient(main.app) as client:
+    monkeypatch.setattr(housekeeping, "queue_metrics", lambda: {})
+    app = main.create_app()
+    app.state.daily = lambda: {"failed": []}
+    monkeypatch.setattr(worker, "expire_recordings", lambda: 1)
+    with TestClient(app) as client:
         for suffix in ["", "/audio-summer", "/audio-winter"]:
             path = "/api/v1/maintenance" + suffix
             for header in ["", "Bearer bogus", "Basic " + token]:
@@ -639,7 +904,7 @@ def test_cron_is_private(monkeypatch):
 
 
 def test_partial_storage_failure_retries_only_unconfirmed_keys(queue, monkeypatch):
-    from audio_lifecycle import flush_retired
+    from data.audio.lifecycle import flush_retired
 
     engine, _, _ = queue
     with engine.begin() as conn:
@@ -665,15 +930,15 @@ def test_archived_work_is_paused_before_claim_and_finish(queue):
     engine, _, _ = queue
     with engine.begin() as conn:
         conn.exec_driver_sql("update groups set archived_at=now()")
-        assert worker.claim(conn) is None
+        assert recordings.claim(conn) is None
         conn.exec_driver_sql("update groups set archived_at=null")
-        job = worker.claim(conn)
+        job = recordings.claim(conn)
         conn.exec_driver_sql("update groups set archived_at=now()")
-        assert not worker.finish(conn, job, "stale.mp3", 100)
+        assert not recordings.finish(conn, job, "stale.mp3", 100)
         assert not conn.scalar(text("select object_key from audio_assets"))
         conn.exec_driver_sql("update groups set archived_at=null")
         conn.exec_driver_sql("update jobs set lease_until=now()-interval '1 second'")
-        assert worker.claim(conn)["token"] != job["token"]
+        assert recordings.claim(conn)["token"] != job["token"]
 
 
 def test_scheduled_audio_is_private(monkeypatch):
@@ -704,10 +969,10 @@ def test_scheduled_retry_without_an_open_browser(queue, monkeypatch):
     def synth(row):
         calls.append(row["asset_id"])
         if len(calls) == 1:
-            raise worker.Failure("glaslab_429", delay=40)
+            raise glaslab.response_failure(429, "40")
         return b"mp3", 60
 
-    monkeypatch.setattr(worker, "synthesize", synth)
+    monkeypatch.setattr(glaslab, "synthesize", synth)
     with housekeeping.lease("audio-tick"):
         assert housekeeping.audio_tick()["busy"]
     first = housekeeping.audio_tick()
@@ -800,7 +1065,7 @@ def test_bulk_enqueue_200_portions_has_bounded_queries(queue):
         """)
         sql_event.listen(conn, "before_cursor_execute", count)
         try:
-            assert not audio.enqueue(conn, event)
+            assert not audio_queue.enqueue(conn, event)
         finally:
             sql_event.remove(conn, "before_cursor_execute", count)
         assert len(statements) <= 9
@@ -830,7 +1095,7 @@ def test_bulk_enqueue_200_portions_has_bounded_queries(queue):
     ],
 )
 def test_automatic_reading(original, expected):
-    from speech_text import prepare_speech
+    from domain.speech_text import prepare_speech
 
     assert prepare_speech(original) == expected
 
@@ -850,11 +1115,11 @@ def test_automatic_reading_in_background_preserves_display_and_old_assets(
             ),
             {"text": original},
         )
-        assert not audio.enqueue(conn, event)
-        current = audio.versions(conn, event)[0]
+        assert not audio_queue.enqueue(conn, event)
+        current = audio_queue.versions(conn, event)[0]
         old_key = original_fingerprint(current)
-        assert current.fingerprint != old_key
-        assert current.fingerprint == original_fingerprint(
+        assert current["fingerprint"] != old_key
+        assert current["fingerprint"] == original_fingerprint(
             {**current, "spoken_text": prepared}
         )
 
@@ -865,11 +1130,11 @@ def test_automatic_reading_in_background_preserves_display_and_old_assets(
         sent.append(payload["text"])
         return b"mp3", 100
 
-    monkeypatch.setattr(worker, "fetch_mp3", capture)
+    monkeypatch.setattr(glaslab, "fetch_mp3", capture)
     assert worker.once()
     assert sent == [prepared]
     with engine.begin() as conn:
-        assert audio.ready(conn, event)
+        assert audio_queue.ready(conn, event)
         assert conn.execute(
             text("SELECT display_text,spoken_text FROM fortunes")
         ).one() == (original, None)
@@ -877,8 +1142,8 @@ def test_automatic_reading_in_background_preserves_display_and_old_assets(
             text("UPDATE audio_assets SET fingerprint=:fp WHERE status='ready'"),
             {"fp": old_key},
         )
-        assert audio.ready(conn, event)
-        audio.reset(conn, current.asset_id)
+        assert audio_queue.ready(conn, event)
+        audio_queue.reset(conn, current["asset_id"])
     assert worker.once()
     assert sent == [prepared, original]
 
@@ -922,21 +1187,21 @@ def test_real_catalog_audio(monkeypatch, tmp_path):
     first = worker.prewarm(1)
     assert first["generated"] + first["reused"] == 6
     monkeypatch.setattr(
-        worker, "synthesize", lambda _: pytest.fail("unexpected synthesis")
+        glaslab, "synthesize", lambda _: pytest.fail("unexpected synthesis")
     )
     assert worker.prewarm(1) == dict(generated=0, reused=6)
 
 
 def test_catalog_cache_is_shared_but_permissions_are_not(queue, monkeypatch):
     engine, event, client = queue
-    mp3 = worker.validate_mp3(recording(b"\x00\x40\x00\xc0" * 1200))
+    mp3 = glaslab.validate_audio(recording(b"\x00\x40\x00\xc0" * 1200))
     calls = []
 
     def synth(row):
         calls.append(row)
         return mp3
 
-    monkeypatch.setattr(worker, "synthesize", synth)
+    monkeypatch.setattr(glaslab, "synthesize", synth)
     with engine.begin() as conn:
         conn.exec_driver_sql("""
             DELETE FROM fortunes;
@@ -958,10 +1223,10 @@ def test_catalog_cache_is_shared_but_permissions_are_not(queue, monkeypatch):
             conn.scalar(text("select id from fortunes where event_id=:e"), dict(e=e))
             for e in (event, other)
         ]
-        assert not audio.enqueue(conn, event)
+        assert not audio_queue.enqueue(conn, event)
     assert worker.once()
     with engine.begin() as conn:
-        audio.enqueue_new(conn, other, b)
+        audio_queue.enqueue_new(conn, other, b)
     assert worker.once()
     assert not worker.once()
     assert len(calls) == 1
@@ -973,7 +1238,7 @@ def test_catalog_cache_is_shared_but_permissions_are_not(queue, monkeypatch):
         ).all()
         assert len(set(refs)) == 2
         assert {store.media_key(ref) for ref in refs} == {key}
-        assert audio.ready(conn, event) and audio.ready(conn, other)
+        assert audio_queue.ready(conn, event) and audio_queue.ready(conn, other)
     guest = {"actor": "member"}
     preview = f"/events/{event}/fortunes/{a}/preview"
     assert client.get(preview).content == mp3[0]
@@ -1017,7 +1282,7 @@ def test_catalog_version_and_busy_lease(queue, monkeypatch):
         builtin_id=uuid4(),
         spoken_text="Радост!",
         voice_id="lora",
-        model_revision=audio.MODEL_REVISION,
+        model_revision=glaslab.MODEL_REVISION,
         speed=1,
         melody=1,
     )
@@ -1026,10 +1291,11 @@ def test_catalog_version_and_busy_lease(queue, monkeypatch):
         ("builtin_id", uuid4()),
         ("spoken_text", "Успех!"),
         ("voice_id", "ivo"),
-        ("model_revision", "future"),
         ("speed", 1.01),
     ):
         assert worker.catalog_key({**row, field: value}) != key
+    with pytest.raises(RecordingFailure, match="model_mismatch"):
+        worker.catalog_key({**row, "model_revision": "future"})
     with engine.begin() as conn:
         conn.execute(
             text(
@@ -1038,9 +1304,9 @@ def test_catalog_version_and_busy_lease(queue, monkeypatch):
             dict(t=key),
         )
     monkeypatch.setattr(
-        worker, "synthesize", lambda _: pytest.fail("duplicate synthesis")
+        glaslab, "synthesize", lambda _: pytest.fail("duplicate synthesis")
     )
-    with pytest.raises(worker.Failure, match="catalog_busy"):
+    with pytest.raises(RecordingFailure, match="catalog_busy"):
         worker.catalog_recording(row)
 
 
@@ -1051,14 +1317,12 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
     """Use a private copy of the complete catalog. No network or demo writes."""
     from shutil import copyfile
 
-    from test_groups import household
-
     assert core.local and core.engine.url.database.startswith("fb_qa_")
     for path in Path(os.environ["QA_CATALOG_DIR"]).glob("catalog-*.mp3"):
         copyfile(path, tmp_path / path.name)
     monkeypatch.setenv("AUDIO_DIR", str(tmp_path))
     monkeypatch.setattr(
-        worker, "synthesize", lambda _: pytest.fail("Unexpected synthesis")
+        glaslab, "synthesize", lambda _: pytest.fail("Unexpected synthesis")
     )
     readers = ["lora", "yavor"]
     assert worker.prewarm(20, readers) == dict(generated=0, reused=40)
@@ -1093,7 +1357,7 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
                         builtin_id=item["id"],
                         spoken_text=readings[item["id"]],
                         voice_id=voice,
-                        model_revision=audio.MODEL_REVISION,
+                        model_revision=glaslab.MODEL_REVISION,
                         speed=1,
                         melody=1,
                     )
@@ -1113,7 +1377,7 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
                 assert result.status_code == 201
                 response = host.get(result.json()["audio_url"].removeprefix("/api/v1"))
                 assert response.status_code == 200
-                worker.validate_mp3(response.content)
+                glaslab.validate_audio(response.content)
                 assert (
                     response.content
                     == expected.pop(result.json()["display_text"]).read_bytes()
@@ -1121,3 +1385,119 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
                 received.add(response.content)
             assert not expected
     assert len(received) == 40
+
+
+@pytest.mark.parametrize("cached", [True, False])
+def test_paused_provider_reuses_catalog_and_preserves_attempts(
+    queue, monkeypatch, cached
+):
+    engine, event, _ = queue
+    mp3 = glaslab.validate_audio(recording(b"\x00\x40\x00\xc0" * 1200))
+    with engine.begin() as conn:
+        conn.exec_driver_sql("""
+            DELETE FROM fortunes;
+            INSERT INTO builtin_fortunes(display_text,spoken_text,normalized_key)
+              VALUES ('Радост!', 'Радост!',repeat('a',64));
+            INSERT INTO fortunes(event_id,group_id,builtin_id,display_text,spoken_text,normalized_key)
+              SELECT e.id,e.group_id,b.id,b.display_text,b.spoken_text,b.normalized_key
+              FROM events e CROSS JOIN builtin_fortunes b;
+        """)
+        builtin_id = conn.scalar(text("select id from builtin_fortunes"))
+        assert not audio_queue.enqueue(conn, event)
+        recordings.pause_provider(conn, glaslab.BACKOFF_KEY, 60)
+    key = worker.catalog_key(
+        dict(
+            builtin_id=builtin_id,
+            spoken_text="Радост!",
+            voice_id="lora",
+            model_revision=glaslab.MODEL_REVISION,
+            speed=1,
+            melody=1,
+        )
+    )
+    if cached:
+        store.put(key, mp3[0])
+    synth = Mock(return_value=mp3)
+    monkeypatch.setattr(glaslab, "synthesize", synth)
+    assert worker.once() and not worker.once()
+    synth.assert_not_called()
+    with engine.begin() as conn:
+        assert audio_queue.ready(conn, event) is cached
+        if not cached:
+            assert conn.execute(
+                text("SELECT status,attempts,run_after>now() FROM jobs")
+            ).one() == ("queued", 0, True)
+            conn.exec_driver_sql(
+                "DELETE FROM worker_leases WHERE task='glaslab-backoff'; UPDATE jobs SET run_after=now()"
+            )
+    if not cached:
+        assert worker.once()
+        synth.assert_called_once()
+
+
+def test_pause_restores_exact_budget_on_reclaimed_last_lease(queue):
+    engine, _, _ = queue
+    with engine.begin() as conn:
+        assert recordings.claim(conn)
+        conn.exec_driver_sql(
+            "UPDATE jobs SET attempts=max_attempts,lease_until=now()-interval '1 second'"
+        )
+        job = recordings.claim(conn)
+        assert job["attempts"] == job["max_attempts"]
+        recordings.finish(
+            conn, job, error=RecordingFailure("provider_paused", delay=40)
+        )
+        assert conn.execute(
+            text("SELECT status,attempts=max_attempts,run_after>now() FROM jobs")
+        ).one() == ("queued", True, True)
+
+
+@pytest.mark.parametrize("scheduled", [True, False])
+def test_first_sample_429_pauses_voice_and_private_requests(
+    queue, monkeypatch, scheduled
+):
+    engine, _, _ = queue
+    fetch = Mock(side_effect=glaslab.response_failure(429, "40"))
+    voices = Mock()
+    monkeypatch.setattr(glaslab, "fetch_mp3", fetch)
+    monkeypatch.setattr(glaslab, "fetch_voices", voices)
+    monkeypatch.setattr(
+        glaslab.time, "sleep", lambda _: pytest.fail("unexpected local retry")
+    )
+    with pytest.raises(RecordingFailure, match="glaslab_429"):
+        worker.samples(scheduled=scheduled)
+    with pytest.raises(RecordingFailure, match="provider_paused"):
+        worker.samples(scheduled=scheduled)
+    with pytest.raises(RecordingFailure, match="provider_paused"):
+        worker.sync_voices()
+    fetch.assert_called_once()
+    voices.assert_not_called()
+    with engine.begin() as conn:
+        assert recordings.claim(conn) is None
+        assert conn.scalar(text("select attempts from jobs")) == 0
+
+
+@pytest.mark.parametrize("lost", ["occasion", "lease"])
+def test_quota_survives_cancellation_during_synthesis(queue, monkeypatch, lost):
+    engine, _, _ = queue
+
+    def synthesize(row):
+        with engine.begin() as conn:
+            if lost == "occasion":
+                conn.exec_driver_sql(
+                    "UPDATE events SET status='closed',closed_at=now()"
+                )
+            else:
+                conn.exec_driver_sql(
+                    "UPDATE jobs SET lease_until=now()-interval '1 second'"
+                )
+        raise glaslab.response_failure(429, "60")
+
+    monkeypatch.setattr(glaslab, "synthesize", synthesize)
+    assert worker.once()
+    with engine.begin() as conn:
+        assert recordings.provider_delay(conn, glaslab.BACKOFF_KEY) > 0
+        assert conn.scalar(text("SELECT status FROM jobs")) == (
+            None if lost == "occasion" else "running"
+        )
+        assert recordings.claim(conn) is None

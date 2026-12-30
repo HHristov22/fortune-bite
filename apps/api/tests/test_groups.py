@@ -13,10 +13,19 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-import core
-import draws
-import groups
-from inbox_stream import inbox_events, subscribe
+from bootstrap import configure
+from config.settings import local
+from data.audio import formats, queue
+from data.database import runtime
+from data.inbox_stream import subscribe
+from domain.policies.invitations import (
+    INVITATION_ATTEMPTS,
+    INVITATION_HOURS,
+    INVITATION_WINDOW_SECONDS,
+)
+from presentation.dependencies import current_user
+from presentation.inbox import inbox_events
+from presentation.routers import draws, groups
 
 
 def race(*calls):
@@ -32,9 +41,9 @@ def race(*calls):
 
 @contextmanager
 def household(*routers):
-    assert core.local
+    assert local
     identities = {}
-    with core.engine.begin() as conn:
+    with runtime.engine.begin() as conn:
         for actor in ["maria", "hristo", "yana", "outsider", "guest"]:
             name = (
                 "".join(choice(ascii_lowercase) for _ in range(3))
@@ -54,6 +63,7 @@ def household(*routers):
                 .one()
             )
     app = FastAPI()
+    configure(app)
     app.include_router(groups.router)
     for router in routers:
         app.include_router(router)
@@ -61,14 +71,14 @@ def household(*routers):
     def identity(request: Request):
         return identities[request.headers["actor"]]
 
-    app.dependency_overrides[core.current_user] = identity
+    app.dependency_overrides[current_user] = identity
     clients = {actor: TestClient(app, headers={"actor": actor}) for actor in identities}
     try:
         yield clients, identities
     finally:
         for client in clients.values():
             client.close()
-        with core.engine.begin() as conn:
+        with runtime.engine.begin() as conn:
             users = [row["id"] for row in identities.values()]
             gids = (
                 conn.execute(
@@ -126,7 +136,7 @@ def test_retired_group_fields_and_access_audit(family):
     renamed = host.patch(path, json={"name": "Тест 2"}).json()
     assert renamed["name"] == "Тест 2" and renamed["kind"] == group["kind"]
     assert clients["yana"].post("/groups/join", json={"code": group["code"]}).is_success
-    with core.engine.connect() as conn:
+    with runtime.engine.connect() as conn:
         assert sorted(
             conn.scalars(
                 text("SELECT action FROM audit_log WHERE group_id=:g"),
@@ -197,18 +207,18 @@ def test_code_limits_and_invite_race(family):
     assert join(member, code["code"]).status_code == 200
     guest = clients["guest"]
     assert join(guest, code["code"]).status_code == 200
-    with core.engine.connect() as conn:
+    with runtime.engine.connect() as conn:
         assert conn.execute(
             text(
-                """select uses,max_uses,expires_at-created_at=interval '24 hours' from invites where id=:id"""
+                """select uses,max_uses,expires_at-created_at=:hours*interval '1 hour' from invites where id=:id"""
             ),
-            {"id": code["id"]},
+            {"id": code["id"], "hours": INVITATION_HOURS},
         ).one() == (2, None, True)
     assert guest.delete(path + "/membership").is_success
     assert owner.delete(path + "/codes/" + code["id"]).status_code == 204
     assert join(member, code["code"]).status_code == 409
     expired = owner.post(path + "/codes", json={}).json()
-    with core.engine.begin() as conn:
+    with runtime.engine.begin() as conn:
         conn.execute(
             text("""UPDATE invites SET created_at=now()-interval '2 days',expires_at=now()-interval '1 day'
             WHERE id=:i"""),
@@ -260,7 +270,7 @@ def test_member_identity_visible_only_in_active_group(family):
 
 
 def test_named_voice_selection():
-    import audio
+    from presentation.routers import audio
 
     with household(audio.router) as (clients, _):
         host = clients["maria"]
@@ -339,7 +349,7 @@ def test_owner_can_permanently_delete_active_and_legacy_tables(family, archived)
     assert former.post("/groups/join", json={"code": group["code"]}).is_success
     assert former.delete(path + "/membership").is_success
     if archived:
-        with core.engine.begin() as conn:
+        with runtime.engine.begin() as conn:
             conn.execute(
                 text("UPDATE groups SET archived_at=now() WHERE id=:g"),
                 {"g": group["id"]},
@@ -361,7 +371,7 @@ def test_owner_can_permanently_delete_active_and_legacy_tables(family, archived)
     assert not owner.get("/groups/archived").json()
     for token in [code, group["code"]]:
         assert guest.post("/groups/join", json={"code": token}).status_code == 409
-    with core.engine.connect() as conn:
+    with runtime.engine.connect() as conn:
         for table in [
             "audit_log",
             "events",
@@ -386,11 +396,15 @@ def test_delete_preserves_only_received_text_and_retires_audio(family):
         e=group["event_id"],
         host=users["maria"]["id"],
         guest=users["guest"]["id"],
-        key=str(uuid4()),
+        key=f"{uuid4()}{formats.registry.current.EXTENSION}",
+        revision=formats.registry.current.MODEL_REVISION,
     )
-    with core.engine.begin() as conn:
+    with runtime.engine.begin() as conn:
         conn.execute(
-            text("UPDATE events SET status='open',starts_at=now() WHERE id=:e"), params
+            text(
+                "UPDATE events SET status='open',starts_at=now(),model_revision=:revision WHERE id=:e"
+            ),
+            params,
         )
         params["f"] = conn.scalar(
             text("""INSERT INTO fortunes(event_id,group_id,author_id,display_text,spoken_text,normalized_key)
@@ -401,9 +415,12 @@ def test_delete_preserves_only_received_text_and_retires_audio(family):
             text("INSERT INTO draws(event_id,user_id,fortune_id) VALUES(:e,:guest,:f)"),
             params,
         )
+        params["fingerprint"] = queue.fingerprint(
+            queue.versions(conn, params["e"], params["f"])[0]
+        )
         params["asset"] = conn.scalar(
             text("""INSERT INTO audio_assets(event_id,fortune_id,fingerprint,status,object_key,duration_ms)
-                    VALUES(:e,:f,:key,'ready',:key,100) RETURNING id"""),
+                    VALUES(:e,:f,:fingerprint,'ready',:key,100) RETURNING id"""),
             params,
         )
         conn.execute(
@@ -412,12 +429,13 @@ def test_delete_preserves_only_received_text_and_retires_audio(family):
     assert guest.get("/history").json()[0]["audio_url"]
     assert owner.delete("/groups/" + group["id"]).status_code == 204
     [memory] = guest.get("/history").json()
-    assert memory["title"] == group["name"]
+    # Membership is gone and the last title may postdate the recipient's access.
+    assert memory["title"] == memory["group_name"] == "Трапеза"
     assert memory["display_text"] == "Успех"
     assert memory["author_name"] == "Тест Потребител"
     assert not memory["accessible"] and memory["audio_url"] is None
     assert owner.get("/history").json() == []
-    with core.engine.begin() as conn:
+    with runtime.engine.begin() as conn:
         for table in ("draws", "fortunes", "audio_assets"):
             assert not conn.scalar(
                 text(f"SELECT 1 FROM {table} WHERE event_id=:e"), params
@@ -438,7 +456,7 @@ def test_draw_during_deletion_is_either_preserved_or_denied(family):
         "/groups", json={"name": "Среща", "audio_mode": "text_only"}
     ).json()
     assert guest.post("/groups/join", json={"code": group["code"]}).is_success
-    with core.engine.begin() as conn:
+    with runtime.engine.begin() as conn:
         params = dict(e=group["event_id"], host=users["maria"]["id"])
         conn.execute(
             text("UPDATE events SET status='open',starts_at=now() WHERE id=:e"), params
@@ -520,10 +538,10 @@ def test_active_group_counts_and_reentry(family, depart):
     params = dict(
         g=group["id"], host=users["maria"]["id"], participant=users["hristo"]["id"]
     )
-    with core.engine.begin() as conn:
+    with runtime.engine.begin() as conn:
         params["e"] = conn.scalar(
             text("""UPDATE events SET target_count=1,status='open',starts_at=now(),
-            ends_at=now()+interval '1 day',audio_mode='text_only' WHERE group_id=:g RETURNING id"""),
+            audio_mode='text_only' WHERE group_id=:g RETURNING id"""),
             params,
         )
         params["f"] = conn.scalar(
@@ -561,10 +579,9 @@ def test_active_group_counts_and_reentry(family, depart):
         outsider.post("/invitations/" + invitation["id"] + "/accept").status_code == 409
     )
     assert member.get(path).status_code == 404
-    with core.engine.begin() as conn:
-        conn.execute(text("UPDATE groups SET name='Нов кръг' WHERE id=:g"), params)
+    assert owner.patch(path, json={"name": "Нов кръг"}).is_success
     history = member.get("/history").json()
-    assert history[0]["group_name"] == "Трапеза"
+    assert history[0]["title"] == history[0]["group_name"] == "Трапеза"
     assert len(history) == 1 and history[0]["display_text"] == "Успех"
     assert not history[0]["accessible"] and history[0]["audio_url"] is None
     assert member.get(scoped).status_code == 404
@@ -573,10 +590,12 @@ def test_active_group_counts_and_reentry(family, depart):
     code = owner.post(path + "/codes", json={}).json()["code"]
     assert member.post("/groups/join", json={"code": code}).is_success
     assert member.get(path).json()["role"] == "member"
-    assert member.get("/history").json()[0]["group_name"] == "Нов кръг"
+    [visible] = member.get("/history").json()
+    assert visible["title"] == visible["group_name"] == "Нов кръг"
+    assert visible["accessible"]
     assert outsider.get("/invitations").json() == []
     assert sorted(r["draw_count"] for r in member.get(scoped).json()) == [0, 0, 1]
-    with core.engine.connect() as conn:
+    with runtime.engine.connect() as conn:
         assert not conn.scalar(
             text("SELECT count(*) FROM fortune_proposals WHERE event_id=:e"), params
         )
@@ -601,7 +620,7 @@ def test_role_label_depends_on_table_and_current_profile(family):
                 "owner": owner_label,
                 "member": member_label,
             }
-    with core.engine.begin() as conn:
+    with runtime.engine.begin() as conn:
         conn.execute(
             text("update users set gender='male' where id=:u"),
             {"u": users["maria"]["id"]},
@@ -620,20 +639,20 @@ def test_shared_invite_rate_limit_and_expiry(family):
     invitation = host.post(
         path + "/invitations", json={"username": users["hristo"]["username"]}
     ).json()
-    with core.engine.connect() as conn:
+    with runtime.engine.connect() as conn:
         assert conn.scalar(
             text(
-                """select expires_at-created_at=interval '24 hours' from personal_invites where id=:i"""
+                """select expires_at-created_at=:hours*interval '1 hour' from personal_invites where id=:i"""
             ),
-            {"i": invitation["id"]},
+            {"i": invitation["id"], "hours": INVITATION_HOURS},
         )
-    for _ in range(13):
+    for _ in range(INVITATION_ATTEMPTS - 2):
         assert host.post(path + "/codes").status_code == 201
     blocked = host.post(
         path + "/invitations", json={"username": users["yana"]["username"]}
     )
     assert blocked.status_code == 429
-    assert 0 < int(blocked.headers["retry-after"]) <= 60
+    assert 0 < int(blocked.headers["retry-after"]) <= INVITATION_WINDOW_SECONDS
     assert host.post(path + "/codes").status_code == 429
     assert clients["yana"].get("/invitations").json() == []
 
@@ -650,12 +669,12 @@ def test_realtime_hints_only_reach_recipient_after_commit(family):
 
     async def verify():
         async with subscribe(str(users["yana"]["id"])) as (hub, unrelated):
-            updates = inbox_events(str(recipient["id"]))
+            updates = inbox_events(str(recipient["id"]), subscribe)
             try:
                 assert "data: sync" in await asyncio.wait_for(anext(updates), 5)
                 assert not hub.closed
                 # No commit means no notification.
-                with core.engine.connect() as conn:
+                with runtime.engine.connect() as conn:
                     conn.execute(
                         text("select pg_notify('fortunebite_inbox',:u)"),
                         {"u": str(users["yana"]["id"])},

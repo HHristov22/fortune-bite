@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import Mock
 
-from username import UsernameUnavailable, normalize_name, reserve_username
+from domain.username import UsernameUnavailable, normalize_name, reserve_username
 
 NAMES = ("Христо", "Кирилов", "Христов")
 

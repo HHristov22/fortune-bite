@@ -55,6 +55,7 @@ test("moderated guest suggestions require approval, and open mode adds directly"
   await button(writer, "Изпрати за одобрение").click();
   expect((await proposal).postDataJSON()).toEqual({
     display_text: "Смях и слънце!",
+    expected_approval: true,
     expected_audio_mode: "text_only",
   });
   await expect(writer.getByText("Чакат одобрение · 1")).toBeVisible();
@@ -301,7 +302,9 @@ test("a guest can propose an exact catalog text and draw it only after approval"
   const text = catalogFortunes[2];
   await catalog.getByRole("checkbox", { name: text, exact: true }).check();
   await snap(guest, "propose-catalog");
+  const proposal = guest.waitForRequest("**/api/v1/events/*/fill-builtin");
   await submit.click();
+  expect((await proposal).postDataJSON().expected_approval).toBe(true);
   await expect(catalog).toHaveCount(0);
   await expect(guest.getByText("Чакат одобрение · 1")).toBeVisible();
   await expect(guest.getByText(text, { exact: true })).toBeVisible();
@@ -331,4 +334,62 @@ test("a guest can propose an exact catalog text and draw it only after approval"
   await popup.getByRole("button", { name: "Затвори", exact: true }).click();
   await expect(button(guest, "Нов късмет")).toHaveCount(0);
   await Promise.all([host.close(), guest.close()]);
+});
+
+test("a stale editor must acknowledge the newer writer mode and a filled tray has no date editor", async ({
+  page,
+}) => {
+  await account(page, ["Мария", "Петрова", "Николова"]);
+  await link(page, "Сложи трапеза").click();
+  await page.getByLabel("Име на трапезата").fill("Лятна вечер");
+  await page.getByLabel("Как да поднесем късметите?").selectOption("text_only");
+  await button(page, "Сложи трапеза").click();
+  await button(page, "Добави късмети").click();
+  await page.getByLabel("Текст на късмета").fill("Море и слънце!");
+  await button(page, "Добави късмет").click();
+  await expect(page.getByText("Добавени късмети · 1")).toBeVisible();
+  await link(page, "Управление").click();
+  await expect(page.getByText(/^До .* включително$/)).toBeVisible();
+  await expect(page.locator("[name=ends_on], [name=audio_mode]")).toHaveCount(
+    0,
+  );
+  await expect(button(page, "Запази настройките")).toHaveCount(0);
+  await button(page, "С моето одобрение").click();
+  const mode = page.getByLabel("Как да добавяме късмети?");
+  await expect(mode).toHaveValue("review");
+
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await button(other, "С моето одобрение").click();
+  await other.getByLabel("Как да добавяме късмети?").selectOption("all");
+  const updated = other.waitForResponse(
+    (r) => r.request().method() === "PUT" && r.url().endsWith("/writers"),
+  );
+  await button(other, "Запази избора").click();
+  const latest = await (await updated).json();
+  expect(latest.writer_mode).toBe("all");
+  await other.close();
+  await page.bringToFront();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Настройките се промениха" }),
+  ).toBeVisible({ timeout: 15000 });
+  await expect(mode).toHaveValue("all");
+  await expect(mode).toBeDisabled();
+  await expect(button(page, "Запази избора")).toBeDisabled();
+  await button(page, "Разбрах").click();
+  await expect(mode).toHaveValue("all");
+  await mode.selectOption("review");
+  const saved = page.waitForResponse(
+    (r) => r.request().method() === "PUT" && r.url().endsWith("/writers"),
+  );
+  await button(page, "Запази избора").click();
+  const result = await saved;
+  expect(result.ok()).toBe(true);
+  expect(result.request().postDataJSON()).toEqual({
+    expected_version: latest.version,
+    writer_mode: "review",
+  });
+  const event = await result.json();
+  expect(event.audio_mode).toBe("text_only");
+  expect(event.ends_at).toBe(latest.ends_at);
 });

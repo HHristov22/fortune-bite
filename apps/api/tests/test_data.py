@@ -8,12 +8,14 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy.exc import IntegrityError
 
-import core
+from data.database import runtime as core
 from migrations.versions import (
     account_recovery,
     audio_maintenance,
     avatars,
     catalog_proposals,
+    feedback,
+    immutable_deadline,
     inbox_notifications,
     membership,
     moderation,
@@ -23,6 +25,7 @@ from migrations.versions import (
     references,
     registration,
     release_email,
+    signup_codes,
     simplify_data,
     table_access,
 )
@@ -187,6 +190,27 @@ def test_existing_draws_and_memories_survive_replacing_lists():
                 SELECT id,group_id,created_by,'Ръчно предложение',repeat('b',64) FROM events WHERE title='Empty'
             """)
             catalog_proposals.upgrade()
+            feedback.upgrade()
+            signup_codes.upgrade()
+            deadlines = dict(
+                conn.exec_driver_sql("SELECT id,ends_at FROM events").all()
+            )
+            immutable_deadline.upgrade()
+            assert deadlines == dict(
+                conn.exec_driver_sql("SELECT id,ends_at FROM events").all()
+            )
+            with (
+                pytest.raises(IntegrityError, match="recorded deadline"),
+                conn.begin_nested(),
+            ):
+                conn.exec_driver_sql(
+                    "UPDATE events SET ends_at=ends_at+interval '1 day' WHERE ends_at IS NOT NULL"
+                )
+            immutable_deadline.downgrade()
+            immutable_deadline.upgrade()
+            assert deadlines == dict(
+                conn.exec_driver_sql("SELECT id,ends_at FROM events").all()
+            )
             assert conn.exec_driver_sql(
                 "SELECT display_text,builtin_id FROM fortune_proposals"
             ).one() == ("Ръчно предложение", None)

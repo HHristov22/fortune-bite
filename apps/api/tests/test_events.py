@@ -1,19 +1,22 @@
 """Transactional event invariants, visibility and calendar deadlines on PostgreSQL."""
 
 from datetime import UTC, datetime, timedelta
-from importlib.util import find_spec
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
+from event_clock import set_historical_event
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 from test_groups import household, race
 
-import core
-import draws
-import events
-from catalog import import_catalog
+from data.database import runtime as core
+from data.projections import ProjectionError
+from data.repositories import events as event_sql
+from data.repositories.catalog import import_catalog
+from domain.entities.event_views import EventView
+from presentation.routers import draws, events
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -31,7 +34,8 @@ def draft_group(host, name):
     """Recreate a pre-existing, undated draft without a second creation endpoint."""
     group = check(host.post("/groups", json={"name": name}), 201)
     with core.engine.begin() as conn:
-        conn.execute(
+        set_historical_event(
+            conn,
             text("UPDATE events SET status='draft',ends_at=NULL WHERE id=:e"),
             {"e": group["event_id"]},
         )
@@ -90,8 +94,7 @@ def start(party, **options):
         "ends_on": (datetime.now(UTC) + timedelta(days=2)).date().isoformat(),
         **options,
     }
-    check(host.patch(path, json=data))
-    check(action(host, path, "collect"))
+    assert check(host.patch(path, json=data))["status"] == "collecting"
     return host
 
 
@@ -105,6 +108,59 @@ def remove_member(party, actor):
         group + "/members/" + users[actor], json={"action": "remove"}
     )
     assert result.status_code == 204
+
+
+@pytest.mark.parametrize("removed", [True, False])
+def test_rename_after_departure_stays_private_even_after_deletion(party, removed):
+    clients, _, group, path = party
+    host, former = start(party), clients["guest"]
+    check(write(host, path, "Успех!"), 201)
+    draw = check(former.post(path + "/draw", json={}), 201)
+    if removed:
+        remove_member(party, "guest")
+    else:
+        assert former.delete(group + "/membership").status_code == 204
+    check(host.patch(group, json={"name": "Новото име"}))
+
+    def assert_private():
+        [result] = check(former.get("/history"))
+        assert result["title"] == result["group_name"] == "Трапеза"
+        assert not result["accessible"] and result["audio_url"] is None
+        assert result["draw_id"] == draw["draw_id"]
+        assert result["display_text"] == draw["display_text"]
+        assert result["author_name"] == draw["author_name"]
+
+    assert_private()
+    assert host.delete(group).status_code == 204
+    assert_private()
+
+
+@pytest.mark.parametrize("catalog", [False, True])
+def test_saving_draft_deadline_enables_adding_without_publication(party, catalog):
+    clients, _, group, path = party
+    host, guest = clients["maria"], clients["guest"]
+    [details] = check(guest.get(group + "/events"))
+    assert not details["can_write"]
+    assert not check(guest.get(path + "/contributions/me"))["can_add"]
+    assert write(host, path, "Още няма дата").status_code == 409
+    assert action(host, path, "fill-builtin").status_code == 409
+    start(party)
+    details = check(host.get(path + "/manage"))
+    assert details["can_write"] and details["version"] == 2
+    assert check(guest.get(path + "/contributions/me"))["can_add"]
+    if catalog:
+        opened = check(action(host, path, "fill-builtin"))
+    else:
+        opened = check(write(host, path, "Събираме се!"), 201)
+    assert opened["status"] == "open" and opened["remaining"] == 1
+
+
+def test_legacy_collect_after_saving_deadline_is_idempotent(party):
+    _, _, _, path = party
+    host = start(party)
+    result = check(action(host, path, "collect"))
+    assert result["version"] == 2 and result["status"] == "collecting"
+    assert action(host, path, "collect", draft=True).status_code == 409
 
 
 def test_mixed_and_visibility(party):
@@ -211,6 +267,59 @@ def writers(host, path, mode):
             "expected_version": version(host, path),
         },
     )
+
+
+@pytest.mark.parametrize("change", ["all", "review", "new_owner"])
+def test_manual_submission_checks_confirmed_action_under_lock(party, change):
+    clients, _, group, path = party
+    before = "all" if change == "review" else "review"
+    host = start(party, audio_mode="required", writers={"writer_mode": before})
+    client = clients["guest"]
+    if change == "new_owner":
+        assert host.delete(group + "/membership").status_code == 204
+        client = next(
+            c
+            for c in clients.values()
+            if c != host and check(c.get(path + "/manage"))["is_owner"]
+        )
+    else:
+        check(writers(host, path, change))
+    data = {"display_text": "Пази мечтите си!", "expected_approval": before == "review"}
+    current_version = version(client, path)
+    result = check(client.post(path + "/fortunes", json=data), 409)
+    assert result["detail"]["code"] == "approval_changed"
+    details = check(client.get(path + "/manage"))
+    assert details["version"] == current_version
+    assert not details["proposals"] and details["count"] == 0
+    with core.engine.connect() as conn:
+        assert not conn.scalar(
+            text("SELECT 1 FROM audio_assets WHERE event_id=:e"), {"e": details["id"]}
+        )
+    data["expected_approval"] = not data["expected_approval"]
+    check(client.post(path + "/fortunes", json=data), 201)
+    saved = check(client.get(path + "/manage"))
+    assert bool(saved["proposals"]) == data["expected_approval"]
+    assert saved["pending"] == (0 if data["expected_approval"] else 1)
+
+
+def test_catalog_requires_new_confirmation_on_inheriting_table(party):
+    clients, _, group, path = party
+    host, guest = start(party), clients["guest"]
+    for other in ("hristo", "yana", "outsider"):
+        remove_member(party, other)
+    route = path + "/fill-builtin"
+    data = {
+        "expected_version": version(guest, path),
+        "expected_approval": True,
+        "builtin_ids": [check(guest.get(path + "/catalog"))[0]["id"]],
+    }
+    assert host.delete(group + "/membership").status_code == 204
+    assert version(guest, path) == data["expected_version"]
+    error = check(guest.post(route, json=data), 409)
+    assert error["detail"]["code"] == "approval_changed"
+    data["expected_approval"] = False
+    submitted = check(guest.post(route, json=data))
+    assert submitted["added"] == 1 and submitted["proposed"] == 0
 
 
 def test_source_mode_follows_actual_texts_and_audit_is_selective(party):
@@ -498,7 +607,6 @@ def test_removed_author_does_not_block_drawing(party):
     )
 
 
-@pytest.mark.skipif(find_spec("audio") is None, reason="Requires the M5 queue")
 def test_required_audio_tracks_pending_and_edit_invalidates_audio(party):
     clients, _, _, path = party
     host = start(party, audio_mode="required")
@@ -686,7 +794,8 @@ def test_expired_tray_cannot_be_extended(party):
     check(host.post(path + "/draw", json={}), 201)
     assert guest.get(path + "/archive").status_code == 404
     with core.engine.begin() as conn:
-        conn.execute(
+        set_historical_event(
+            conn,
             text("""UPDATE events SET starts_at=now()-interval '2 hours',
             ends_at=now()-interval '1 hour' WHERE id=:e"""),
             {"e": path.split("/")[-1]},
@@ -716,7 +825,8 @@ def test_expiry_never_publishes_unfinished_texts(party):
     host = start(party, writers={"writer_mode": "all"})
     check(write(host, path, "Чернова"), 201)
     with core.engine.begin() as conn:
-        conn.execute(
+        set_historical_event(
+            conn,
             text(
                 "UPDATE events SET status='collecting', starts_at=NULL, ends_at=now() WHERE id=:e"
             ),
@@ -890,6 +1000,48 @@ def test_text_only_submissions_do_not_become_speech(party):
     assert check(host.get(path + "/manage"))["audio_mode"] == "text_only"
 
 
+def test_disabled_reader_only_blocks_new_audio_selections(party):
+    _, _, _, path = party
+    host = start(party, audio_mode="required")
+    check(write(host, path, "Здраве!"), 201)
+    with core.engine.begin() as conn:
+        conn.execute(text("UPDATE voices SET active=false WHERE id='lora'"))
+    try:
+        changed = check(writers(host, path, "all"))
+        assert changed["voice_id"] == "lora" and changed["audio_mode"] == "required"
+        data = {"name": "Нова трапеза", "audio_mode": "text_only"}
+        new = check(host.post("/groups", json=data), 201)
+        assert new["default_voice_id"] == "lora"
+        for invalid in (
+            {**data, "audio_mode": "required"},
+            {**data, "default_voice_id": "missing"},
+        ):
+            error = check(host.post("/groups", json=invalid), 422)
+            assert error["detail"]["code"] == "invalid_voice"
+        target = "/events/" + new["event_id"]
+        selected = {"expected_version": 1, "audio_mode": "required"}
+        assert (
+            check(host.patch(target, json=selected), 422)["detail"]["code"]
+            == "invalid_voice"
+        )
+        assert (
+            host.patch(
+                target, json={"expected_version": 1, "voice_id": "missing"}
+            ).status_code
+            == 422
+        )
+        enabled = check(host.patch(target, json={**selected, "voice_id": "yavor"}))
+        assert enabled["voice_id"] == "yavor"
+        invalid = {"expected_version": enabled["version"], "voice_id": "lora"}
+        assert (
+            check(host.patch(target, json=invalid), 422)["detail"]["code"]
+            == "invalid_voice"
+        )
+    finally:
+        with core.engine.begin() as conn:
+            conn.execute(text("UPDATE voices SET active=true WHERE id='lora'"))
+
+
 def test_create_and_collect_is_atomic(party):
     clients, users, _, _ = party
     host = clients["maria"]
@@ -987,8 +1139,8 @@ def test_name_alone_creates_a_writable_moderated_table(party):
 
 
 def test_expired_draft_report_measures_without_deleting(party, monkeypatch, tmp_path):
-    import audio_store
-    import housekeeping
+    from data.audio import storage as audio_store
+    from data.jobs import maintenance as housekeeping
 
     monkeypatch.setenv("AUDIO_DIR", str(tmp_path))
     monkeypatch.setenv("STORAGE_BACKEND", "local")
@@ -1018,7 +1170,8 @@ def test_expired_draft_report_measures_without_deleting(party, monkeypatch, tmp_
                 for key in keys
             ],
         )
-        conn.execute(
+        set_historical_event(
+            conn,
             text(
                 "UPDATE events SET status='collecting', starts_at=NULL, ends_at=now()+interval '100 milliseconds' WHERE id=:e"
             ),
@@ -1063,7 +1216,8 @@ def test_expired_review_and_discard(party):
     headers = {"If-Match": str(version(host, path))}
     assert host.delete(path + "/draft", headers=headers).status_code == 409
     with core.engine.begin() as conn:
-        conn.execute(
+        set_historical_event(
+            conn,
             text(
                 "UPDATE events SET status='collecting', starts_at=NULL, ends_at=now() WHERE id=:e"
             ),
@@ -1385,3 +1539,220 @@ def test_pending_catalog_proposal_survives_catalog_refresh(party):
             conn.execute(
                 text("delete from builtin_fortunes where id=:key"), {"key": key}
             )
+
+
+@pytest.mark.parametrize("status", ["open", "scheduled"])
+def test_close_legacy_event_without_deadline_keeps_deadline_unset(party, status):
+    clients, _, group, path = party
+    with core.engine.begin() as conn:
+        legacy = conn.scalar(
+            text("""
+            INSERT INTO events(group_id,created_by,title,target_count,voice_id,model_revision,
+                               status,starts_at,ends_at,legacy_extra,audio_mode)
+            SELECT group_id,created_by,'Стар празник',1,voice_id,'unprepared',:status,
+                   CASE WHEN :status='open' THEN now()-interval '1 hour' ELSE now()+interval '1 day' END,
+                   NULL,true,'text_only'
+            FROM events WHERE id=:primary_id RETURNING id
+            """),
+            {"status": status, "primary_id": path.rsplit("/", 1)[1]},
+        )
+        before = conn.scalar(text("SELECT clock_timestamp()"))
+    url = f"/events/{legacy}/close"
+    owner = clients["maria"]
+    visible = check(owner.get(group + "/events?view=current"))
+    assert str(legacy) in {event["id"] for event in visible}
+    details = check(owner.get(f"/events/{legacy}/manage"))
+    assert details["is_owner"] and not details["read_only"]
+    assert not details["can_write"] and details["ends_at"] is None
+    check(owner.post(f"/events/{legacy}/draw", json={}), 409)
+    check(write(owner, f"/events/{legacy}", "Не може"), 409)
+    check(clients["guest"].post(url, json={"expected_version": 1}), 403)
+    check(owner.post(url, json={"expected_version": 2}), 409)
+    closed = check(owner.post(url, json={"expected_version": 1}))
+    assert closed["status"] == "closed" and closed["version"] == 2
+    assert closed["ends_at"] is None
+    with core.engine.connect() as conn:
+        row = conn.execute(
+            text("""SELECT ends_at,closed_at,purge_after,clock_timestamp() AS checked_at
+                    FROM events WHERE id=:e"""),
+            {"e": legacy},
+        ).one()
+    assert row.ends_at is None and before <= row.closed_at <= row.checked_at
+    assert row.purge_after - row.closed_at == timedelta(hours=2160)
+    check(owner.post(url, json={"expected_version": 2}), 409)
+
+
+def test_catalog_refuses_former_member_and_closed_event(party):
+    owner = start(party)
+    clients, _, _, path = party
+    remove_member(party, "guest")
+    check(clients["guest"].get(path + "/catalog"), 404)
+    check(write(owner, path, "Успех!"), 201)
+    check(action(owner, path, "close"))
+    assert check(owner.get(path + "/catalog"), 409)["detail"]["code"] == "invalid_state"
+
+
+def test_deadline_is_fixed_from_creation_including_early_close(party):
+    clients, _, _, _ = party
+    owner = clients["maria"]
+    day = datetime.now(ZoneInfo("Europe/Sofia")).date() + timedelta(days=4)
+    table = check(
+        owner.post(
+            "/groups",
+            json={
+                "name": "Постоянен срок",
+                "audio_mode": "text_only",
+                "ends_on": day.isoformat(),
+            },
+        ),
+        201,
+    )
+    path = "/events/" + table["event_id"]
+    initial = check(owner.get(path + "/manage"))
+    for offset in (-1, 1):
+        refused = check(
+            owner.patch(
+                path,
+                json={
+                    "expected_version": 1,
+                    "ends_on": (day + timedelta(days=offset)).isoformat(),
+                    "audio_mode": "required",
+                    "writers": {"writer_mode": "all"},
+                },
+            ),
+            409,
+        )
+        assert refused["detail"]["code"] == "deadline_fixed"
+    assert check(owner.get(path + "/manage")) == initial
+    for new_value in ("NULL", "ends_at+interval '1 day'"):
+        with pytest.raises(IntegrityError) as db_error, core.engine.begin() as conn:
+            conn.execute(
+                text(f"UPDATE events SET ends_at={new_value} WHERE id=:e"),
+                {"e": table["event_id"]},
+            )
+        assert db_error.value.orig.diag.constraint_name == "event_deadline_fixed"
+    check(write(owner, path, "Успех!"), 201)
+    check(
+        owner.patch(
+            path,
+            json={
+                "expected_version": version(owner, path),
+                "ends_on": (day + timedelta(days=5)).isoformat(),
+            },
+        ),
+        409,
+    )
+    changed = check(writers(owner, path, "all"))
+    assert changed["writer_mode"] == "all" and changed["ends_at"] == initial["ends_at"]
+    closed = check(action(owner, path, "close"))
+    assert closed["status"] == "closed" and closed["ends_at"] == initial["ends_at"]
+    with core.engine.connect() as conn:
+        assert conn.scalar(
+            text("SELECT closed_at < ends_at FROM events WHERE id=:e"),
+            {"e": table["event_id"]},
+        )
+
+
+def test_only_one_initial_deadline_wins_for_legacy_draft(party):
+    clients, _, _, path = party
+    owner = clients["maria"]
+    day = datetime.now(ZoneInfo("Europe/Sofia")).date() + timedelta(days=4)
+
+    def save(offset, expected=1):
+        return owner.patch(
+            path,
+            json={
+                "expected_version": expected,
+                "ends_on": (day + timedelta(days=offset)).isoformat(),
+            },
+        )
+
+    assert race(lambda: save(0), lambda: save(1)) == [200, 409]
+    current = check(owner.get(path + "/manage"))
+    assert current["status"] == "collecting" and current["version"] == 2
+    assert check(save(2, 2), 409)["detail"]["code"] == "deadline_fixed"
+    assert check(owner.get(path + "/manage")) == current
+
+
+def test_dated_legacy_draft_can_resume_without_editing_the_date(party):
+    host = start(party)
+    path = party[-1]
+    initial = check(host.get(path + "/manage"))
+    draft = check(action(host, path, "collect", confirm=True, draft=True))
+    assert draft["status"] == "draft" and draft["ends_at"] == initial["ends_at"]
+    resumed = check(action(host, path, "collect", confirm=False, draft=False))
+    assert (
+        resumed["status"] == "collecting" and resumed["ends_at"] == initial["ends_at"]
+    )
+    check(write(host, path, "Начало!"), 201)
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        "f.id,display_text AS renamed_column,",
+        "f.id,display_text,spoken_text,",
+        "f.id,42 AS display_text,",
+    ],
+)
+def test_fortune_projection_rejects_sql_drift_before_http_serialization(
+    party, monkeypatch, selection
+):
+    """Missing, private extra or mistyped columns fail in Data, before Pydantic's HTTP filter."""
+    owner = start(party)
+    _, users, _, path = party
+    check(write(owner, path, "Успех!"), 201)
+    monkeypatch.setattr(
+        event_sql,
+        "FORTUNES",
+        event_sql.FORTUNES.replace("f.id,display_text,", selection),
+    )
+    with Session(core.engine) as session:
+        repo = event_sql.PostgresEventRepository(session)
+        with pytest.raises(ProjectionError, match="FortuneView"):
+            repo.fortunes(UUID(path.split("/")[-1]), UUID(users["maria"]), True)
+
+
+def test_archive_query_metadata_stays_in_the_repository(party):
+    owner = start(party)
+    _, users, group, path = party
+    check(write(owner, path, "Успех!"), 201)
+    check(action(owner, path, "close"))
+    with Session(core.engine) as session:
+        repo = event_sql.PostgresEventRepository(session)
+        page = repo.list_events(
+            UUID(group.split("/")[-1]), UUID(users["maria"]), "past", None
+        )
+        assert isinstance(page, dict) and page["next_before"] is None
+        [item] = page["items"]
+        assert item.keys() == EventView.__required_keys__
+        assert "has_more" not in item and "_recordings" not in item
+
+
+def test_closed_author_identifier_stays_internal(party):
+    owner = start(party, writers={"writer_mode": "all"})
+    clients, users, _, path = party
+    check(write(clients["guest"], path, "На добър час!"), 201)
+    [active] = check(owner.get(path + "/manage"))["fortunes"]
+    assert active["author_id"] == users["guest"] and active["author_name"]
+    with core.engine.begin() as conn:
+        conn.execute(
+            text("UPDATE users SET disabled_at=now() WHERE id=:u"),
+            {"u": users["guest"]},
+        )
+    [hidden] = check(owner.get(path + "/manage"))["fortunes"]
+    assert hidden["author_id"] is None and hidden["author_name"] is None
+    assert (
+        hidden["display_text"] == active["display_text"]
+        and hidden["source"] == "manual"
+    )
+    with core.engine.connect() as conn:
+        assert (
+            str(
+                conn.scalar(
+                    text("SELECT author_id FROM fortunes WHERE id=:f"),
+                    {"f": hidden["id"]},
+                )
+            )
+            == users["guest"]
+        )

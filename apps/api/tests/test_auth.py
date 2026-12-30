@@ -2,14 +2,19 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from hashlib import sha256
+from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from core import digest, engine, local, origin
-from mail_template import ASSETS
+from config.settings import local, origin
+from data.database.runtime import engine
+from data.mail.templates import ASSETS
+from data.projections import ProjectionError
+from domain.security import digest
 from main import app
 
 names = dict(
@@ -101,13 +106,77 @@ def login(c, identifier, pwd=password):
     )
 
 
+def test_username_lookup_joins_existing_transaction_without_ending_it():
+    from sqlalchemy.orm import Session
+
+    from data.repositories.accounts import AccountRepository
+
+    assert local
+    with Session(engine) as db, db.begin() as caller:
+        accounts = AccountRepository(db)
+        assert accounts.username_for_email(f"{uuid4()}@example.test") is None
+        assert db.get_transaction() is caller and caller.is_active
+
+
+def test_session_fields_are_required_and_must_not_appear_in_avatar_results():
+    from data.database.runtime import session_user
+    from data.repositories.accounts import AccountRepository
+
+    db = Mock()
+    db.in_transaction.return_value = True
+    rows = db.execute.return_value.mappings.return_value
+    profile = dict(
+        names,
+        id=uuid4(),
+        username="hrh1234",
+        email=None,
+        gender=None,
+        email_verified=False,
+        has_recovery_key=True,
+    )
+    # The legacy profile has explicit nullable columns but no session identifiers.
+    rows.one_or_none.return_value = profile
+    accounts = AccountRepository(db)
+    assert accounts.avatar(profile["id"], 20) == profile
+    rows.first.return_value = profile
+    with pytest.raises(ProjectionError, match="SessionUser"):
+        session_user("test", db)
+
+    authenticated = dict(profile, session_id=uuid4(), csrf_digest=b"test-only-digest")
+    rows.first.return_value = authenticated
+    assert session_user("test", db) == authenticated
+    rows.one_or_none.return_value = authenticated
+    with pytest.raises(ProjectionError, match="ProfileView") as exc:
+        accounts.avatar(profile["id"], 20)
+    assert "test-only-digest" not in str(exc.value)
+    rows.first.return_value = {**authenticated, "email_verified": "false"}
+    with pytest.raises(ProjectionError, match="SessionUser"):
+        session_user("test", db)
+
+
+def test_session_lookup_releases_its_connection_and_preserves_a_callers_transaction():
+    from sqlalchemy.orm import Session
+
+    from data.database.runtime import session_user
+
+    assert local
+    with Session(engine) as db:
+        token = uuid4().hex
+        assert session_user(token, db) is None
+        assert not db.in_transaction()
+        with db.begin() as caller:
+            assert session_user(token, db) is None
+            assert db.get_transaction() is caller and caller.is_active
+
+
 def test_registration_requires_code_but_login_stays_direct(monkeypatch):
     from unittest.mock import Mock
 
-    import auth
+    import bootstrap
+    from data import auth_mail
 
     mail = Mock(side_effect=AssertionError("Should not send mail"))
-    monkeypatch.setattr(auth, "configured", lambda: False)
+    monkeypatch.setattr(bootstrap, "configured", lambda: False)
     c = client()
     assert c.get(base + "/me").status_code == 401
     assert c.get(base + "/ready").status_code == 200
@@ -142,7 +211,7 @@ def test_registration_requires_code_but_login_stays_direct(monkeypatch):
     for action in ("register/verify", "login/start", "login/verify"):
         assert c.post(base + "/auth/" + action, json={}).status_code == 404
     c, profile = register_account()
-    monkeypatch.setattr(auth, "deliver", mail)
+    monkeypatch.setattr(auth_mail, "deliver", mail)
     try:
         handle = profile["username"]
         assert re.fullmatch("hrh[0-9]{4}", handle)
@@ -184,12 +253,13 @@ def test_registration_requires_code_but_login_stays_direct(monkeypatch):
 def test_legacy_login_with_verified_email_or_handle(monkeypatch):
     from unittest.mock import Mock
 
-    import auth
+    import bootstrap
+    from data import auth_mail
 
     mail = Mock(side_effect=AssertionError("Login must not send email"))
-    monkeypatch.setattr(auth, "send_code", mail)
+    monkeypatch.setattr(auth_mail, "send_code", mail)
     _, profile = register_account()
-    monkeypatch.setattr(auth, "configured", lambda: False)
+    monkeypatch.setattr(bootstrap, "configured", lambda: False)
     email, handle = profile["email"], profile["username"]
     try:
         for identifier in (f"  {email.upper()}  ", "@" + handle, handle):
@@ -284,15 +354,15 @@ def test_outage(monkeypatch):
 
 
 def test_concurrent_name_collision(monkeypatch):
-    import auth
-    from auth import reserve_username
+    from domain.services import auth_registration
+    from domain.username import reserve_username
 
     suffix = int(uuid4().hex[:6], 16) % 10000
 
     def deterministic(*args):
         return reserve_username(*args, draw=lambda size: suffix % size)
 
-    monkeypatch.setattr(auth, "reserve_username", deterministic)
+    monkeypatch.setattr(auth_registration, "reserve_username", deterministic)
     with ThreadPoolExecutor(2) as pool:
         accounts = list(pool.map(lambda _: register_account(), range(2)))
     try:
@@ -358,6 +428,13 @@ def test_sliding_168_hours_per_device_then_direct_login():
         assert account_version() == version
 
         age(second, 0)
+        # A future absolute expiry must not bypass the inactivity cutoff.
+        with engine.begin() as conn:
+            conn.execute(
+                text("""UPDATE sessions SET expires_at=now()+interval '1 hour'
+                WHERE token_digest=:token"""),
+                {"token": digest(second.cookies["session"])},
+            )
         assert second.get(base + "/me").status_code == 401
         assert (
             second.post(
@@ -392,7 +469,7 @@ def test_only_password_rule_is_minimum_length():
     import pytest
     from pydantic import ValidationError
 
-    from auth import Password
+    from presentation.schemas.auth import Password
 
     for value in ("12345678", "абвгдежз", "a" * 129, "🍀" * 8):
         assert Password(password=value).password.get_secret_value() == value
@@ -416,6 +493,7 @@ def test_avatar_required_at_signup_and_protected_profile_change():
     c.headers.pop("X-CSRF-Token")
     try:
         assert initial["avatar_id"] == 20
+        assert {"session_id", "csrf_digest", "password_hash"}.isdisjoint(initial)
         assert c.patch(avatar, json={"avatar_id": 1}).status_code == 403
         headers = {"X-CSRF-Token": c.cookies["csrf"]}
         for value in [*invalid, {"avatar_id": 1, "id": str(uuid4())}]:
@@ -691,14 +769,14 @@ def test_delete_account_ownership_and_author_privacy():
 
 
 def test_recovery_mail_error_remains_private_and_revokes_code(monkeypatch):
-    import auth
+    from data import auth_mail
 
     c, profile = register_account()
 
     def offline(*args):
         raise OSError("mail offline")
 
-    monkeypatch.setattr(auth, "send_code", offline)
+    monkeypatch.setattr(auth_mail, "send_code", offline)
     try:
         response = client().post(
             base + "/auth/reset/start", json={"email": profile["email"]}
@@ -712,6 +790,31 @@ def test_recovery_mail_error_remains_private_and_revokes_code(monkeypatch):
     finally:
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM users WHERE id=:id"), {"id": profile["id"]})
+
+
+def test_background_false_result_revokes_code_after_request_ends(monkeypatch):
+    from unittest.mock import Mock
+
+    from data import auth_mail
+
+    _, profile = register_account()
+    sender = Mock(return_value=False)
+    monkeypatch.setattr(auth_mail, "deliver_code", sender)
+    try:
+        response = client().post(
+            base + "/auth/reset/start", json={"email": profile["email"]}
+        )
+        assert response.status_code == 202
+        sender.assert_called_once()
+        mail = sender.call_args.args[0]
+        assert response.json()["challenge_id"] == str(mail.challenge_id)
+        with engine.connect() as conn:
+            assert conn.scalar(
+                text("SELECT revoked_at IS NOT NULL FROM otp_challenges WHERE id=:id"),
+                {"id": mail.challenge_id},
+            )
+    finally:
+        remove_fixture(profile)
 
 
 def request_reset(visitor, email):
@@ -924,6 +1027,9 @@ def test_update_gender_and_correct_email_requires_password():
         assert login(client(), change["email"]).status_code == 200
         assert login(client(), profile["email"]).status_code == 401
         with engine.connect() as conn:
+            assert conn.execute(
+                text("SELECT email,gender FROM users WHERE id=:id"), profile
+            ).one() == (change["email"], change["gender"])
             assert conn.scalar(
                 text(
                     "SELECT revoked_at IS NOT NULL FROM otp_challenges WHERE reset_user_id=:id"
@@ -935,15 +1041,15 @@ def test_update_gender_and_correct_email_requires_password():
 
 
 def test_legacy_account_needs_missing_fields_before_table_actions(monkeypatch):
-    import core
+    from presentation import dependencies
 
     c, profile = register_account()
     try:
-        lookup = core.session_user
+        lookup = dependencies.session_user
         for field in ("gender", "email"):
             with monkeypatch.context() as patch:
                 patch.setattr(
-                    core,
+                    dependencies,
                     "session_user",
                     lambda request, db, field=field: {
                         **lookup(request, db),
@@ -1113,11 +1219,11 @@ def test_replacing_address_revokes_release_even_if_restored():
 def test_verified_and_unknown_addresses_get_neutral_release_response(monkeypatch):
     from unittest.mock import Mock
 
-    import auth
+    from data import auth_mail
 
     send = Mock()
     owner, profile = register_account()
-    monkeypatch.setattr(auth, "deliver", send)
+    monkeypatch.setattr(auth_mail, "deliver", send)
     try:
         for address in [profile["email"], f"{uuid4()}@example.test"]:
             response = client().post(
@@ -1204,11 +1310,12 @@ def test_signup_expiration_resend_and_attempt_limit():
 def test_signup_failed_delivery_leaves_no_account_or_usable_code(monkeypatch):
     from unittest.mock import Mock
 
-    import auth
+    from data import auth_mail
+    from data.auth_credentials import signup_binding
 
     email = f"{uuid4()}@example.test"
     monkeypatch.setattr(
-        auth, "deliver", Mock(side_effect=OSError("private smtp error"))
+        auth_mail, "deliver", Mock(side_effect=OSError("private smtp error"))
     )
     c = client()
     response = c.post(base + "/auth/register/start", json={**names, "email": email})
@@ -1222,5 +1329,5 @@ def test_signup_failed_delivery_leaves_no_account_or_usable_code(monkeypatch):
             text(
                 "select revoked_at is not null from otp_challenges where signup_binding=:b"
             ),
-            {"b": auth.signup_binding(email)},
+            {"b": signup_binding(email)},
         )

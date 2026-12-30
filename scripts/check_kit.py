@@ -1,6 +1,8 @@
 """Offline checks for the project brief. Does not connect to a database."""
 import json
+import os
 import re
+import subprocess
 import sys
 import unicodedata
 from pathlib import Path
@@ -17,6 +19,107 @@ def require(ok, message):
 
 def read(path):
     return (ROOT / path).read_text(encoding="utf-8")
+
+
+def agent_guides(root):
+    # Include local work before it is staged, without scanning ignored directories.
+    try:
+        names = subprocess.check_output(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+             "--", ":(glob)**/AGENTS.md"],
+            cwd=root, stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        errors.append("Неуспешно откриване на AGENTS.md в работното копие на Git")
+        return
+    excluded = {"generated", "node_modules", ".venv", "__pycache__", "dist", "build", "coverage"}
+    for raw in names.split(b"\0"):
+        if not raw:
+            continue
+        relative = Path(os.fsdecode(raw))
+        path = root / relative
+        if not excluded.intersection(relative.parts) and path.is_file() and not path.is_symlink():
+            yield path
+
+
+def markdown_lines(path):
+    """Yield prose only. Examples inside fenced code are not live links."""
+    relative = path.relative_to(ROOT)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (UnicodeError, OSError):
+        errors.append(f"{relative} — неуспешно четене като UTF-8")
+        return
+    if path.name == "AGENTS.md":
+        require(text.strip(), f"{relative} — празни инструкции")
+    lines = text.splitlines()
+    block = None
+    for number, line in enumerate(lines, 1):
+        if block:
+            start, fence, language = block
+            closing = line.strip()
+            if closing.startswith(fence) and not closing.strip(fence[0]):
+                if language == "json":
+                    try:
+                        json.loads("\n".join(lines[start:number - 1]))
+                    except json.JSONDecodeError as error:
+                        errors.append(f"{relative}:{start + error.lineno} — невалиден JSON")
+                block = None
+            continue
+        match = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
+        if match:
+            block = number, match[1], match[2].strip()
+        else:
+            yield number, line
+    if block:
+        errors.append(f"{relative}:{block[0]} — незатворен блок")
+
+
+def heading_ids(lines):
+    ids = set()
+    for _, line in lines:
+        match = re.match(r" {0,3}#{1,6}\s+(.+)", line)
+        if match:
+            title = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", match[1]).strip()
+            base = re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
+            anchor = base
+            index = 0
+            while anchor in ids:
+                index += 1
+                anchor = f"{base}-{index}"
+            ids.add(anchor)
+    return ids
+
+
+def check_link(path, number, href, headings):
+    location = f"{path.relative_to(ROOT)}:{number}"
+    try:
+        target = urlsplit(href.strip().strip("<>"))
+        if target.scheme or target.netloc:
+            return
+        linked = (path.parent / unquote(target.path)).resolve() if target.path else path
+        if not linked.is_relative_to(ROOT) or not linked.exists():
+            errors.append(f"{location} — липсващ или външен локален път")
+            return
+        if path.name == "AGENTS.md" and target.fragment and linked.suffix.lower() == ".md":
+            if linked not in headings:
+                headings[linked] = heading_ids(markdown_lines(linked))
+            require(unquote(target.fragment) in headings[linked], f"{location} — липсващо заглавие")
+    except (ValueError, OSError, RuntimeError):
+        errors.append(f"{location} — невалидна връзка")
+
+
+def check_guides(guides):
+    documents = {path: list(markdown_lines(path)) for path in guides}
+    headings = {path: heading_ids(lines) for path, lines in documents.items()}
+    for path, lines in documents.items():
+        for number, line in lines:
+            prose = re.sub(r"`[^`]*`", "code", line)
+            for href, end in re.findall(r"\[[^\]]*\]\(([^)]*)(\)|$)", prose):
+                if end:
+                    check_link(path, number, href, headings)
+                elif path.name == "AGENTS.md":
+                    errors.append(f"{path.relative_to(ROOT)}:{number} — незатворена връзка")
 
 
 def run():
@@ -37,15 +140,8 @@ def run():
     guides += [p for p in (ROOT / "infra/README.md",
                             ROOT / "apps/web/README.md", ROOT / "apps/api/README.md",
                             ROOT / "packages/api-client/README.md") if p.is_file()]
-    for path in guides:
-        source = path.read_text(encoding="utf-8")
-        require(source.count("```") % 2 == 0, f"Незатворен блок в {path.name}")
-        for href in re.findall(r"\[[^\]]+\]\(([^)]+)\)", source):
-            target = urlsplit(href)
-            if not target.scheme and target.path:
-                require((path.parent / unquote(target.path)).exists(), f"{path.name} -> {href}")
-        for block in re.findall(r"```json\n(.*?)\n```", source, re.S):
-            json.loads(block)
+    guides = sorted(set(guides).union(agent_guides(ROOT)))
+    check_guides(guides)
     ddl = read("reference/schema.sql")
     for fragment in ("PRIMARY KEY (event_id, user_id)", "UNIQUE (event_id, fortune_id)",
                      "REFERENCES event_participants (event_id, user_id)",

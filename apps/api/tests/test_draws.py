@@ -11,10 +11,13 @@ from uuid import uuid4
 import httpx
 import pytest
 import uvicorn
+from event_clock import set_historical_event
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from core import digest, engine, local, origin
+from config.settings import local, origin
+from data.database.runtime import engine
+from domain.security import digest
 from main import app
 
 
@@ -178,7 +181,8 @@ def test_concurrent_draws():
                     {"e": e},
                 ).one()
                 assert tuple(counts) == (n, n, n)
-                conn.execute(
+                set_historical_event(
+                    conn,
                     text(
                         "UPDATE events SET ends_at=now()-interval '1 second' WHERE id=:e"
                     ),

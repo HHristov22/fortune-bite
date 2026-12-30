@@ -9,6 +9,10 @@
 secrets/
 private/
 data/
+!/apps/api/data/
+/apps/api/data/**
+!/apps/api/data/**/
+!/apps/api/data/**/*.py
 backups/
 uploads/
 *.dump

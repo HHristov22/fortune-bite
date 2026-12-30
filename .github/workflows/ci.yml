@@ -19,6 +19,7 @@ jobs:
           node-version: 24
       - name: Local infrastructure
         run: |
+          python3 -B -m unittest discover -s scripts -p 'test_*.py'
           python3 scripts/check_kit.py
           python3 scripts/init_env.py
           docker compose up -d --wait db mailpit
@@ -31,11 +32,15 @@ jobs:
           uv sync --locked
           uv run ruff check .
           uv run ruff format --check .
+          uv run mypy
+          uv run --locked pytest -q tests/test_schema.py
           uv run alembic upgrade head
           uv run alembic upgrade head
           uv run python -m catalog
           uv run python -m catalog
           TEST_S3_DOCKER=1 uv run pytest -q -s
+      - name: Isolated PostgreSQL outage
+        run: scripts/outage_check.sh
       - name: Client contract
         run: |
           npm ci --prefix packages/api-client
@@ -47,6 +52,7 @@ jobs:
         run: |
           npm ci
           npm run check
+          ../../scripts/check_sdk.sh
           npm test
           npm run build
           python3 ../../scripts/check_bundle.py

@@ -4,15 +4,20 @@ import ssl
 from base64 import b64decode
 from email import policy
 from email.parser import BytesParser
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 
-import auth
-import core
 import main
-from mail_delivery import cloud_mail_ready, deliver
-from mail_template import ASSETS, Recipient, code_letter
+from data import auth_mail
+from data.database import runtime as core
+from data.mail.delivery import cloud_mail_ready, deliver
+from data.mail.templates import ASSETS, Recipient, code_letter
+from domain.identity import CodeMail
+from domain.services.auth_codes import CodeDelivery
+from presentation.routers.operations import SUPPORTED_REVISIONS
 
 PERSON = Recipient("Христо", 11)
 
@@ -30,16 +35,16 @@ def gmail(monkeypatch):
         "S3_BUCKET": "example",
     }.items():
         monkeypatch.setenv(key, value)
-    for module in (auth, core, main):
+    for module in (auth_mail, core):
         monkeypatch.setattr(module, "local", False)
     monkeypatch.setattr(core, "origin", "https://example.test")
-    with patch("mail_delivery.smtplib.SMTP_SSL") as connect:
+    with patch("data.mail.delivery.smtplib.SMTP_SSL") as connect:
         yield connect
 
 
 def test_gmail_reset_code(gmail):
     assert core.configured()
-    auth.send_code("member@example.test", "031415", PERSON)
+    auth_mail.send_code("member@example.test", "031415", PERSON)
     assert gmail.call_args.args == ("smtp.gmail.com", 465)
     context = gmail.call_args.kwargs["context"]
     assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
@@ -70,25 +75,25 @@ def test_gmail_reset_code(gmail):
 
 
 def test_gmail_status_with_old_resend_settings(gmail):
-    with patch.object(main, "engine") as db:
-        db.connect.return_value.__enter__.return_value.scalar.return_value = max(
-            main.SUPPORTED_REVISIONS
-        )
-        assert main.status() == {"database": True, "mail": "configured"}
+    with patch.object(core, "revision", return_value=max(SUPPORTED_REVISIONS)):
+        assert TestClient(main.app).get("/api/v1/status").json() == {
+            "database": True,
+            "mail": "configured",
+        }
 
 
 def test_missing_credentials_do_not_disable_existing_sessions(gmail, monkeypatch):
     monkeypatch.delenv("GMAIL_APP_PASSWORD")
     assert not core.configured()
     assert core.configured(require_mail=False)
-    with patch.object(main, "engine") as db:
-        db.connect.return_value.__enter__.return_value.scalar.return_value = max(
-            main.SUPPORTED_REVISIONS
-        )
-        assert main.ready() == {"ready": True}
-        assert main.status() == {"database": True, "mail": "unavailable"}
+    with patch.object(core, "revision", return_value=max(SUPPORTED_REVISIONS)):
+        assert TestClient(main.app).get("/api/v1/ready").json() == {"ready": True}
+        assert TestClient(main.app).get("/api/v1/status").json() == {
+            "database": True,
+            "mail": "unavailable",
+        }
     with pytest.raises(RuntimeError):
-        auth.send_code("member@example.test", "123456", PERSON)
+        auth_mail.send_code("member@example.test", "123456", PERSON)
     gmail.assert_not_called()
 
 
@@ -96,10 +101,10 @@ def test_never_retry_on_resend(gmail):
     smtp = gmail.return_value.__enter__.return_value
     smtp.login.side_effect = smtplib.SMTPAuthenticationError(535, b"disabled")
     with (
-        patch("mail_delivery.httpx.post") as resend,
+        patch("data.mail.delivery.httpx.post") as resend,
         pytest.raises(smtplib.SMTPAuthenticationError),
     ):
-        auth.send_code("member@example.test", "123456", PERSON)
+        auth_mail.send_code("member@example.test", "123456", PERSON)
     smtp.send_message.assert_not_called()
     resend.assert_not_called()
 
@@ -112,11 +117,14 @@ def test_cloud_preview_allowlist(gmail, monkeypatch, backend):
     monkeypatch.setenv("VERCEL_ENV", "preview")
     monkeypatch.setenv("PREVIEW_RECIPIENTS", "member@example.test")
     assert cloud_mail_ready()
-    with patch("mail_delivery.httpx.post") as resend:
-        auth.send_code("other@example.test", "123456", PERSON)
+    with patch("data.mail.delivery.httpx.post") as resend:
+        revoke = Mock()
+        item = CodeMail(uuid4(), "other@example.test", "123456", "reset")
+        assert not CodeDelivery(auth_mail.deliver_code, revoke).deliver(item)
+        revoke.assert_called_once_with(item.challenge_id)
         gmail.assert_not_called()
         resend.assert_not_called()
-        auth.send_code("member@example.test", "123456", PERSON)
+        auth_mail.send_code("member@example.test", "123456", PERSON)
         assert gmail.called == (backend == "gmail")
         assert resend.called == (backend == "resend")
         if resend.called:
@@ -138,7 +146,6 @@ def test_local_environment_does_not_inherit_cloud_settings(gmail):
 def test_gmail_rejection_revokes_reset_without_leaking_address(monkeypatch):
     from uuid import uuid4
 
-    from fastapi.testclient import TestClient
     from sqlalchemy import text
 
     assert core.local
@@ -147,7 +154,7 @@ def test_gmail_rejection_revokes_reset_without_leaking_address(monkeypatch):
     def reject(*args, **kwargs):
         raise smtplib.SMTPAuthenticationError(535, b"private provider response")
 
-    monkeypatch.setattr(auth, "deliver", reject)
+    monkeypatch.setattr(auth_mail, "deliver", reject)
     with core.engine.begin() as conn:
         uid = conn.scalar(
             text("""INSERT INTO users(email, first_name,middle_name,last_name,username,avatar_id,gender,email_verified)
@@ -190,7 +197,7 @@ def test_name_escaped_in_email():
 
 
 def test_feedback_accepted_before_failed_quit(gmail):
-    from feedback_mail import confirmation
+    from data.mail.feedback import confirmation
 
     gmail.return_value.__exit__.side_effect = smtplib.SMTPResponseException(421, b"bye")
     deliver(
@@ -208,11 +215,11 @@ def test_feedback_accepted_before_failed_quit(gmail):
 
 
 def test_feedback_resend_idempotency(gmail, monkeypatch):
-    from feedback_mail import confirmation
+    from data.mail.feedback import confirmation
 
     monkeypatch.setenv("MAIL_BACKEND", "resend")
     monkeypatch.setenv("RESEND_API_KEY", "example")
-    with patch("mail_delivery.httpx.post") as send:
+    with patch("data.mail.delivery.httpx.post") as send:
         for _ in range(2):
             deliver(
                 "member@example.test",
@@ -227,7 +234,7 @@ def test_feedback_resend_idempotency(gmail, monkeypatch):
 
 
 def test_official_gmail_sender_can_receive_feedback(gmail, monkeypatch):
-    import feedback
+    from data.jobs import feedback
 
     monkeypatch.setattr(feedback, "local", False)
     monkeypatch.setenv("FEEDBACK_TO_EMAIL", core.env["GMAIL_USER"])
@@ -247,7 +254,7 @@ def test_local_signup_uses_explicit_gmail_sender(monkeypatch):
 
     from test_auth import base, client, names, password, remove_fixture
 
-    import feedback
+    from data.jobs import feedback
 
     sender = "pilot.sender@gmail.com"
     recipient = f"{uuid4().hex}@example.com"
@@ -258,11 +265,15 @@ def test_local_signup_uses_explicit_gmail_sender(monkeypatch):
     monkeypatch.setenv("LOCAL_GMAIL_ENABLED", "0")
     assert core.local and not core.configured()
     with (
-        patch("mail_delivery.smtplib.SMTP_SSL") as connect,
-        patch("mail_delivery.smtplib.SMTP") as mailpit,
+        patch("data.mail.delivery.smtplib.SMTP_SSL") as connect,
+        patch("data.mail.delivery.smtplib.SMTP") as mailpit,
     ):
         monkeypatch.setenv("LOCAL_GMAIL_ENABLED", "1")
-        assert core.configured() and main.status()["mail"] == "configured"
+        assert (
+            core.configured()
+            and TestClient(main.app).get("/api/v1/status").json()["mail"]
+            == "configured"
+        )
         assert feedback.owner_address() == sender
         c = client()
         res = c.post(base + "/auth/register/start", json={**names, "email": recipient})
