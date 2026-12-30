@@ -19,6 +19,7 @@ from data.audio.lifecycle import expire_recordings, flush_retired
 from data.database.runtime import engine
 from data.jobs import recaps
 from data.projections import project, project_many
+from data.repositories.builtin_recordings import claim_link, defer_link, link_verified
 from data.repositories.recordings import (
     WORKABLE,
     claim,
@@ -106,6 +107,43 @@ def catalog_recording(row: SynthesisRequest) -> tuple[str, int, bool]:
             )
 
 
+def prepare_catalog(*, limit=4, seconds=18):
+    """Bounded background refresh for direct SQL changes, including unused voices."""
+    deadline = time.monotonic() + seconds
+    processed = 0
+    for _ in range(limit):
+        if time.monotonic() >= deadline:
+            break
+        with engine.begin() as conn:
+            row = claim_link(conn)
+        if not row:
+            break
+        try:
+            if row["check_only"]:
+                key = catalog_key(row)
+                duration = cached_duration(key, formats.registry.current)
+                if not duration:
+                    raise RecordingFailure("missing_audio", permanent=True)
+                created = False
+            else:
+                key, duration, created = catalog_recording(row)
+            with engine.begin() as conn:
+                link_verified(conn, row, key, duration)
+            if created:
+                time.sleep(3.2)
+        except Exception as exc:  # Persist only a provider code or exception class.
+            error = (
+                exc
+                if isinstance(exc, RecordingFailure)
+                else RecordingFailure(type(exc).__name__)
+            )
+            with engine.begin() as conn:
+                defer_link(conn, row, error)
+            log("catalog_error", code=error.code, voice=row["voice_id"])
+        processed += 1
+    return processed
+
+
 def prewarm(limit, voices=None):
     if not 1 <= limit <= 20:
         raise ValueError("Expected 1–20 catalog entries")
@@ -115,7 +153,8 @@ def prewarm(limit, voices=None):
             SELECT b.id AS builtin_id,b.spoken_text,v.id AS voice_id,
                 1.00 AS speed,1.00 AS melody,:revision AS model_revision
             FROM (SELECT id,coalesce(spoken_text,display_text) AS spoken_text FROM builtin_fortunes WHERE active ORDER BY id LIMIT :limit) b
-            CROSS JOIN voices v WHERE v.active
+            JOIN builtin_recordings r ON r.builtin_id=b.id
+            JOIN voices v ON v.id=r.voice_id WHERE v.active
             AND (:all_voices OR v.id = ANY(CAST(:voices AS text[])))
             ORDER BY b.id,v.id
         """),
@@ -131,7 +170,9 @@ def prewarm(limit, voices=None):
         raise RecordingFailure("empty_catalog")
     generated = 0
     for row in rows:
-        _, ms, created = catalog_recording(row)
+        key, ms, created = catalog_recording(row)
+        with engine.begin() as conn:
+            link_verified(conn, row, key, ms)
         log("catalog_audio", voice=row["voice_id"], ms=ms, created=created)
         if created:
             generated += 1
@@ -198,6 +239,8 @@ def once():
         error = RecordingFailure(type(exc).__name__)
     with Session(engine) as db, db.begin():
         saved = finish(db, job, key, ms, error)
+        if job["builtin_id"] and not error and key and ms:
+            link_verified(db.connection(), job, store.media_key(key), ms)
         if not saved and not error:
             # The occasion may have closed while GlasLab was rendering.
             db.execute(
@@ -382,7 +425,7 @@ def main():
     parser.add_argument(
         "--limit",
         type=int,
-        help="Prewarm the first N catalog fortunes with selected voices (default: all active)",
+        help="Prewarm the first N catalog fortunes with selected voices (default: both catalog voices)",
     )
     parser.add_argument(
         "--voice",
@@ -423,7 +466,7 @@ def main():
                 next_cleanup = time.monotonic() + 30
                 expire_recordings()
                 recaps.drain()
-            if not once():
+            if not once() and not prepare_catalog(limit=1):
                 time.sleep(2)
         except Exception as exc:  # noqa: BLE001 - worker boundary must redact private errors
             log("worker_error", code=type(exc).__name__)

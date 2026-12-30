@@ -1190,6 +1190,8 @@ export interface components {
         };
         /** ArchivedFortune */
         ArchivedFortune: {
+            /** Recipient Name */
+            recipient_name: string | null;
             /** Display Text */
             display_text: string;
             /**
@@ -1242,6 +1244,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Content Version */
+            content_version: number;
             /** Display Text */
             display_text: string;
             /** Added */
@@ -1555,6 +1559,10 @@ export interface components {
             expected_version: number;
             /** Builtin Ids */
             builtin_ids: string[];
+            /** Builtin Versions */
+            builtin_versions?: {
+                [key: string]: number;
+            } | null;
             /** Expected Approval */
             expected_approval?: boolean | null;
         };

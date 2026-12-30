@@ -108,13 +108,17 @@ export async function account(p: Page, identity: string | string[]) {
 }
 
 export const catalogFortunes = [
-  "На сватбата ти ще се вие такова хоро, че краят му ще стигне съседното село!",
-  "Ще ти звънне шефът на банковия клон. „До петък да ти се намира милион?“",
-  "Ще чакате „мама“, ще чакате „тате“, а бебето ще каже „За мен едно лате!“",
+  "Ще имаш такава имунна система, че грипът покрай теб болничен ще взема!",
+  "Каръкът напуска твоята квартира, късметът долу с камион паркира!",
+  "Ще стане чудо! Всички от чата ще са свободни за голямата сватба!",
 ] as const;
 
 // Called from the open fortune editor. Select by full text, never by row order.
-export async function chooseFortunes(page: Page, ...texts: string[]) {
+export async function chooseFortunes(
+  page: Page,
+  contributor: string,
+  ...texts: string[]
+) {
   await button(page, "Добави от каталога").click();
   const catalog = page.getByRole("dialog", { name: "Избери от каталога" });
   const search = catalog.getByRole("searchbox", { name: "Търси късмет" });
@@ -135,12 +139,15 @@ export async function chooseFortunes(page: Page, ...texts: string[]) {
   expect(payload.expected_approval).toBe(false);
   expect(payload.builtin_ids).toHaveLength(texts.length);
   expect(new Set(payload.builtin_ids).size).toBe(texts.length);
+  expect(Object.keys(payload.builtin_versions)).toEqual(payload.builtin_ids);
+  for (const id of payload.builtin_ids)
+    expect(payload.builtin_versions[id]).toBeGreaterThan(0);
   expect(payload).not.toHaveProperty("count");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   for (const text of texts)
     await expect(
       page.locator(".entry").filter({ hasText: text }),
-    ).toContainText("От FortuneBite");
+    ).toContainText("От " + contributor);
 }
 
 export async function mailboxCode(p: Page, address: string, subject: string) {

@@ -236,6 +236,8 @@ def audio_tick():
                 attempt("storage-scan", lambda: scan(resume_only=True))
             remaining = queue_metrics()
         result["remaining"] = remaining
+        if acquired and not remaining["due"]:
+            attempt("catalog", worker.prepare_catalog)
         if remaining["oldest_deletion_seconds"] > 86400:
             failed.append("deletion_overdue")
         if remaining["overdue_seconds"] > 900:

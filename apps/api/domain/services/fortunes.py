@@ -116,7 +116,13 @@ def approve(repo: ProposalApproval, e: UUID, u: UUID, p: UUID) -> EventView:
     if not repo.delete_proposal(e, p):
         missing()
     if proposal["builtin_id"] is not None:
-        insert_catalog(repo, event, (proposal["builtin_id"],), approved=proposal)
+        insert_catalog(
+            repo,
+            event,
+            (proposal["builtin_id"],),
+            contributor=proposal["user_id"],
+            approved=proposal,
+        )
         return finish_addition(repo, event, u)
     values = fortune_fields(
         repo,
@@ -147,7 +153,9 @@ def check_undrawn(
     fortune = repo.fortune(e, f)
     if not fortune:
         missing()
-    if author is not None and fortune["author_id"] != author:
+    if author is not None and (
+        fortune["source"] != "manual" or fortune["author_id"] != author
+    ):
         forbidden()
     if repo.drawn(e, f):
         conflict("Това парче вече е изтеглено.", "already_drawn")
@@ -187,10 +195,16 @@ def insert_catalog(
     event: EventState,
     ids: Sequence[UUID],
     *,
-    proposer: UUID | None = None,
+    contributor: UUID,
+    review: bool = False,
     approved: ProposalForApproval | None = None,
+    versions: tuple[tuple[UUID, int], ...] | None = None,
 ) -> None:
     selected = repo.lock_catalog(event, ids)
+    if versions is not None and dict(versions) != {
+        item["id"]: item["content_version"] for item in selected
+    }:
+        conflict("Каталогът се промени. Избери късметите отново.", "catalog_changed")
     if len(selected) != len(ids) or (
         approved is not None
         and (
@@ -202,7 +216,7 @@ def insert_catalog(
             "Избран късмет вече е добавен или не е наличен. Обнови избора.",
             "catalog_changed",
         )
-    repo.save_catalog(event, selected, proposer)
+    repo.save_catalog(event, selected, contributor, review=review)
 
 
 def fill(repo: CatalogSubmission, e: UUID, u: UUID, data: Fill) -> FilledEvent:
@@ -214,7 +228,14 @@ def fill(repo: CatalogSubmission, e: UUID, u: UUID, data: Fill) -> FilledEvent:
     reserve(repo, event, size)
     if review:
         reserve_proposals(repo.proposal_count(e), size)
-        insert_catalog(repo, event, data.builtin_ids, proposer=u)
+    insert_catalog(
+        repo,
+        event,
+        data.builtin_ids,
+        contributor=u,
+        review=review,
+        versions=data.builtin_versions,
+    )
+    if review:
         return {**changed(repo, event, u), "added": 0, "proposed": size}
-    insert_catalog(repo, event, data.builtin_ids)
     return {**finish_addition(repo, event, u), "added": size, "proposed": 0}

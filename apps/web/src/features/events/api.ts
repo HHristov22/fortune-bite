@@ -9,8 +9,10 @@ export const management = (e: string) => ({
     nextBoundary([event]),
   stopPolling: (event: components["schemas"]["Management"]) => event.read_only,
 });
-export const archivedFortunes = (e: string) =>
-  read("/events/{e}/archive", { path: { e } });
+export const archivedFortunes = (e: string, ends_at: string | null) => ({
+  ...read("/events/{e}/archive", { path: { e } }),
+  boundary: () => nextBoundary([{ ends_at }]),
+});
 export const countsFor = (g: string, event_id: string) =>
   read("/groups/{g}/counts", { path: { g }, query: { event_id } });
 

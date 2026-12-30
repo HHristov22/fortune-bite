@@ -158,7 +158,12 @@ test("three independent members", async ({ browser }) => {
   await button(m, "Добави късмети").click();
   await expect(m.getByLabel("Текст на късмета")).toBeVisible();
   await expect(m.getByRole("spinbutton")).toHaveCount(0);
-  await chooseFortunes(m, catalogFortunes[0], catalogFortunes[1]);
+  await chooseFortunes(
+    m,
+    "Мария Христова",
+    catalogFortunes[0],
+    catalogFortunes[1],
+  );
   await expect(m.getByText("Добавени късмети · 4")).toBeVisible();
   await expect(button(m, "Подготви баницата")).toHaveCount(0);
   await expect(button(m, "Поднеси сега")).toHaveCount(0);
@@ -192,8 +197,8 @@ test("three independent members", async ({ browser }) => {
   const authors = new Map([
     ["Ще имаш 12 повода за празник!", "От Христо Христов"],
     ["Купи си по-голям куфар, ще ти трябва!", "От Мария Христова"],
-    [catalogFortunes[0], "От FortuneBite"],
-    [catalogFortunes[1], "От FortuneBite"],
+    [catalogFortunes[0], "От Мария Христова"],
+    [catalogFortunes[1], "От Мария Христова"],
   ]);
   const results = new Set<string>();
   for (const p of [h, m, y]) {
@@ -347,7 +352,7 @@ test("three independent members", async ({ browser }) => {
   });
   await button(m, "Добави късмети").click();
   await expect(m.getByRole("spinbutton")).toHaveCount(0);
-  await chooseFortunes(m, catalogFortunes[2]);
+  await chooseFortunes(m, "Мария Христова", catalogFortunes[2]);
   await expect(
     m.getByRole("img", { name: "Баница с 2 от 6 късмета" }),
   ).toBeVisible({
@@ -411,9 +416,8 @@ test("three independent members", async ({ browser }) => {
   await expect(y.locator("blockquote")).toHaveCount(6);
   await expect(y.getByText("От Христо Христов", { exact: true })).toBeVisible();
   await expect(y.getByText("От Мария Христова", { exact: true })).toHaveCount(
-    2,
+    5,
   );
-  await expect(y.getByText("От FortuneBite", { exact: true })).toHaveCount(3);
   await expect(link(y, "Управление")).toHaveCount(0);
   await expect(button(y, "Нов късмет")).toHaveCount(0);
   await expect(y.locator("audio")).toHaveCount(0);

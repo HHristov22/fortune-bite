@@ -20,6 +20,7 @@ class Draw(TypedDict):
     name: str | None
     avatar_id: int | None
     display_text: str
+    author_name: str | None
 
 
 def recap_letter(title: str, ends_at: datetime, draws: list[Draw]) -> Letter:
@@ -42,11 +43,12 @@ def recap_letter(title: str, ends_at: datetime, draws: list[Draw]) -> Letter:
         name = draw["name"] or "Бивш гост"
         avatar = draw["avatar_id"]
         fortune = draw["display_text"]
-        plain.append(f"№ {index} · {name}\n{fortune}")
+        author = "От " + (draw["author_name"] or "гост")
+        plain.append(f"№ {index} · {name}\n{fortune}\n{author}")
         if compact or avatar is None:
             rows.append(
                 f'<tr role="listitem"><td class="brief"><b>№ {index} · {escape(name)}</b>'
-                f"<br>{escape(fortune)}</td></tr>"
+                f'<br>{escape(fortune)}<div align="right" class="signature">{escape(author)}</div></td></tr>'
             )
         else:
             rows.append(
@@ -56,6 +58,7 @@ def recap_letter(title: str, ends_at: datetime, draws: list[Draw]) -> Letter:
                     name=escape(name),
                     number=index,
                     fortune=escape(fortune),
+                    author=escape(author),
                 )
             )
     if not rows:

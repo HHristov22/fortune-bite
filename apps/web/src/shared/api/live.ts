@@ -19,6 +19,9 @@ export function nextBoundary(events: Window[], now = Date.now()) {
       if (ms > 0) nearest = Math.min(nearest, ms);
     }
   }
-  // The stream reauthenticates within a minute. Don't overflow long JS timers.
-  return nearest <= 60_000 ? nearest + 100 : false;
+  // No write is needed at midnight, even for an already closed table.
+  // Re-evaluate very distant deadlines before they overflow a JS timer.
+  return Number.isFinite(nearest)
+    ? Math.min(nearest + 100, 2_000_000_000)
+    : false;
 }

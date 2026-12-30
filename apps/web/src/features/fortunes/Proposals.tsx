@@ -1,3 +1,4 @@
+import { authorLabel } from "../../shared/authorLabel";
 import { useChange } from "../changes";
 import { MAX_FORTUNES } from "../../api/generated/limits";
 import { reviewProposal } from "./api";
@@ -27,17 +28,10 @@ export function Proposals({ event: e }: { event: Review }) {
       </h2>
       {e.is_owner && full && <p>Баницата е пълна.</p>}
       <Feedback error={review.error} />
-      {shown.map(({ id, display_text, author_name, source }) => (
+      {shown.map(({ id, display_text, author_name }) => (
         <div className="entry fortune-sheet grid gap-2" key={id}>
           <p>{display_text}</p>
-          {source === "builtin" ? (
-            <>
-              <b>От FortuneBite</b>
-              {e.is_owner && <small>Предложено от {author_name}</small>}
-            </>
-          ) : (
-            e.is_owner && <b>От {author_name}</b>
-          )}
+          <b>{authorLabel({ author_name })}</b>
           <div className="row">
             {e.is_owner ? (
               <>

@@ -51,11 +51,10 @@ export function useData<T>(
         : (freshFor ?? 0),
     refetchInterval: ({ state }) => {
       if (state.data !== undefined && stopPolling?.(state.data)) return false;
-      if (poll) return poll;
+      const deadline = state.data !== undefined && boundary?.(state.data);
+      if (poll) return deadline ? Math.min(poll, deadline) : poll;
       if (live && state.status === "error" && !state.data) return 15000;
-      return state.data !== undefined && boundary
-        ? boundary(state.data)
-        : false;
+      return deadline || false;
     },
     enabled,
   });

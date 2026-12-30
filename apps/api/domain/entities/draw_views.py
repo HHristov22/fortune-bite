@@ -15,6 +15,7 @@ class FortuneText(TypedDict):
 
 
 class ArchiveEntry(FortuneText):
+    recipient_name: str | None
     audio_url: None
 
 

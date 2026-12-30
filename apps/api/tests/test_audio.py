@@ -14,6 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy import event as sql_event
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from test_groups import household
 
@@ -25,11 +26,14 @@ from data.database import runtime as core
 from data.jobs import audio as worker
 from data.jobs import maintenance as housekeeping
 from data.repositories import recordings
+from data.repositories.catalog import import_catalog
+from domain.catalog import canonical
 from domain.policies.recordings import RecordingFailure
 from migrations.versions import (
     account_recovery,
     audio_maintenance,
     avatars,
+    builtin_recordings,
     fortune_recaps,
     inbox_notifications,
     moderation,
@@ -196,6 +200,7 @@ def queue(monkeypatch, tmp_path):
                     references,
                     audio_maintenance,
                     fortune_recaps,
+                    builtin_recordings,
                 ):
                     step.upgrade()
             assert not audio_queue.enqueue(conn, event)
@@ -1163,23 +1168,27 @@ def test_automatic_reading_in_background_preserves_display_and_old_assets(
     assert sent == [prepared, original]
 
 
-def test_prewarm_selected_readers(monkeypatch):
+def test_prewarm_selected_readers(queue, monkeypatch):
+    engine, _, _ = queue
+    with engine.begin() as conn:
+        assert import_catalog(conn) == 10
     calls = []
 
     def cached(row):
         calls.append((row["builtin_id"], row["voice_id"]))
-        return "sample", 5000, False
+        return worker.catalog_key(row), 5000, False
 
     monkeypatch.setattr(worker, "catalog_recording", cached)
-    assert worker.prewarm(20, ["lora", "yavor"]) == dict(generated=0, reused=40)
-    assert len(set(calls)) == 40
+    assert worker.prewarm(10, ["lora", "yavor"]) == dict(generated=0, reused=20)
+    assert worker.prewarm(10) == dict(generated=0, reused=20)
+    assert len(set(calls)) == 20
     assert {voice for _, voice in calls} == {"lora", "yavor"}
     with pytest.raises(ValueError):
         worker.prewarm(21)
 
 
 @pytest.mark.skipif(
-    os.getenv("REAL_CATALOG_AUDIO") != "1", reason="Opt in to six real GlasLab calls"
+    os.getenv("REAL_CATALOG_AUDIO") != "1", reason="Opt in to two real GlasLab calls"
 )
 def test_real_catalog_audio(monkeypatch, tmp_path):
     assert core.local and core.engine.url.database.startswith("fb_qa_")
@@ -1189,7 +1198,7 @@ def test_real_catalog_audio(monkeypatch, tmp_path):
     with core.engine.connect() as conn:
         assert (
             conn.scalar(text("select count(*) from builtin_fortunes where active"))
-            == 20
+            == 10
         )
         assert set(conn.scalars(text("select id from voices where active"))) == {
             "ivo",
@@ -1200,11 +1209,11 @@ def test_real_catalog_audio(monkeypatch, tmp_path):
             "yavor",
         }
     first = worker.prewarm(1)
-    assert first["generated"] + first["reused"] == 6
+    assert first["generated"] + first["reused"] == 2
     monkeypatch.setattr(
         glaslab, "synthesize", lambda _: pytest.fail("unexpected synthesis")
     )
-    assert worker.prewarm(1) == dict(generated=0, reused=6)
+    assert worker.prewarm(1) == dict(generated=0, reused=2)
 
 
 def test_catalog_cache_is_shared_but_permissions_are_not(queue, monkeypatch):
@@ -1242,7 +1251,7 @@ def test_catalog_cache_is_shared_but_permissions_are_not(queue, monkeypatch):
     assert worker.once()
     with engine.begin() as conn:
         audio_queue.enqueue_new(conn, other, b)
-    assert worker.once()
+        assert audio_queue.ready(conn, other)
     assert not worker.once()
     assert len(calls) == 1
     key = worker.catalog_key(calls[0])
@@ -1277,7 +1286,21 @@ def test_catalog_cache_is_shared_but_permissions_are_not(queue, monkeypatch):
     )
     store.delete(key)
     assert client.get(personal, headers=guest).status_code != 200
+    with engine.connect() as conn:
+        assert (
+            conn.scalar(
+                text("select status from builtin_recordings where voice_id='lora'")
+            )
+            == "pending"
+        )
     assert worker.once() and len(calls) == 2
+    with engine.connect() as conn:
+        assert (
+            conn.scalar(
+                text("select object_key from builtin_recordings where voice_id='lora'")
+            )
+            == key
+        )
     assert client.get(personal, headers=guest).content == mp3[0]
     with engine.begin() as conn:
         conn.execute(
@@ -1340,7 +1363,7 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
         glaslab, "synthesize", lambda _: pytest.fail("Unexpected synthesis")
     )
     readers = ["lora", "yavor"]
-    assert worker.prewarm(20, readers) == dict(generated=0, reused=40)
+    assert worker.prewarm(10, readers) == dict(generated=0, reused=20)
     with core.engine.connect() as conn:
         readings = dict(
             conn.execute(
@@ -1379,14 +1402,13 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
                 )
                 for item in choices
             }
-            assert len(expected) == 20
+            assert len(expected) == 10
             selected = host.post(
                 base + "/fill-builtin", json={"builtin_ids": ids, "expected_version": 1}
             )
             assert selected.status_code == 200 and selected.json()["status"] == "open"
-            for _ in range(len(ids)):
-                assert worker.once()
-            assert host.get(base + "/me").json()["remaining"] == 20
+            assert not worker.once()
+            assert host.get(base + "/me").json()["remaining"] == 10
             for _ in range(len(ids)):
                 result = host.post(base + "/draw", json={"request_id": str(uuid4())})
                 assert result.status_code == 201
@@ -1399,7 +1421,7 @@ def test_full_catalog_playback_without_synthesis(monkeypatch, tmp_path):
                 )
                 received.add(response.content)
             assert not expected
-    assert len(received) == 40
+    assert len(received) == 20
 
 
 @pytest.mark.parametrize("cached", [True, False])
@@ -1516,3 +1538,184 @@ def test_quota_survives_cancellation_during_synthesis(queue, monkeypatch, lost):
             None if lost == "occasion" else "running"
         )
         assert recordings.claim(conn) is None
+
+
+def test_database_catalog_refresh_and_concurrent_edit(queue, monkeypatch):
+    engine, _, _ = queue
+    calls = []
+    data = glaslab.validate_audio(recording(b"\x00\x40\x00\xc0" * 1200))
+    monkeypatch.setattr(worker.time, "sleep", lambda _: None)
+    with engine.begin() as conn:
+        b = conn.scalar(
+            text("""INSERT INTO builtin_fortunes(display_text,spoken_text)
+            VALUES ('Късмет   за БДЖ!', 'Късмет за бе де же!') RETURNING id""")
+        )
+        assert import_catalog(conn) == 1
+        folded = conn.scalar(
+            text(
+                "INSERT INTO builtin_fortunes(display_text) VALUES (:text) RETURNING normalized_key"
+            ),
+            {"text": "  УСПЕХ   Weiß ѝ! "},
+        )
+        assert folded == canonical("успех WEISS ѝ!")
+        conn.execute(
+            text("DELETE FROM builtin_fortunes WHERE normalized_key=:key"),
+            {"key": folded},
+        )
+        assert conn.scalar(
+            text("SELECT normalized_key FROM builtin_fortunes")
+        ) == canonical("КЪСМЕТ за бдж!")
+        with pytest.raises(IntegrityError), conn.begin_nested():
+            conn.execute(
+                text(
+                    "INSERT INTO builtin_fortunes(display_text) VALUES ('  КЪСМЕТ за БДЖ! ')"
+                )
+            )
+        assert conn.execute(
+            text("SELECT voice_id,status FROM builtin_recordings ORDER BY voice_id")
+        ).all() == [("lora", "pending"), ("yavor", "pending")]
+
+    def render(row):
+        calls.append((row["voice_id"], row["spoken_text"]))
+        if len(calls) == 1:
+            # The operator replaces the text while the first recording is in flight.
+            with engine.begin() as conn:
+                conn.exec_driver_sql("SET LOCAL lock_timeout='1s'")
+                conn.execute(
+                    text("UPDATE builtin_fortunes SET display_text='Нов късмет!'")
+                )
+        return data
+
+    monkeypatch.setattr(glaslab, "synthesize", render)
+    assert worker.prepare_catalog(limit=1) == 1
+    with engine.begin() as conn:
+        assert conn.scalar(text("SELECT spoken_text FROM builtin_fortunes")) is None
+        assert (
+            conn.scalar(
+                text("SELECT count(*) FROM builtin_recordings WHERE status='pending'")
+            )
+            == 2
+        )
+        conn.execute(text("UPDATE builtin_fortunes SET active=false"))
+    assert not worker.prepare_catalog()
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE builtin_fortunes SET active=true"))
+    assert worker.prepare_catalog() == 2
+    assert calls == [
+        ("lora", "Късмет за бе де же!"),
+        ("lora", "Нов късмет!"),
+        ("yavor", "Нов късмет!"),
+    ]
+    with engine.begin() as conn:
+        for reader, key in conn.execute(
+            text(
+                "SELECT voice_id,object_key FROM builtin_recordings WHERE status='ready'"
+            )
+        ):
+            assert key == worker.catalog_key(
+                dict(
+                    builtin_id=b,
+                    voice_id=reader,
+                    spoken_text="Нов късмет!",
+                    model_revision=glaslab.MODEL_REVISION,
+                    speed=1,
+                    melody=1,
+                )
+            )
+        conn.execute(text("UPDATE builtin_fortunes SET display_text=display_text"))
+        assert (
+            conn.scalar(
+                text("SELECT count(DISTINCT object_key) FROM builtin_recordings")
+            )
+            == 2
+        )
+    assert not worker.prepare_catalog()
+
+
+def test_database_catalog_migration_checks_files_only(queue, monkeypatch):
+    engine, _, _ = queue
+    with engine.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            builtin_recordings.downgrade()
+            conn.execute(
+                text("""INSERT INTO builtin_fortunes(display_text,normalized_key)
+                VALUES ('Щастие!',:key)"""),
+                {"key": canonical("Щастие!")},
+            )
+            builtin_recordings.upgrade()
+        assert (
+            conn.scalar(
+                text("SELECT count(*) FROM builtin_recordings WHERE check_only")
+            )
+            == 2
+        )
+    monkeypatch.setattr(
+        glaslab, "synthesize", lambda _: pytest.fail("unwanted paid synthesis")
+    )
+    assert worker.prepare_catalog() == 2
+    assert not worker.prepare_catalog()
+    with engine.begin() as conn:
+        assert (
+            conn.scalar(
+                text(
+                    "SELECT count(*) FROM builtin_recordings WHERE status='failed' AND last_error_code='missing_audio'"
+                )
+            )
+            == 2
+        )
+        conn.execute(text("UPDATE builtin_fortunes SET spoken_text='Успех!'"))
+        assert (
+            conn.scalar(
+                text(
+                    "SELECT count(*) FROM builtin_recordings WHERE NOT check_only AND status='pending' AND last_error_code IS NULL"
+                )
+            )
+            == 2
+        )
+
+
+def test_catalog_background_retries_only_the_missing_voice(queue, monkeypatch):
+    engine, _, _ = queue
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE jobs SET run_after=now()+interval '1 hour'"))
+        conn.execute(
+            text("INSERT INTO builtin_fortunes(display_text) VALUES ('Радост!')")
+        )
+    data = glaslab.validate_audio(recording(b"\x00\x40\x00\xc0" * 1200))
+    calls = []
+
+    def synth(row):
+        calls.append(row["voice_id"])
+        if len(calls) == 2:
+            raise RecordingFailure("temporary", delay=60)
+        return data
+
+    monkeypatch.setattr(glaslab, "synthesize", synth)
+    monkeypatch.setattr(worker.time, "sleep", lambda _: None)
+    assert not housekeeping.audio_tick()["failed"]
+    assert calls == ["lora", "yavor"]
+    assert not worker.prepare_catalog()
+    with engine.begin() as conn:
+        assert (
+            conn.scalar(
+                text("SELECT voice_id FROM builtin_recordings WHERE status='ready'")
+            )
+            == "lora"
+        )
+        assert (
+            conn.scalar(
+                text(
+                    "UPDATE builtin_recordings SET run_after=now() WHERE status='pending' RETURNING attempts"
+                )
+            )
+            == 1
+        )
+    assert worker.prepare_catalog() == 1
+    assert calls == ["lora", "yavor", "yavor"]
+    with engine.connect() as conn:
+        assert (
+            conn.scalar(
+                text("SELECT count(*) FROM builtin_recordings WHERE status='ready'")
+            )
+            == 2
+        )

@@ -1,4 +1,3 @@
-import { day, minute } from "../../shared/api/client";
 import type { components } from "../../api/generated/types";
 import { read, write } from "../../shared/api/endpoints";
 import type { Refresh } from "../changes";
@@ -7,11 +6,10 @@ import type { Refresh } from "../changes";
 // even when the expected decision is direct entry.
 type Intent = { expected_approval: boolean };
 
+// Catalog edits in PostgreSQL do not bump the event version. Refresh on each open.
 export const catalog = (e: string, version: number) => ({
   version,
   ...read("/events/{e}/catalog", { path: { e } }),
-  freshFor: day,
-  keepFor: 30 * minute,
 });
 
 export function addFortune(

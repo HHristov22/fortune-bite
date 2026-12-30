@@ -37,6 +37,7 @@ class Result(BaseModel):
 
 
 class ArchivedFortune(BaseModel):
+    recipient_name: str | None
     display_text: str
     source: Literal["builtin", "manual"]
     author_name: str | None

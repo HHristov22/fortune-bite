@@ -125,6 +125,25 @@
   background: #e2eee4;
   color: var(--green);
 }
+.account-nav button.fb-entry {
+  background: #fff0cd;
+  color: #154238;
+  margin: 0;
+}
+.account-nav button.fb-entry:hover {
+  background: #ffe5a7;
+}
+.account-nav .fb-entry svg {
+  color: #aa2336;
+}
+.account-nav hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin-top: 0.35rem;
+}
+.account-nav hr + button {
+  margin-top: 0;
+}
 .account-nav button {
   color: var(--color-clay);
   margin-top: 0.65rem;
@@ -860,5 +879,38 @@ button.delete-table:hover {
   }
   .catalog-summary {
     gap: 0.25rem;
+  }
+}
+
+.recap-recipient {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  color: #0b493d;
+  margin-bottom: 0.55rem;
+}
+.recap-recipient span {
+  padding: 0.1rem 0.55rem;
+  background: #fff7e5;
+  border: 1px solid #e6ca94;
+  border-radius: 1rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #774315;
+  white-space: nowrap;
+}
+.recap-slip > footer {
+  margin-top: 0.65rem;
+  font-size: 0.83rem;
+  font-weight: 650;
+  text-align: right;
+  color: #93324a;
+}
+
+@media (max-width: 44.99rem) {
+  .fortune-sheets.recap-list {
+    max-height: none;
+    overflow: visible;
   }
 }

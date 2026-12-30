@@ -5,7 +5,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from data.audio import queue
+from data.audio import queue, storage
 from data.database.runtime import consume_limit
 from data.projections import optional_scalar, project_many, project_optional, scalar
 from domain.entities.recordings import AudioAccess, RecordingVersion, VoiceInfo
@@ -77,6 +77,15 @@ class PostgresAudioRepository:
                 {"a": asset, "k": row["object_key"]},
             ),
         ):
+            key = row["object_key"]
+            if key and storage.CATALOG.fullmatch(key):
+                # Stop offering this exact missing file to new tables during repair.
+                self.db.execute(
+                    text("""UPDATE builtin_recordings
+                        SET object_key=NULL,duration_ms=NULL,run_after=now(),attempts=0
+                        WHERE object_key=:key"""),
+                    {"key": storage.media_key(key)},
+                )
             queue.reset(self.db, asset)
             self.db.execute(
                 text(

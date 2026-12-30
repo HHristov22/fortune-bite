@@ -26,11 +26,11 @@ from presentation.routers import draws, events
 def loaded():
     assert core.local
     with core.engine.begin() as conn:
-        assert import_catalog(conn) == import_catalog(conn) == 20
+        assert import_catalog(conn) == import_catalog(conn) == 10
         assert conn.execute(
             text("""SELECT count(*),count(DISTINCT normalized_key)
             FROM builtin_fortunes WHERE active""")
-        ).one() == (20, 20)
+        ).one() == (10, 10)
 
 
 def draft_group(host, name):
@@ -243,7 +243,10 @@ def test_mixed_and_visibility(party):
     assert check(action(host, path, "fill-builtin", count=2))["added"] == 2
     fortunes = check(host.get(path + "/manage"))["fortunes"]
     assert (
-        sum(f["source"] == "builtin" and f["author_name"] is None for f in fortunes)
+        sum(
+            f["source"] == "builtin" and f["author_id"] == ids["maria"]
+            for f in fortunes
+        )
         == 2
     )
     assert {f["author_id"] for f in fortunes if f["source"] == "manual"} == {
@@ -465,7 +468,9 @@ def test_moderation_and_open_access(party):
     check(writers(host, path, "all"))
     assert check(write(user, path, "Свободно!"), 201)["remaining"] == 1
     assert check(action(other, path, "fill-builtin"))["remaining"] == 2
-    assert not check(other.get(path + "/manage"))["fortunes"]
+    assert [
+        row["source"] for row in check(other.get(path + "/manage"))["fortunes"]
+    ] == ["builtin"]
     assert action(user, path, "close").status_code == 403
     check(action(host, path, "close"))
     assert {
@@ -649,14 +654,15 @@ def test_builtin_result_and_expiry(party):
     assert check(host.get(path + "/manage"))["status"] == "open"
     assert check(clients["guest"].get(path + "/me"))["can_draw"]
     result = check(host.post(path + "/draw", json={}), 201)
-    assert result["source"] == "builtin" and result["author_name"] is None
+    assert result["source"] == "builtin" and result["author_name"] == "Тест Потребител"
     assert check(host.get(path + "/me"))["result"] == result
     assert not check(clients["guest"].get("/history"))
     check(action(host, path, "close"))
     assert check(clients["guest"].get(path + "/archive")) == [
         {
             "display_text": result["display_text"],
-            "author_name": None,
+            "author_name": "Тест Потребител",
+            "recipient_name": None,
             "source": "builtin",
             "audio_url": None,
         }
@@ -810,8 +816,15 @@ def test_expired_tray_cannot_be_extended(party):
         assert write(actor, path, "Лято!").status_code == 409
         archive = check(actor.get(path + "/archive"))
         assert {f["display_text"] for f in archive} == {"Пролет!", "Зима!"}
+        assert [f["recipient_name"] for f in archive] == ["Тест Потребител", None]
         for f in archive:
-            assert set(f) == {"display_text", "author_name", "source", "audio_url"}
+            assert set(f) == {
+                "display_text",
+                "author_name",
+                "source",
+                "audio_url",
+                "recipient_name",
+            }
             assert (
                 f["source"] == "manual" and f["author_name"] and f["audio_url"] is None
             )
@@ -1285,7 +1298,7 @@ def test_new_table_starts_empty_and_accepts_manual_and_catalog_fortunes(party):
     assert pieces["manual"]["author_id"] == users["maria"]
     assert pieces["manual"]["display_text"] == "12 пътешествия!"
     assert "spoken_text" not in pieces["manual"]
-    assert pieces["builtin"]["author_id"] is None
+    assert pieces["builtin"]["author_id"] == users["maria"]
 
 
 def test_table_creation_rejects_embedded_fortunes(party):
@@ -1299,13 +1312,72 @@ def test_table_creation_rejects_embedded_fortunes(party):
     assert owner.post("/catalog/suggestion", json={}).status_code == 404
 
 
+def test_changed_database_text_requires_a_new_selection(party):
+    clients, _, _, path = party
+    owner = start(party)
+    with core.engine.begin() as conn:
+        key = str(
+            conn.scalar(
+                text(
+                    "INSERT INTO builtin_fortunes(display_text) VALUES ('Първи вариант') RETURNING id"
+                )
+            )
+        )
+
+    def choice():
+        return next(
+            item for item in check(owner.get(path + "/catalog")) if item["id"] == key
+        )
+
+    try:
+        prior = choice()
+        initial = version(owner, path)
+        with core.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE builtin_fortunes SET display_text='Нов вариант' WHERE id=:key"
+                ),
+                {"key": key},
+            )
+        current = choice()
+        assert current["content_version"] == prior["content_version"] + 1
+        data = {
+            "expected_version": initial,
+            "builtin_ids": [key],
+            "builtin_versions": {key: prior["content_version"]},
+        }
+        for actor in (owner, clients["guest"]):
+            result = check(actor.post(path + "/fill-builtin", json=data), 409)
+            assert result["detail"]["code"] == "catalog_changed"
+        assert version(owner, path) == initial
+        data["builtin_versions"][key] = current["content_version"]
+        assert check(owner.post(path + "/fill-builtin", json=data))["added"] == 1
+        with core.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE builtin_fortunes SET display_text='Следващ вариант' WHERE id=:key"
+                ),
+                {"key": key},
+            )
+        assert (
+            check(owner.post(path + "/draw", json={}), 201)["display_text"]
+            == current["display_text"]
+        )
+    finally:
+        with core.engine.begin() as conn:
+            conn.execute(
+                text("UPDATE builtin_fortunes SET active=false WHERE id=:key"),
+                {"key": key},
+            )
+
+
 def test_catalog_requires_explicit_atomic_selection(party):
     clients, _, _, path = party
     owner = start(party)
     guest = clients["hristo"]
     rows = check(owner.get(path + "/catalog"))
     assert check(guest.get(path + "/catalog")) == rows
-    assert len(rows) == 20 and not any(item["added"] for item in rows)
+    assert len(rows) == 10 and not any(item["added"] for item in rows)
     first, second = rows[6], rows[3]
 
     def choose(*ids):
@@ -1377,7 +1449,7 @@ def test_last_piece_removal_and_draw_protection(party):
     assert owner.delete(url, headers={"If-Match": "1"}).status_code == 409
 
 
-def test_catalog_sync_drops_unused_entries_without_breaking_prior_tables(party):
+def test_catalog_seed_respects_database_changes_and_prior_tables(party):
     owner = start(party)
     path = party[-1]
     with core.engine.begin() as conn:
@@ -1388,21 +1460,21 @@ def test_catalog_sync_drops_unused_entries_without_breaking_prior_tables(party):
     try:
         check(action(owner, path, "fill-builtin", builtin_ids=[str(old)]))
         with core.engine.begin() as conn:
-            assert import_catalog(conn) == 20
+            conn.execute(
+                text("UPDATE builtin_fortunes SET active=false WHERE id=ANY(:ids)"),
+                {"ids": [old, unused]},
+            )
+            assert import_catalog(conn) == 10
             assert (
                 conn.scalar(
-                    text("select active from builtin_fortunes where id=:id"),
-                    {"id": old},
+                    text(
+                        "select count(*) from builtin_fortunes where id=ANY(:ids) and not active"
+                    ),
+                    {"ids": [old, unused]},
                 )
-                is False
+                == 2
             )
-            assert (
-                conn.scalar(
-                    text("select id from builtin_fortunes where id=:id"), {"id": unused}
-                )
-                is None
-            )
-        assert len(check(owner.get(path + "/catalog"))) == 20
+        assert len(check(owner.get(path + "/catalog"))) == 10
         assert check(owner.post(path + "/draw", json={}), 201)[
             "display_text"
         ].startswith("Минал текст")
@@ -1469,10 +1541,30 @@ def test_guest_catalog_proposals_are_private_and_atomic(party):
     assert race(lambda: owner.post(approve), lambda: owner.post(approve)) == [200, 404]
     check(owner.post(proposed[choices[1]["display_text"]] + "/reject"))
     drawn = check(other.post(path + "/draw", json={}), 201)
-    assert drawn["source"] == "builtin" and drawn["author_name"] is None
+    assert drawn["source"] == "builtin" and drawn["author_name"] == "Тест Потребител"
     assert drawn["display_text"] == choices[0]["display_text"]
     direct = check(action(other, path, "fill-builtin", builtin_ids=[second]))
     assert direct["proposed"] == 0 and direct["added"] == 1 and direct["remaining"] == 1
+    items = {
+        f["display_text"]: f for f in check(owner.get(path + "/manage"))["fortunes"]
+    }
+    assert items[choices[0]["display_text"]]["author_id"] == party[1]["hristo"]
+    direct_piece = items[choices[1]["display_text"]]
+    assert direct_piece["author_id"] == party[1]["guest"]
+    assert check(other.get("/history"))[0]["author_name"] == "Тест Потребител"
+    assert (
+        other.patch(
+            path + "/fortunes/" + direct_piece["id"],
+            json={"display_text": "Променен", "content_version": 1},
+        ).status_code
+        == 403
+    )
+    assert (
+        other.delete(
+            path + "/fortunes/" + direct_piece["id"], headers={"If-Match": "1"}
+        ).status_code
+        == 403
+    )
 
 
 def test_catalog_approval_uses_original_voice_source(party):
@@ -1497,7 +1589,10 @@ def test_catalog_approval_uses_original_voice_source(party):
             where e.id=:e"""),
             {"e": path.split("/")[-1]},
         ).one()
-        assert str(result.builtin_id) == row["id"] and result.author_id is None
+        assert (
+            str(result.builtin_id) == row["id"]
+            and str(result.author_id) == party[1]["guest"]
+        )
         assert result.voice_id == "yavor" and result.status == "pending"
 
 
@@ -1522,7 +1617,12 @@ def test_pending_catalog_proposal_survives_catalog_refresh(party):
             )
         assert owner.post(decision + "/approve").status_code == 409
         with core.engine.begin() as conn:
-            assert import_catalog(conn) == 20
+            assert import_catalog(conn) == 11
+            conn.execute(
+                text("update builtin_fortunes set active=false where id=:key"),
+                {"key": key},
+            )
+            assert import_catalog(conn) == 10
             assert (
                 conn.scalar(
                     text("select active from builtin_fortunes where id=:key"),

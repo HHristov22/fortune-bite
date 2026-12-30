@@ -11,6 +11,7 @@ from presentation.schemas.inputs import Voice
 
 class CatalogItem(BaseModel):
     id: UUID
+    content_version: int
     display_text: str
     added: bool
 

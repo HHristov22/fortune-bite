@@ -51,6 +51,7 @@ class MemberCounts(TypedDict):
 
 
 class FortuneVersion(TypedDict):
+    source: Literal["builtin", "manual"]
     author_id: UUID | None
     content_version: int
 
@@ -60,7 +61,6 @@ class FortuneView(FortuneVersion):
     display_text: str
     author_name: str | None
     drawn: bool
-    source: Literal["builtin", "manual"]
 
 
 class ProposalView(TypedDict):
@@ -86,6 +86,7 @@ class ManagementView(ContributionsView, MemberCounts):
 
 class CatalogChoice(TypedDict):
     id: UUID
+    content_version: int
     display_text: str
     added: bool
 
@@ -94,6 +95,7 @@ class CatalogEntry(TypedDict):
     """Only the locked catalog selection includes the reading and deduplication key."""
 
     id: UUID
+    content_version: int
     display_text: str
     spoken_text: str | None
     normalized_key: str

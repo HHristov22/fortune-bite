@@ -60,6 +60,7 @@ def test_one_private_column_invalidates_the_entire_archive_result():
         "display_text": "private-text",
         "source": "manual",
         "author_name": None,
+        "recipient_name": None,
         "audio_url": None,
     }
     assert project_many(ArchiveEntry, [row]) == [row]

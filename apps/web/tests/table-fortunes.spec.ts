@@ -158,7 +158,7 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
   expect(writes).toHaveLength(0);
   await button(page, "Сложи трапеза").click();
   await expect(page.getByText("Добавени късмети · 0")).toBeVisible();
-  const recap = page.getByText(/всеки на трапезата ще научи по имейл/);
+  const recap = page.getByText(/всички на трапезата ще видят тук и по имейл/);
   await expect(recap).toHaveCount(0);
   const counts = page.getByRole("table", {
     name: "Парчета от „Край камината“",
@@ -206,11 +206,11 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
   await expect(page.getByRole("dialog").locator("textarea")).toHaveCount(1);
   await expect(page.getByRole("spinbutton")).toHaveCount(0);
   await expect(button(page, "Добави от каталога")).toHaveCount(1);
-  await chooseFortunes(page, catalogFortunes[0]);
+  await chooseFortunes(page, "Мария Николова", catalogFortunes[0]);
   await expect(page.getByText("Добавени късмети · 1")).toBeVisible();
-  await expect(page.getByText("От FortuneBite", { exact: true })).toHaveCount(
-    1,
-  );
+  await expect(
+    page.getByText("От Мария Николова", { exact: true }),
+  ).toHaveCount(1);
   await expect(page.getByText("Баницата е на трапезата!")).toBeVisible();
   await expect(recap).toBeVisible();
   await link(page, "Управление").click();
@@ -225,7 +225,7 @@ test("a new table starts empty and supports catalog, manual and edited fortunes"
   await expect(dialog.locator("textarea")).toHaveCount(1);
   await button(page, "Добави от каталога").click();
   const search = page.getByRole("searchbox", { name: "Търси късмет" });
-  await expect(page.getByRole("checkbox")).toHaveCount(20);
+  await expect(page.getByRole("checkbox")).toHaveCount(10);
   await search.fill("несъществуващтекст");
   await expect(
     page.getByText("Няма съвпадения. Опитай с друга дума."),
@@ -326,4 +326,114 @@ test("an unavailable current voice is retained without resending the deadline", 
   await page.reload();
   expect(response.request().postDataJSON()).not.toHaveProperty("ends_on");
   await expect(page.getByText(/^До .* включително$/)).toBeVisible();
+});
+
+test("reopening the picker reads the edited catalog without a table change", async ({
+  page,
+}) => {
+  await account(page, ["Яна", "Иванова", "Тестова"]);
+  await link(page, "Сложи трапеза").click();
+  await page.getByLabel("Име на трапезата").fill("Промяна в каталога");
+  await button(page, "Сложи трапеза").click();
+  await button(page, "Добави късмети").click();
+  const browse = button(page, "Добави от каталога");
+  await browse.click();
+  const dialog = page.getByRole("dialog", { name: "Избери от каталога" });
+  await expect(dialog.getByRole("checkbox")).toHaveCount(10);
+  await dialog.getByRole("button", { name: "Затвори", exact: true }).click();
+  const replacement = "Нов късмет от базата!";
+  await page.route("**/api/v1/events/*/catalog", async (route) => {
+    const response = await route.fetch();
+    const [item] = await response.json();
+    await route.fulfill({
+      response,
+      json: [{ ...item, display_text: replacement }],
+    });
+  });
+  await browse.click();
+  await expect(dialog.getByRole("checkbox")).toHaveCount(1);
+  await expect(
+    dialog.getByRole("checkbox", { name: replacement }),
+  ).toBeVisible();
+});
+
+test("the open table shows the signed results at the deadline without reload", async ({
+  page,
+}) => {
+  await account(page, ["Яна", "Иванова", "Тестова"]);
+  let end = 0;
+  await page.route("**/api/v1/groups/*/overview", async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    end ||= Date.now() + 2200;
+    const closed = Date.now() >= end;
+    await route.fulfill({
+      response,
+      json: {
+        ...data,
+        event: {
+          ...data.event,
+          status: closed ? "closed" : "open",
+          read_only: closed,
+          ends_at: new Date(end).toISOString(),
+          remaining: 0,
+          count: 2,
+          total: 2,
+        },
+      },
+    });
+  });
+  await page.route("**/api/v1/events/*/archive", async (route) => {
+    await route.fulfill({
+      json: [
+        {
+          display_text: catalogFortunes[0],
+          recipient_name: "Иван Петров",
+          source: "builtin",
+          author_name: "Яна Тестова",
+          audio_url: null,
+        },
+        {
+          display_text: "Щастие!",
+          recipient_name: "Яна Тестова",
+          source: "manual",
+          author_name: "Иван Петров",
+          audio_url: null,
+        },
+      ],
+    });
+  });
+  await link(page, "Сложи трапеза").click();
+  await page.getByLabel("Име на трапезата").fill("Новогодишна баница");
+  await page.getByLabel("Как да поднесем късметите?").selectOption("text_only");
+  await button(page, "Сложи трапеза").click();
+  await expect(button(page, "Добави късмети")).toBeVisible();
+  const slips = page.locator(".recap-slip");
+  await expect(slips).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "На кого какво се падна?" }),
+  ).toBeVisible({ timeout: 8000 });
+  await expect(slips.locator(".recap-recipient b")).toHaveText([
+    "Иван Петров",
+    "Яна Тестова",
+  ]);
+  await expect(slips.first().locator(".recap-recipient")).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  await expect(slips.locator("footer")).toHaveText([
+    "От Яна Тестова",
+    "От Иван Петров",
+  ]);
+  await expect(slips.first().locator("footer")).toHaveCSS(
+    "text-align",
+    "right",
+  );
+  await expect(slips.first().locator("blockquote")).toHaveText(
+    catalogFortunes[0],
+  );
+  await expect(page.locator("audio")).toHaveCount(0);
+  await snap(page, "midnight-results");
+  await page.setViewportSize({ width: 360, height: 800 });
+  await snap(page, "midnight-results-mobile");
 });
