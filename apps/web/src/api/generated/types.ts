@@ -4402,7 +4402,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Refresh the signed-in user's inbox on each sync event. */
+            /** @description Private SSE hints. Refresh inbox on sync and tables on ready, tables or access. */
             200: {
                 headers: {
                     [name: string]: unknown;

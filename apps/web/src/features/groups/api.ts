@@ -1,3 +1,4 @@
+import { nextBoundary } from "../../shared/api/live";
 import type { components } from "../../api/generated/types";
 import { read, write } from "../../shared/api/endpoints";
 import { minute } from "../../shared/api/client";
@@ -9,11 +10,17 @@ type NewTable = components["schemas"]["NewTable"];
 export type Overview = components["schemas"]["TableOverview"];
 export const groups = {
   ...read("/groups"),
+  boundary: (groups: Group[]) =>
+    nextBoundary(
+      groups.flatMap((g) => (g.nearest_event ? [g.nearest_event] : [])),
+    ),
   freshFor: minute,
   keepFor: 5 * minute,
 };
 export const overview = (g: string) => ({
   ...read("/groups/{g}/overview", { path: { g } }),
+  boundary: (data: Overview) =>
+    data.event ? nextBoundary([data.event]) : false,
   freshFor: (data: Overview) => (data.event?.read_only ? 30 * minute : 15_000),
   keepFor: 30 * minute,
 });

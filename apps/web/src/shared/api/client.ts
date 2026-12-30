@@ -1,8 +1,11 @@
+import { useContext } from "react";
+import { Live } from "./live";
 import { useQuery, useMutation, type QueryClient } from "@tanstack/react-query";
 export { ApiError, csrfCookie } from "./http";
 export interface Resource<T> {
   path: string;
   load: (signal: AbortSignal) => Promise<T>;
+  boundary?: (data: T) => number | false;
   stopPolling?: (data: T) => boolean;
   freshFor?: number | ((data: T) => number);
   keepFor?: number;
@@ -36,7 +39,8 @@ export function useData<T>(
   poll?: number,
   enabled = true,
 ) {
-  const { stopPolling, freshFor } = resource;
+  const live = useContext(Live);
+  const { stopPolling, freshFor, boundary } = resource;
   return useQuery({
     ...options(resource),
     staleTime: ({ state }) =>
@@ -45,10 +49,14 @@ export function useData<T>(
           ? 0
           : freshFor(state.data)
         : (freshFor ?? 0),
-    refetchInterval: poll
-      ? ({ state }) =>
-          state.data !== undefined && stopPolling?.(state.data) ? false : poll
-      : false,
+    refetchInterval: ({ state }) => {
+      if (state.data !== undefined && stopPolling?.(state.data)) return false;
+      if (poll) return poll;
+      if (live && state.status === "error" && !state.data) return 15000;
+      return state.data !== undefined && boundary
+        ? boundary(state.data)
+        : false;
+    },
     enabled,
   });
 }

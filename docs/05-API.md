@@ -43,7 +43,7 @@
 | `PATCH /groups/{g}/members/{u}` | Само `remove` от текущия собственик за обикновен член. |
 | `POST /groups/{g}/invitations` | Активен член подава `{"username":"@hrh2212"}`. При изпращане 201. Валидирай точния адресат и ограничи опитите. |
 | `GET /invitations` | Само моите валидни входящи покани. Полето `invited_by` съдържа собственото име и фамилията на подателя. |
-| `GET /invitations/stream` | Сигнал за обновяване на личните покани по SSE. |
+| `GET /invitations/stream` | Един защитен SSE поток за поканите и трапезите. [Сигнали и възстановяване](ARCHITECTURE.md#обновяване-в-реално-време). |
 | `POST /invitations/{i}/accept` и `POST /invitations/{i}/decline` | Само адресатът. Приемането връща групата, отказът дава 204. |
 | `DELETE /groups/{g}/invitations/{i}` | Подателят оттегля неприета покана. |
 | `GET /voices` | Списък от `id`, `label` и `sample_url` или null. |

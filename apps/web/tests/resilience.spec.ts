@@ -268,3 +268,33 @@ test("the protected table preloads alongside the session without a waterfall", a
   ).toBeVisible();
   expect(calls).toEqual([expect.stringMatching(/\/overview$/)]);
 });
+
+test("one live stream replaces polling and catches another client's edit", async ({
+  page,
+}) => {
+  let streams = 0;
+  let loads = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/invitations/stream")) streams++;
+    if (r.url().endsWith("/overview")) loads++;
+  });
+  await table(page);
+  await expect.poll(() => streams).toEqual(1);
+  // One normal fallback interval must pass with the live page still idle.
+  await page.waitForTimeout(600);
+  const initial = loads;
+  await page.waitForTimeout(4400);
+  expect(loads).toEqual(initial);
+  const url = new URL(page.url());
+  const csrf = (await page.context().cookies()).find((c) => c.name === "csrf");
+  const response = await page.request.patch("/api/v1" + url.pathname, {
+    data: { name: "До огъня" },
+    headers: { "X-CSRF-Token": csrf!.value, Origin: url.origin },
+  });
+  expect(response.ok()).toBe(true);
+  await expect(page.getByRole("heading", { name: "До огъня" })).toBeVisible({
+    timeout: 3000,
+  });
+  expect(loads).toEqual(initial + 1);
+  expect(streams).toEqual(1);
+});

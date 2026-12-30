@@ -66,9 +66,8 @@ def catalog_key(row: SynthesisRequest) -> str:
 
 def cached_duration(key, adapter: formats.RecordingFormat):
     try:
-        size = store.size(key)
-        if 0 < size <= store.MAX_BYTES:
-            return adapter.validate_audio(store.read(key, 0, size - 1))[1]
+        if data := store.read_bounded(key):
+            return adapter.validate_audio(data)[1]
     except (FileNotFoundError, RecordingFailure):
         pass
     return None

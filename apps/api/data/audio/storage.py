@@ -163,6 +163,30 @@ def size(key: str) -> int:
         return client.head_object(**args)["ContentLength"]
 
 
+def read_bounded(key: str) -> bytes:
+    """Validate a whole cached object with one GET, without a separate HEAD."""
+    key = media_key(key)
+    if local():
+        with (directory() / key).open("rb") as stream:
+            data = stream.read(MAX_BYTES + 1)
+            return data if len(data) <= MAX_BYTES else b""
+    client, args = params(key)
+    with _object_access():
+        result = client.get_object(**args)
+        body = result["Body"]
+        try:
+            length = result["ContentLength"]
+            if not 0 < length <= MAX_BYTES:
+                return b""
+            data = body.read(length + 1)
+            if len(data) != length:
+                # A truncated download is not evidence that synthesis is needed.
+                raise OSError("Incomplete object")
+            return data
+        finally:
+            body.close()
+
+
 def read(key, start, end):
     key = media_key(key)
     if local():

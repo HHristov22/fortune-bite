@@ -697,3 +697,57 @@ def test_realtime_hints_only_reach_recipient_after_commit(family):
         assert hub.task.done()
 
     asyncio.run(verify())
+
+
+def test_table_signals_are_private_and_stop_on_removal(family):
+    clients, users = family
+    host = clients["maria"]
+    table = host.post("/groups", json={"name": "Край елхата"}).json()
+    path = "/groups/" + table["id"]
+    guest = str(users["hristo"]["id"])
+    assert (
+        clients["hristo"].post("/groups/join", json={"code": table["code"]}).is_success
+    )
+
+    async def verify():
+        async with (
+            subscribe(str(users["yana"]["id"])) as (_, outsider),
+            subscribe(str(users["maria"]["id"])) as (_, owner),
+            subscribe(guest) as (_, member),
+        ):
+            with runtime.engine.connect() as conn:
+                conn.execute(
+                    text("UPDATE events SET version=version+1 WHERE group_id=:g"),
+                    {"g": table["id"]},
+                )
+                # Roll back before the unrelated committed sync that serves as a barrier.
+            with runtime.engine.begin() as conn:
+                conn.execute(
+                    text("SELECT pg_notify('fortunebite_inbox',:u)"), {"u": guest}
+                )
+            await asyncio.wait_for(member.wait(), 3)
+            assert member.take() == {"sync"}
+            assert not owner.is_set()
+            renamed = await asyncio.to_thread(
+                host.patch, path, json={"name": "Празник"}
+            )
+            assert renamed.is_success
+            await asyncio.wait_for(member.wait(), 3)
+            await asyncio.wait_for(owner.wait(), 3)
+            assert member.take() == owner.take() == {"tables"}
+            removed = await asyncio.to_thread(
+                host.patch, path + "/members/" + guest, json={"action": "remove"}
+            )
+            assert removed.is_success
+            await asyncio.wait_for(member.wait(), 3)
+            await asyncio.wait_for(owner.wait(), 3)
+            assert member.take() == {"access"}
+            assert owner.take() == {"tables"}
+            assert (
+                await asyncio.to_thread(host.patch, path, json={"name": "Друг празник"})
+            ).is_success
+            await asyncio.wait_for(owner.wait(), 3)
+            assert not member.is_set()
+            assert not outsider.is_set()
+
+    asyncio.run(verify())

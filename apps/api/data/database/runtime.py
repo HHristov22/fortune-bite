@@ -48,20 +48,25 @@ except (KeyError, ValueError, RuntimeError, ArgumentError):
     connection_url = "postgresql+psycopg://"
     options = {"creator": unavailable}
 
-engine = create_engine(
-    connection_url,
-    **options,
-    hide_parameters=True,
-    connect_args={"connect_timeout": 4, "prepare_threshold": None},
-    # Reuse a few TLS connections per warm function. Neon still handles
-    # transaction pooling. Probe on checkout after a freeze or idle disconnect.
-    pool_pre_ping=True,
-    pool_size=12 if local else 4,
-    max_overflow=12 if local else 4,
-    pool_timeout=30 if local else 4,
-    pool_recycle=-1 if local else 300,
-    pool_use_lifo=True,
-)
+
+def build_engine(*, bounded: bool):
+    return create_engine(
+        connection_url,
+        **options,
+        hide_parameters=True,
+        connect_args={"connect_timeout": 4, "prepare_threshold": None},
+        # Reuse a few TLS connections per warm function. Neon still handles
+        # transaction pooling. Probe on checkout after a freeze or idle disconnect.
+        pool_pre_ping=True,
+        pool_size=4 if bounded else 12,
+        max_overflow=4 if bounded else 12,
+        pool_timeout=4 if bounded else 30,
+        pool_recycle=300 if bounded else -1,
+        pool_use_lifo=True,
+    )
+
+
+engine = build_engine(bounded=not local)
 
 
 @asynccontextmanager

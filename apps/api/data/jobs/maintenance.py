@@ -118,19 +118,21 @@ class RetentionReport(TypedDict):
 
 
 def report() -> RetentionReport:
+    # All identifiers and conditions come from the fixed retention policy.
+    fields = [
+        f"(SELECT count(*) FROM {table} WHERE {condition}) AS {table}"
+        for table, condition in {
+            **EXPIRY,
+            "audio_assets": OBSOLETE,
+            "events": "status='closed' and purge_after<=now()",
+            "retired_objects": "true",
+        }.items()
+    ]
+    fields.append(
+        f"(SELECT count(*) FROM events WHERE {EXPIRED_DRAFT}) AS expired_unpublished"
+    )
     with engine.connect() as conn:
-        counts = {
-            name: conn.scalar(text(f"select count(*) from {name} where {where}"))
-            for name, where in {
-                **EXPIRY,
-                "audio_assets": OBSOLETE,
-                "events": "status='closed' and purge_after<=now()",
-                "retired_objects": "true",
-            }.items()
-        }
-        counts["expired_unpublished"] = conn.scalar(
-            text(f"select count(*) from events where {EXPIRED_DRAFT}")
-        )
+        counts = conn.execute(text("SELECT " + ", ".join(fields))).mappings().one()
         return project(RetentionReport, counts)
 
 
@@ -206,22 +208,27 @@ def audio_tick():
     with lease("audio-tick") as acquired:
         failed: list[str] = []
         result = dict(busy=not acquired, failed=failed, processed=0, deleted=0)
+
+        def attempt(name, fn):
+            try:
+                value = fn()
+                if name in result:
+                    result[name] = value
+            except Exception as exc:
+                failed.append(name)
+                worker.log("maintenance_failure", task=name, code=type(exc).__name__)
+
         if acquired:
-            for name, fn in [
-                ("deleted", worker.expire_recordings),
-                ("processed", lambda: drain(seconds=70, max_jobs=100)),
-                ("storage-scan", lambda: scan(resume_only=True)),
-            ]:
-                try:
-                    value = fn()
-                    if name in result:
-                        result[name] = value
-                except Exception as exc:
-                    failed.append(name)
-                    worker.log(
-                        "maintenance_failure", task=name, code=type(exc).__name__
-                    )
+            attempt("deleted", worker.expire_recordings)
+        # Reuse the scheduler's snapshot on an idle tick. Avoid claiming a
+        # lease and opening another transaction solely to find an empty queue.
         remaining = queue_metrics()
+        if acquired and (remaining["due"] or remaining["scan_pending"]):
+            if remaining["due"]:
+                attempt("processed", lambda: drain(seconds=70, max_jobs=100))
+            if remaining["scan_pending"]:
+                attempt("storage-scan", lambda: scan(resume_only=True))
+            remaining = queue_metrics()
         result["remaining"] = remaining
         if remaining["oldest_deletion_seconds"] > 86400:
             failed.append("deletion_overdue")

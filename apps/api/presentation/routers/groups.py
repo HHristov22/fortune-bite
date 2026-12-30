@@ -192,7 +192,7 @@ def inbox(service: InvitationViews, user: User) -> Sequence[views.IncomingInvita
     response_class=StreamingResponse,
     responses={
         200: {
-            "description": "Refresh the signed-in user's inbox on each sync event.",
+            "description": "Private SSE hints. Refresh inbox on sync and tables on ready, tables or access.",
             "content": {"text/event-stream": {"schema": {"type": "string"}}},
         }
     },

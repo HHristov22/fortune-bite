@@ -1,5 +1,6 @@
 """Transactional event invariants, visibility and calendar deadlines on PostgreSQL."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -12,10 +13,12 @@ from sqlalchemy.orm import Session
 from test_groups import household, race
 
 from data.database import runtime as core
+from data.inbox_stream import subscribe
 from data.projections import ProjectionError
 from data.repositories import events as event_sql
 from data.repositories.catalog import import_catalog
 from domain.entities.event_views import EventView
+from presentation.inbox import inbox_events
 from presentation.routers import draws, events
 
 
@@ -1851,3 +1854,55 @@ def test_overview_keeps_unfinished_audio_off_the_plate_and_routes_legacy_tables(
         legacy = check(host.get(url))
         assert legacy["group"]["has_legacy"] and legacy["event"] is None
         assert not legacy["counts"] and not legacy["can_draw"]
+
+
+def test_table_stream_signals_writing_draw_and_background_recording_without_content():
+    with household(events.router, draws.router) as (clients, users):
+        host, guest = clients["maria"], clients["hristo"]
+        group = check(
+            host.post("/groups", json={"name": "Обяд", "audio_mode": "text_only"}), 201
+        )
+        check(guest.post("/groups/join", json={"code": group["code"]}))
+        path = "/events/" + group["event_id"]
+        audio = check(host.post("/groups", json={"name": "Песни"}), 201)
+        check(
+            host.post(
+                "/events/" + audio["event_id"] + "/fortunes",
+                json={"display_text": "Вечеря!"},
+            ),
+            201,
+        )
+
+        async def verify():
+            stream = inbox_events(str(users["maria"]["id"]), subscribe)
+            try:
+                assert "data: ready" in await asyncio.wait_for(anext(stream), 5)
+                for client, suffix, values in [
+                    (guest, "/fortunes", {"display_text": "Предложение!"}),
+                    (host, "/fortunes", {"display_text": "Изненада!"}),
+                    (guest, "/draw", {"request_id": str(uuid4())}),
+                ]:
+                    check(
+                        await asyncio.to_thread(
+                            client.post, path + suffix, json=values
+                        ),
+                        201,
+                    )
+                    assert (
+                        await asyncio.wait_for(anext(stream), 3) == "data: tables\n\n"
+                    )
+                with core.engine.begin() as conn:
+                    assert (
+                        conn.execute(
+                            text(
+                                "UPDATE audio_assets SET status='failed' WHERE event_id=:e"
+                            ),
+                            {"e": audio["event_id"]},
+                        ).rowcount
+                        == 1
+                    )
+                assert await asyncio.wait_for(anext(stream), 3) == "data: tables\n\n"
+            finally:
+                await stream.aclose()
+
+        asyncio.run(verify())

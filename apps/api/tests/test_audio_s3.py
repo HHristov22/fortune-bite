@@ -85,6 +85,7 @@ def test_private_bucket(monkeypatch):
         client.create_bucket(Bucket=bucket)
         storage.put("sample.mp3", b"data-private")
         assert storage.size("sample.mp3") == 12
+        assert storage.read_bounded("sample.mp3") == b"data-private"
         storage.put("sample-man.mp3", b"sample")
         assert storage.samples() == {"sample-man.mp3"}
         storage.delete("sample-man.mp3")
@@ -108,3 +109,25 @@ def test_private_bucket(monkeypatch):
     finally:
         storage.remote.cache_clear()
         subprocess.run(["docker", "stop", cid], check=True)
+
+
+@pytest.mark.parametrize("size", [0, 4, 5, storage.MAX_BYTES + 1])
+def test_cached_audio_only_needs_one_bounded_get(monkeypatch, size):
+    body = Mock()
+    body.read.return_value = b"data"
+    client = Mock()
+    client.get_object.return_value = {"ContentLength": size, "Body": body}
+    monkeypatch.setenv("STORAGE_BACKEND", "s3")
+    monkeypatch.setattr(storage, "remote", lambda: (client, "private-tests"))
+    if size == 5:
+        with pytest.raises(OSError):
+            storage.read_bounded("sample.mp3")
+    elif size == 4:
+        assert storage.read_bounded("sample.mp3") == b"data"
+        body.read.assert_called_once_with(5)
+    else:
+        assert storage.read_bounded("sample.mp3") == b""
+        body.read.assert_not_called()
+    client.head_object.assert_not_called()
+    client.get_object.assert_called_once()
+    body.close.assert_called_once()

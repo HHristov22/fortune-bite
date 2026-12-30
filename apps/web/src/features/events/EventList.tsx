@@ -1,3 +1,4 @@
+import { useFallback } from "../../shared/api/live";
 import { currentEvents, pastEvents } from "./api";
 import { useEffect, useRef } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -17,7 +18,7 @@ export function EventList({
   groupId: string;
   host: boolean;
 }) {
-  const events = useData(currentEvents(groupId), 5000);
+  const events = useData(currentEvents(groupId), useFallback(5000));
   const current = events.data;
   const { path } = pastEvents(groupId);
   const archive = useInfiniteQuery({

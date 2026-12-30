@@ -1,3 +1,4 @@
+import { LiveUpdates } from "./LiveUpdates";
 import { Feedback, Clipboard } from "../shared/components/ui";
 import { useSession } from "../features/authentication/useSession";
 import { lazy, Suspense, useEffect, useState } from "react";
@@ -89,9 +90,10 @@ export function App() {
 
     document.querySelector<HTMLElement>("main")?.focus();
   }, [pathname]);
-  if (isPending && pathname === "/" && !csrfCookie(document.cookie))
-    return <Home />;
-  if (isPending || (!me && error))
+  // Render the same route tree before and after the anonymous /me response.
+  // Remounting Home here drops pointer, motion and focus state on first load.
+  const publicHome = pathname === "/" && !csrfCookie(document.cookie);
+  if ((isPending && !publicHome) || (!me && error))
     return (
       <main className="welcome">
         <div>
@@ -123,83 +125,85 @@ export function App() {
       </Routes>
     );
   return (
-    <div className="workspace" key={me.id}>
-      <AccountMenu
-        me={me}
-        signOut={() => logout.mutate(undefined)}
-        busy={logout.isPending}
-        error={logout.error}
-      />
-      <main key={pathname} className="content stack" tabIndex={-1}>
-        <Feedback error={error} />
-        {registered &&
-          (pathname === "/groups" || pathname === "/groups/join") && (
-            <section role="status" className="card new-account">
-              <div className="row spread">
-                <div>
-                  <p>Запомни името си за вход</p>
-                  <strong>@{me.username}</strong>
+    <LiveUpdates key={me.id}>
+      <div className="workspace">
+        <AccountMenu
+          me={me}
+          signOut={() => logout.mutate(undefined)}
+          busy={logout.isPending}
+          error={logout.error}
+        />
+        <main key={pathname} className="content stack" tabIndex={-1}>
+          <Feedback error={error} />
+          {registered &&
+            (pathname === "/groups" || pathname === "/groups/join") && (
+              <section role="status" className="card new-account">
+                <div className="row spread">
+                  <div>
+                    <p>Запомни името си за вход</p>
+                    <strong>@{me.username}</strong>
+                  </div>
+                  <Clipboard value={"@" + me.username} />
                 </div>
-                <Clipboard value={"@" + me.username} />
-              </div>
-              <Link className="link" to="/profile">
-                Настройки на профила
-              </Link>
-            </section>
-          )}
-        <Suspense fallback={<Feedback busy />}>
-          {(!me.email || !me.gender) && pathname !== "/profile" ? (
-            <Navigate to="/profile" replace />
-          ) : (
-            <Routes>
-              <Route
-                path="/groups"
-                element={
-                  invitation ? (
-                    <Navigate to="/groups/join" replace />
-                  ) : (
-                    <Dashboard />
-                  )
-                }
-              />
-              <Route path="/groups/new" element={<SettingsForm />} />
-              <Route
-                path="/groups/join"
-                element={
-                  <Join
-                    invitation={invitation}
-                    clearInvitation={setInvitation}
-                  />
-                }
-              />
-              <Route
-                path="/groups/:groupId"
-                element={<GroupPage userId={me.id} />}
-              />
-              <Route
-                path="/groups/:groupId/manage"
-                element={<GroupPage userId={me.id} manage />}
-              />
-              <Route
-                path="/groups/:groupId/events/new"
-                element={<Navigate to="../.." relative="path" replace />}
-              />
-              <Route
-                path="/events/:eventId/manage"
-                element={<Manage userId={me.id} />}
-              />
-              <Route
-                path="/events/:eventId"
-                element={<EventPage userId={me.id} />}
-              />
-              <Route path="/profile" element={<ProfilePage me={me} />} />
-              <Route path="/history" element={<History />} />
-              <Route path="/invitations" element={<Inbox />} />
-              <Route path="*" element={<Navigate to="/groups" replace />} />
-            </Routes>
-          )}
-        </Suspense>
-      </main>
-    </div>
+                <Link className="link" to="/profile">
+                  Настройки на профила
+                </Link>
+              </section>
+            )}
+          <Suspense fallback={<Feedback busy />}>
+            {(!me.email || !me.gender) && pathname !== "/profile" ? (
+              <Navigate to="/profile" replace />
+            ) : (
+              <Routes>
+                <Route
+                  path="/groups"
+                  element={
+                    invitation ? (
+                      <Navigate to="/groups/join" replace />
+                    ) : (
+                      <Dashboard />
+                    )
+                  }
+                />
+                <Route path="/groups/new" element={<SettingsForm />} />
+                <Route
+                  path="/groups/join"
+                  element={
+                    <Join
+                      invitation={invitation}
+                      clearInvitation={setInvitation}
+                    />
+                  }
+                />
+                <Route
+                  path="/groups/:groupId"
+                  element={<GroupPage userId={me.id} />}
+                />
+                <Route
+                  path="/groups/:groupId/manage"
+                  element={<GroupPage userId={me.id} manage />}
+                />
+                <Route
+                  path="/groups/:groupId/events/new"
+                  element={<Navigate to="../.." relative="path" replace />}
+                />
+                <Route
+                  path="/events/:eventId/manage"
+                  element={<Manage userId={me.id} />}
+                />
+                <Route
+                  path="/events/:eventId"
+                  element={<EventPage userId={me.id} />}
+                />
+                <Route path="/profile" element={<ProfilePage me={me} />} />
+                <Route path="/history" element={<History />} />
+                <Route path="/invitations" element={<Inbox />} />
+                <Route path="*" element={<Navigate to="/groups" replace />} />
+              </Routes>
+            )}
+          </Suspense>
+        </main>
+      </div>
+    </LiveUpdates>
   );
 }

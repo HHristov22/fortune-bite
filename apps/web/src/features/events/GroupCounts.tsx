@@ -1,3 +1,4 @@
+import { useFallback } from "../../shared/api/live";
 import { countsFor } from "./api";
 import { useState } from "react";
 import { Person } from "../../shared/components/Avatar";
@@ -86,9 +87,10 @@ function PortionCounts({
   groupId: string;
   event: Occasion;
 }) {
+  const interval = useFallback(5000);
   const counts = useData(
     countsFor(groupId, event.id),
-    event.read_only ? undefined : 5000,
+    event.read_only ? undefined : interval,
   );
   return (
     <>

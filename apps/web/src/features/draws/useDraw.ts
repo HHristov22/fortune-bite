@@ -1,3 +1,4 @@
+import { useFallback } from "../../shared/api/live";
 import { useQueryClient } from "@tanstack/react-query";
 import { useChange, useRefresh } from "../changes";
 import { myDraws, drawFortune } from "./api";
@@ -56,7 +57,12 @@ export function useDraw(eventId: string, userId: string, tray?: Tray) {
   const [result, setResult] = useState<Result>();
   // The table already knows the stock. Only look up private results when
   // recovering an interrupted draw or viewing a standalone legacy occasion.
-  const personal = useData(resource, 5000, !tray || recover);
+  const interval = useFallback(5000);
+  const personal = useData(
+    resource,
+    recover ? 5000 : interval,
+    !tray || recover,
+  );
   const mine = useReadableData(personal);
   useEffect(
     () => () => {

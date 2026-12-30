@@ -10,6 +10,24 @@ from sqlalchemy.exc import ArgumentError
 from data.database.runtime import database_url
 
 
+class Changes(asyncio.Event):
+    """Bounded set of hints, even for a slow or suspended subscriber."""
+
+    def __init__(self):
+        super().__init__()
+        self.pending: set[str] = set()
+
+    def signal(self, kind: str) -> None:
+        if kind in {"sync", "tables", "access"}:
+            self.pending.add(kind)
+            self.set()
+
+    def take(self) -> set[str]:
+        self.clear()
+        pending, self.pending = self.pending, set()
+        return pending
+
+
 class InboxHub:
     def __init__(self):
         self.subscribers = defaultdict(set)
@@ -30,8 +48,9 @@ class InboxHub:
                 await conn.execute("LISTEN fortunebite_inbox")
                 self.ready.set()
                 async for notification in conn.notifies():
-                    for changed in self.subscribers.get(notification.payload, ()):
-                        changed.set()
+                    user, _, kind = notification.payload.partition("|")
+                    for changed in self.subscribers.get(user, ()):
+                        changed.signal(kind or "sync")
         except (
             psycopg.Error,
             KeyError,
@@ -59,7 +78,7 @@ async def subscribe(user_id: str):
     hub = _hubs.get(loop)
     if hub is None or hub.closed:
         hub = _hubs[loop] = InboxHub()
-    changed = asyncio.Event()
+    changed = Changes()
     listeners = hub.subscribers[user_id]
     listeners.add(changed)
     try:

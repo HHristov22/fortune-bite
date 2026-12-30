@@ -38,6 +38,8 @@ BEGIN
  IF (SELECT count(*) FROM builtin_fortunes WHERE active) <> 20 OR
     NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='events'::regclass
       AND tgname='event_deadline_fixed' AND tgenabled='O') OR
+    (SELECT count(*) FROM pg_trigger WHERE tgfoid='signal_table_change()'::regprocedure
+       AND tgenabled='O') <> 6 OR
     NOT EXISTS (SELECT FROM pg_indexes WHERE tablename='fortune_proposals' AND indexname='proposals_by_builtin') OR
     NOT EXISTS (SELECT FROM pg_indexes WHERE tablename='events' AND indexname='events_one_primary') OR
     EXISTS (SELECT FROM draws d JOIN users u ON u.id=d.user_id LEFT JOIN personal_fortunes p ON p.draw_id=d.id

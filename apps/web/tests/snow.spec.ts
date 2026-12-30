@@ -123,3 +123,37 @@ for (const answer of ["granted", "denied"]) {
     },
   );
 }
+
+test("the public scene survives the initial session check", async ({
+  page,
+}) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/v1/me", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  const result = page.waitForResponse("**/api/v1/me");
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  const snow = page.locator("canvas.flakes");
+  try {
+    await expect(snow).toHaveAttribute("data-motion", "active");
+    await snow.evaluate((node) =>
+      node.setAttribute("data-test-instance", "original"),
+    );
+    await link(page, "Вход").focus();
+  } finally {
+    release();
+  }
+  expect((await result).status()).toBe(401);
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  await expect(snow).toHaveAttribute("data-test-instance", "original");
+  await expect(link(page, "Вход")).toBeFocused();
+});
