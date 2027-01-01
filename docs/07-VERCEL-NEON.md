@@ -1,47 +1,49 @@
-# Свързване на GitHub, Vercel и Neon
+# Connecting GitHub, Vercel and Neon
 
-## Първо локално
+## Start locally
 
-Пакетът е подготвен за съществуващото репо `HHristov22/fortune-bite`. Изпълни M1 с локалните зависимости от [infra](../infra/README.md). При готови приложения в M1 T3 Code трябва да постави [примерната конфигурация](../infra/vercel.example.json) като `vercel.json` в корена и да провери реалния build. Използвай Python 3.12 и съвместима фиксирана Node LTS версия с lock файлове.
+This setup targets the existing `HHristov22/fortune-bite` repository. Run M1 with the [local infrastructure](../infra/README.md). The original M1 task for T3 Code was to copy the [example configuration](../infra/vercel.example.json) to [vercel.json](../vercel.json) in the root and check the build. Keep the two files in sync. Use Python 3.12, a compatible pinned Node LTS release and lockfiles.
 
-За Vercel Services проектът има две услуги. `web` използва `apps/web/` с Vite, `api` използва `apps/api/` с `main:app`. Най-напред маршрутизирай `/api/(.*)` към Python, след това останалите заявки към web. Пътят се запазва, затова дефинирай в FastAPI целия префикс `/api/v1`. SPA правилото за `index.html` е само в услугата web. HTML отговор за непознат API път е грешка.
+Vercel Services runs two services. `web` builds `apps/web/` with Vite. `api` runs `main:app` from `apps/api/`. Route `/api/(.*)` to Python first, then send all remaining requests to the web service. Paths retain their prefix, so FastAPI must define the full `/api/v1` prefix. Keep the `index.html` SPA rewrite in the web service only. An unknown API route returning HTML is a routing error.
 
-За локална разработка браузърът работи през `http://localhost:5189`, Vite прокси към `127.0.0.1:8000`. За проверка на маршрутизацията на целия проект ползвай и `vercel dev --local` от корена при инсталиран съвместим Vercel CLI. За този отделен тест настрой APP_ORIGIN към действителния локален адрес, който CLI показва. Локалният SQLAlchemy URL се изгражда от POSTGRES полетата. Реален Neon достъп не е необходим за локален вход.
+For normal development, use `http://localhost:5189` in the browser. Vite proxies to `127.0.0.1:8000`. To check routing across both services separately, run `vercel dev --local` from the root with a compatible Vercel CLI. Set `APP_ORIGIN` to the actual local origin shown by the CLI. Local sign-in uses a SQLAlchemy URL built from the `POSTGRES` fields and needs no Neon access.
 
-## Настройки на съществуващия проект
+## Existing project settings
 
-Единственото автоматично внедряване е през GitHub от `main`. Другите клонове използват CI без Preview. Виж [правилата](DEPLOYMENT.md). Стъпките за първоначално свързване са за справка.
+Only GitHub pushes to `main` trigger automatic deployments. Other branches run CI without automatic Preview deployments. See the [deployment rules](DEPLOYMENT.md). The initial connection steps below are for reference.
 
-1. В [Vercel](https://vercel.com/new) избери Import Git Repository и `HHristov22/fortune-bite`. При нужда предостави достъп на Vercel до това репо. Project Name е `fortune-bite`. Остави Root Directory на корена на репото. Не избирай само `apps/web`. Не задавай един общ framework preset за двата компонента.
-2. От [Vercel Marketplace • Neon](https://vercel.com/marketplace/neon) избери native интеграцията за нова база. При съществуващ Neon акаунт може да го свържеш. Избери подходящ регион в ЕС и близък регион на функциите. Име на ресурса `fortune-bite-db`. Избери PostgreSQL 17 при наличност или провери миграциите на избраната версия. Не активирай втори механизъм за вход паралелно с Python сесиите.
-3. В Storage избери ресурса и Connect to Project → `fortune-bite`. Запази имената на променливите без допълнителен префикс. Избери Production. За Preview ползвай отделна база или Preview Branching с безопасни тестови данни. Не насочвай Preview към активните production таблици. Клон, направен от реални данни, може да ги наследи. Преди първите истински профили осигури отделен чист източник за тестовете.
-4. Ако създаването на Vercel проекта стартира начално внедряване без готова база, дръж приложението недостъпно за потребители и `/ready` в 503 до приключване на настройките. Не допускай тихо преминаване към локална база. При промяна на настройки ги приложи при следващото публикуване в main.
-5. За реалните писма използвай доставчик за транзакционна поща, например [Resend](https://vercel.com/marketplace/resend), с проверен подател. Изпращай OTP само от API. За локални тестове използвай Mailpit. В Preview използвай само разрешени тестови адреси и изолиран доставчик или защитен тестов inbox.
-6. За чиста временна база използвай `uv run alembic upgrade head`. В Production спазвай [поетапния преход](DEPLOYMENT.md). Не стартирай миграции при HTTP заявки.
-7. Потвърди локално и след публикуване `/`, `/register`, `/login`, презареждане на `/groups`, реален JS/CSS файл, JSON `/api/v1/health`, `/api/v1/ready` и 404 за непознат API път. Провери Set-Cookie, вход и изход. Прегледай мрежовите заявки и статичния клиентски пакет за тайни. Продукционният домейн се съобщава само след действително внедряване.
+1. In [Vercel](https://vercel.com/new), select **Import Git Repository** and `HHristov22/fortune-bite`. Grant access to this repository if needed. Name the project `fortune-bite`. Keep Root Directory at the repository root. Selecting `apps/web` alone or a single framework preset would omit one of the two services.
+2. Use the native [Neon integration in Vercel Marketplace](https://vercel.com/marketplace/neon) for a new database or connect an existing Neon account. Choose an EU region close to the functions. Name the resource `fortune-bite-db`. The original setup targeted PostgreSQL 17 when available. Verify migrations on the chosen version. Keep Python sessions as the sole authentication mechanism.
+3. In Storage, select the resource and **Connect to Project → fortune-bite**. Keep the original variable names without a prefix and select Production. If setting up Preview, use a separate database or Preview Branching with safe test data. Never connect Preview to live tables. Branches may inherit real data, so provide a clean, independent test source before creating real accounts.
+4. If project creation starts a deployment before the database is ready, keep the app unavailable and `/ready` at 503 until setup finishes. Never fall back silently to a local database. Apply configuration changes at the next approved release from `main`.
+5. For real mail, use a transactional provider such as [Resend](https://vercel.com/marketplace/resend) with a verified sender. Only the API sends one-time codes. Use Mailpit locally. In Preview, use approved test addresses and an isolated provider or protected test inbox.
+6. On a clean, temporary database, run `uv run alembic upgrade head`. Follow the [staged transition](DEPLOYMENT.md) in Production. Never run migrations during HTTP requests.
+7. Locally and after release, check `/`, `/register`, `/login`, a reload of `/groups`, a real JS/CSS asset, JSON from `/api/v1/health` and `/api/v1/ready`, and a 404 for an unknown API route. Verify `Set-Cookie`, sign-in and sign-out. Inspect network requests and the static client bundle for exposed secrets. Report a Production domain only after a real deployment.
 
-Vercel Services е в бета. Ако има несъвместимост с конкретния проект, запази едно GitHub репо и отдели два Vercel проекта с корени `apps/web` и `apps/api`. Настрой прокси на уеб домейна за `/api/*` към съответния API със запазен път, cookie и Origin. Свържи Neon само към API проекта. Провери защитата на Preview и не препращай тестов трафик към реалната база. Това е резервен вариант.
+The original plan included a fallback for incompatibilities with the Services beta. Keep one GitHub repository and use two Vercel projects rooted at `apps/web` and `apps/api`. Proxy `/api/*` from the web domain to the corresponding API, preserving path, cookies and Origin. Connect Neon only to the API project. Verify Preview protection and keep test traffic away from the live database.
 
-## Променливи на средата
+## Environment variables
 
-| Име | Използване |
+| Name | Use |
 |---|---|
-| `DATABASE_URL` | Neon pooled PostgreSQL за връзки от Python. Провери, че се използва pooler адрес, TLS и точната среда. |
-| `DATABASE_URL_UNPOOLED` | Директен адрес за Alembic. Използвай го само в процеса за миграция, с проверена база. |
-| `APP_ENV`, `APP_ORIGIN` | Среда и точен публичен произход с HTTPS. Използвай реалния Preview URL за конкретното внедряване. |
-| `OTP_PEPPER`, `INVITE_PEPPER` | Различни сървърни тайни за всяка среда. Създай отделни от локалните. |
-| `MAIL_BACKEND`, `RESEND_API_KEY`, `MAIL_FROM` | При MAIL_BACKEND=resend. |
-| `GMAIL_USER`, `GMAIL_APP_PASSWORD` | При MAIL_BACKEND=gmail. Използвай само защитени настройки на сървъра. |
-| `STORAGE_BACKEND`, `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET` | От M5 за частни записи, с отделни ограничени идентификационни данни за четене и запис. |
-| GlasLab | GLASLAB_URL за worker и Compose. По подразбиране се използва публичният API. Виж [настройките](AUDIO.md). |
+| `DATABASE_URL` | Pooled Neon PostgreSQL for Python. Verify the pooler address, TLS and target environment. |
+| `DATABASE_URL_UNPOOLED` | Direct Neon address for Alembic against the verified target and the dedicated `LISTEN` connection. |
+| `APP_ENV`, `APP_ORIGIN` | Environment and exact public HTTPS origin. Use the actual deployment URL for any Preview. |
+| `OTP_PEPPER`, `INVITE_PEPPER` | Distinct server secrets for each environment, separate from local values. |
+| `MAIL_BACKEND`, `RESEND_API_KEY`, `MAIL_FROM` | Resend with `MAIL_BACKEND=resend`. |
+| `GMAIL_USER`, `GMAIL_APP_PASSWORD` | Gmail with `MAIL_BACKEND=gmail`. Use protected server settings only. |
+| `STORAGE_BACKEND`, `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET` | The M5 plan used these names for private recordings with separate, limited read and write credentials. See [current settings](ENVIRONMENT.md) for active variable names. |
+| `GLASLAB_URL` | The worker and Compose default to the public API. See [audio setup](AUDIO.md). |
 
-При SQLAlchemy преобразувай Neon URL чрез `make_url(...).set(drivername="postgresql+psycopg")`, като запазиш SSL параметрите. Функциите са насочени към `fra1` до Neon във Франкфурт. Всеки процес на API запазва до 4 TLS връзки към Neon Pooler и допуска още 4 при пик. Връзките се проверяват при заемане и се подменят след 300 секунди при следващо заемане. След 4 секунди изчакване за свободна връзка API връща 503. За LISTEN се използва отделна директна връзка. Избягвай зависимост от състояние между транзакции. Не записвай адреси с пароли в логове, Git или чат. И двете Vercel услуги могат да имат достъп до настройките на проекта при build. Не инжектирай средата в клиентския код. Никакви ключове, сесии или DB URL във `VITE_*`.
+Convert the Neon URL with `make_url(...).set(drivername="postgresql+psycopg")`, preserving SSL parameters. Functions target `fra1` near Neon in Frankfurt. Each API process retains up to four TLS connections to the Neon pooler and allows four more during peaks. It checks connections on checkout, recycling them at the next checkout after 300 seconds. A four-second wait for a free connection returns 503. Use a separate direct connection for `LISTEN`. Avoid relying on state between transactions.
 
-## Защита и експлоатация
+Keep URLs with passwords out of logs, Git and chat. Both Vercel services may see project settings at build time. Never inject the environment into client code. Keep keys, sessions and database URLs out of `VITE_*`.
 
-- За възстановяване по имейл използвай криптографски генератор, шест цифри, срок 10 минути, повторно изпращане след 60 секунди и най-много 5 грешни опита. Пази HMAC-SHA-256 от идентификатор на заявката, цел и код чрез `OTP_PEPPER`. При нов опит обезсили предишния за имейла и целта. При грешка запази брояча преди отговор. Сравнявай чрез `secrets.compare_digest`. Ограниченията по имейл и IP се споделят между процесите, например в техническа таблица чрез Alembic.
-- Случаен сесиен токен с поне 32 случайни байта и отделен CSRF токен. В БД са само отпечатъци. В продукция `__Host-session` със Secure, HttpOnly, SameSite=Lax, Path=/ и без Domain. За CSRF ползвай четима `__Host-csrf` със същия обхват и изисквай съвпадаща `X-CSRF-Token` и запис на сървъра. Провери Origin при всяка промяна, включително входа. За локалния HTTP режим използвай отделни development имена на cookies. Сесията изтича след 168 часа без активност. Всяко устройство има собствена сесия. След изтичане се влиза с парола и потребителско име или потвърден имейл. Фоновото опресняване не удължава сесията.
-- За кода на групата ползвай 10 символа от `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`, HMAC с отделния ключ, еднократно показване на издателя, срок и отмяна. Предложение за пилота е 48 часа за код и 7 дни за лична покана. Ограничи заявките за покани по профил, група и адресат. Забрани публичното изброяване на профили. Не поставяй имейли и кодове в URL.
-- Проверявай достъпа при всяко четене и всяка промяна. Не логвай пълни имена, имейли, OTP, токени или късмети. Частните JSON и MP3 отговори имат `Cache-Control: private, no-store`. Показвай текстовете без вграден HTML.
-- След срока за лична история спри достъпа независимо от забавен worker. При почистване първо прекрати задачите и изтрий частните записи, после премахни събитието. Провери политиката за срок на архивите и данните при изтриване на акаунт преди пилота.
-- Защити Production и тествай възстановяване в отделен Neon клон и отделно хранилище с тестови файлове. Провери реалния срок за възстановяване според плана в Neon. При връщане на приложение провери съвместимостта на миграциите. Не отменяй автоматично потвърдени разпределения. Следи откази на писма, 5xx, време за теглене, опашка за звук и неуспешни архиви.
+## Security and operations
+
+- For email recovery, use a cryptographically secure six-digit code with a ten-minute lifetime, a 60-second resend delay and up to five incorrect attempts. Store HMAC-SHA-256 of the request identifier, purpose and code using `OTP_PEPPER`. Invalidate the previous challenge for the same address and purpose when issuing a replacement. Persist the failure count before responding. Compare using `secrets.compare_digest`. Share email and IP limits across processes, for example in an Alembic-managed table.
+- Generate session tokens with at least 32 random bytes and use a separate CSRF token. Store only digests. In Production, set `__Host-session` with Secure, HttpOnly, SameSite=Lax, Path=/ and no Domain. Use a readable `__Host-csrf` with the same scope. Require a matching `X-CSRF-Token` and server record. Check Origin on every mutation, including sign-in. Use separate development cookie names for local HTTP. Sessions are per device and expire after 168 hours of inactivity. Background refresh never extends them. Sign in again with a password and username or verified email.
+- Generate ten-character group codes from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`. Use a dedicated HMAC key, show each code once to its issuer and support expiry and revocation. The pilot proposed 48 hours for codes and seven days for personal invitations. [Current rules](01-PRODUCT.md) give both 24 hours. Restrict invitation requests by account, group and recipient. Prevent public account enumeration. Keep emails and codes out of URLs.
+- Check access on every read and write. Keep full names, addresses, codes, tokens and fortunes out of logs. Return private JSON and MP3 responses with `Cache-Control: private, no-store`. Render fortunes as plain text.
+- The pilot proposed cutting off personal history at expiry, cancelling jobs and deleting private recordings before removing an event. Follow [current retention rules](04-DATA.md) for personal texts. Enforce audio expiry even if the worker lags. Confirm backup retention and account deletion policies before the pilot.
+- Protect Production and test recovery on a separate Neon branch with separate storage and test files. Verify the actual recovery window for the Neon plan. Check migration compatibility before rolling back code. Never automatically undo confirmed draws. Monitor mail failures, 5xx responses, draw latency, audio queues and failed backups.

@@ -1,17 +1,17 @@
-# FortuneBite • Уеб приложение
+# FortuneBite web app
 
-От корена стартирай PostgreSQL, Mailpit и API по [основната инструкция](../../README.md). За уеб клиента изпълни следното в тази директория.
+Start PostgreSQL, Mailpit and the API using the [local setup](../../docs/DEVELOPMENT.md). Run these commands in this directory.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Отвори [приложението](http://localhost:5189). Vite препраща заявките към API на 127.0.0.1:8000. При промяна на API регенерирай типовете чрез `scripts/client.sh` от корена. Папката `src/api/generated` е генерирана и не се форматира на ръка.
+Open [FortuneBite](http://localhost:5189). Vite proxies API requests to `127.0.0.1:8000`. After API changes, run `scripts/client.sh` from the repository root. Do not manually edit or format `src/api/generated`.
 
-[Маршрутите](src/app/App.tsx) свързват страниците. Добавяй компонентите, заявките и тестовете за една функционалност в съответната папка под [features](src/features/). Използвай [shared](src/shared/) за общи компоненти и транспорт. Виж [картата на модулите](../../docs/ARCHITECTURE.md#модули-в-уеб-приложението).
+[App.tsx](src/app/App.tsx) maps routes to pages. Keep components, requests and tests together under [features](src/features/). Put common components and HTTP transport in [shared](src/shared/). See the [module map](../../docs/ARCHITECTURE.md#react-feature-modules).
 
-## Проверки
+## Checks
 
 ```sh
 npm run check
@@ -23,14 +23,14 @@ npx playwright install chromium firefox webkit
 ../../scripts/qa.sh browser --project=firefox
 ```
 
-Изпълнявай командите за браузърите последователно. Така всеки браузър получава отделна временна база със собствен лимит за регистрация. Браузърните тестове регистрират временни профили с адреси от `example.test` и четат кода за регистрация от Mailpit. Възстановяването на стари профили с потвърден имейл се тества отделно с Mailpit в API. Изискват импортиран каталог. Пусни `E2E_VOICE=1 ../../scripts/qa.sh browser --project=chromium` за синтез, слушане и повторение. По подразбиране тестът използва режима само с текст. Не публикувай локалните снимки от `test-results`.
+Run browsers sequentially. Each gets a temporary database with independent registration limits and a seeded catalog. Tests register disposable `example.test` accounts and read verification codes from Mailpit. The API suite tests recovery for legacy accounts with verified email separately using Mailpit. Keep local screenshots under `test-results` private.
 
-Ако Firefox не успее да създаде тестов профил на macOS 27, използвай Docker Desktop и замени само командата за Firefox с проверката в Linux.
+The default scenario uses text only. To test synthesis, playback and replay, prefix the relevant command with `E2E_VOICE=1`, for example `E2E_VOICE=1 ../../scripts/qa.sh browser --project=chromium`.
+
+If Firefox cannot create a test profile on macOS 27, use Docker Desktop and replace only the Firefox command with the Linux check.
 
 ```sh
 ../../scripts/qa.sh firefox
 ```
 
-Linux контейнерът използва локален Vite preview на компилирания клиент. При E2E_DOCKER=1 Vite препраща API заявките директно към host.docker.internal:8019. Това не публикува версия във Vercel.
-
-При изрична проверка на звука задай `E2E_VOICE=1` пред съответната команда. Контейнерът използва PulseAudio за възпроизвеждането.
+The Linux container uses a local Vite preview of the compiled client. With `E2E_DOCKER=1`, Vite forwards API requests to `host.docker.internal:8019`. The preview stays local. The container uses PulseAudio for playback when voice tests are enabled.

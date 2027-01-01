@@ -1,39 +1,46 @@
-# Обратна връзка
+# Feedback
 
-След вход избери „Обратна връзка“ под „Моят профил“. Черновите за мнение, идея и проблем са отделни и остават в паметта на текущия екран. Под оценките се показва надпис само след избор. Новите профили потвърждават имейла при регистрация. За стари непотвърдени профили използвай „Моят профил“ преди изпращане.
+After signing in, select **Feedback** under **My profile**. The screen keeps separate drafts for reviews, ideas and problem reports in memory. A rating label appears only after selection. New accounts verify email at registration. Users with older, unverified accounts must verify their address in **My profile** before submitting feedback.
 
-## Писма
+## Email messages
 
-Всеки отзив води до две писма с общ номер. Подателят получава писмо с тема „Благодарим ти, че си част от FortuneBite! 💛“. След поздрава потвърждаваме получаването на отзива за баницата, идеята за подобрение или сигнала за проблем. Екипът получава „Ново мнение“ или „Нова идея“ с един и същ дизайн. При „Сигнал за проблем“ заглавието и описанието са в червено, а описанието е и с удебелен шрифт. Под датата на сигнала се вижда избраната категория от „Къде се случи?“. За да изпратиш сигнал, избери категория и опиши проблема. Ако никоя от конкретните категории не е подходяща, избери „Друго“. Всяко писмо има HTML и текстова версия.
+Each submission generates two messages with a shared reference number. Both have HTML and plain text versions.
 
-## Локална проверка
+- The sender receives a thank-you message with the subject “Thank you for being part of FortuneBite! 💛” in Bulgarian. The greeting is followed by confirmation of the review, improvement idea or problem report.
+- The team receives a new review or idea in the same layout. Problem reports use a red heading and bold red description. The category selected under **Where did it happen?** appears below the report date. Reports require both a category and a description. Choose **Other** when no specific category applies.
 
-Използвай локалната среда от [README](../README.md) и Mailpit. В локалния `.env` задай `FEEDBACK_TO_EMAIL=feedback@example.test`. Ако възстановяваш демото от архив на 0023, обнови схемата. Спри API и работниците, провери локалната цел и изпълни от `apps/api` командите `uv run --locked alembic upgrade head` и `uv run --locked alembic current`. Свери с [поддържаните ревизии](DEPLOYMENT.md#съвместимост-на-схемата). Стартирай отново API. Отвори [приложението](http://localhost:5189) и [Mailpit](http://localhost:8025).
+## Local checks
 
-За изолирана проверка на API изпълни от корена `scripts/qa.sh -q tests/test_feedback.py tests/test_mail_delivery.py`. За проверка през интерфейса изпълни `scripts/qa.sh browser tests/feedback.spec.ts --project=chromium`. Тестовете ползват временни профили и локална поща.
+Follow the [local setup](DEVELOPMENT.md) with Mailpit. Set `FEEDBACK_TO_EMAIL=feedback@example.test` in the local `.env`. If restoring the demo from a 0023 backup, stop the API and workers, verify the local target and run `uv run --locked alembic upgrade head` and `uv run --locked alembic current` from `apps/api`. Compare the result with [supported revisions](DEPLOYMENT.md#schema-compatibility). Restart the API and open the [app](http://localhost:5189) and [Mailpit](http://localhost:8025).
 
-## Локално изпращане през Gmail
+From the repository root, run `scripts/qa.sh -q tests/test_feedback.py tests/test_mail_delivery.py` for the isolated API checks and `scripts/qa.sh browser tests/feedback.spec.ts --project=chromium` for the UI. Both use temporary accounts and local mail.
 
-По подразбиране Mailpit прихваща всички писма, дори за реални адреси. При регистрация приложението посочва къде е кодът. За да изпращаш реални писма от локалното приложение, използвай само частния файл `.env` в корена с права `0600`. Задай `APP_ENV=development`, `MAIL_BACKEND=gmail`, `LOCAL_GMAIL_ENABLED=1`, служебния адрес в `GMAIL_USER` и отделна парола за приложение в `GMAIL_APP_PASSWORD`. За отзиви към същата поща премахни примерния `FEEDBACK_TO_EMAIL` или го задай равен на `GMAIL_USER`. Рестартирай API и локалния процес за отзиви, ако работи.
+## Local delivery through Gmail
 
-[Статусът](http://localhost:5189/api/v1/status) показва `mail: configured` при налична конфигурация. За да провериш доставката, поискай нов код при регистрация и го въведи. Старите писма остават в Mailpit. За връщане към тестовата поща задай `MAIL_BACKEND=mailpit` и `LOCAL_GMAIL_ENABLED=0`, махни локалната парола и рестартирай. `scripts/qa.sh` винаги изолира тестовете в Mailpit.
+Mailpit captures all mail by default, even for real addresses. Registration tells users where to find the code. Enable real delivery only with approval. Use the private root `.env` with mode `0600`. Set `APP_ENV=development`, `MAIL_BACKEND=gmail`, `LOCAL_GMAIL_ENABLED=1`, the service address in `GMAIL_USER` and a separate app password in `GMAIL_APP_PASSWORD`. To receive feedback at the same address, remove the sample `FEEDBACK_TO_EMAIL` or set it to the value of `GMAIL_USER`. Restart the API and any running local feedback worker.
 
-## Какво се пази
+[Status](http://localhost:5189/api/v1/status) reports `mail: configured` when the settings are present. Verify delivery by requesting and entering a new registration code. Earlier messages remain in Mailpit. To switch back, set `MAIL_BACKEND=mailpit` and `LOCAL_GMAIL_ENABLED=0`, remove the local password and restart. `scripts/qa.sh` always isolates tests in Mailpit.
 
-`POST /api/v1/feedback` изисква сесия с потвърден имейл и допуска до пет нови отзива за десет минути на профил. Сървърът избира двата получателя. След проверката за повторение сървърът отчита новия отзив към лимита и записва двете задачи в `feedback_outbox` в една транзакция по една връзка. Повторение или неуспешен запис не изразходва още един опит. Отговор 202 потвърждава приемането за обработка. Един профил със същия ключ и същото съдържание получава същата референция, докато се пазят разписките. При промяна на съдържанието със същия ключ API връща 409.
+## Submission and retention
 
-Само писмото за собственика включва текста. Всяка завършена задача освобождава адреса и съдържанието си. Периодичният процес изтрива приключилите разписки след 48 часа от подаването. Няма екран или API за преглед на отзивите.
+`POST /api/v1/feedback` requires a session with a verified email. Each account can submit five new items per ten minutes. The server chooses both recipients, checks for duplicates, counts the submission against the limit and inserts both `feedback_outbox` jobs in one transaction on one connection. Retries and failed writes consume no extra quota.
 
-Първият опит е след записа. При временен отказ всяка доставка има собствен график с до пет опита общо и изчакване от 1, 4, 16 и 64 минути. Работникът прекратява стари задачи след 20 часа. Локално `uv run python -m feedback` от `apps/api` обработва една порция готови задачи и почиства разписките.
+HTTP 202 confirms acceptance for processing. While the receipts exist, the same account, key and content yield the same reference. Reusing the key with different content returns 409.
 
-Преди изпращане работникът проверява полетата за съответния получател. Старо потвърждение с празно съдържание `{}` остава валидно. При неочаквано поле, грешен тип или оценка извън диапазона от 1 до 5 работникът отлага писмото с до три минути и продължава с останалите. Броят опити и първоначалният срок от 20 часа се запазват. В лога се виждат само ролята на получателя и `state=invalid_projection`. Адресът, текстът и номерът на отзива остават скрити.
+Only the owner's message contains the feedback text. Each completed job clears its address and content. Scheduled cleanup deletes completed receipts 48 hours after submission. There is no feedback browser or read API.
 
-След смяна на доставчика работникът взема само писмата за наличния и конфигуриран транспорт. Останалите изчакват съвместим работник или възстановяване на настройките, без да изразходват опити. Първоначалният срок от 20 часа остава в сила. Изчакващите писма за друг доставчик не пречат на новите доставки.
+## Delivery and retries
 
-При Resend всеки повторен опит използва същия ключ за съответното писмо. При SMTP загубен отговор след изпращане може да означава, че писмото вече е прието. При неясен резултат системата спира повторенията за това писмо и отчита `unknown`. Това важи и при прекъсване на последния опит или изтекъл срок за повторение. Следи сървърния лог за `feedback_delivery` със статус `unknown` или `failed`. Провери състоянието при доставчика преди ръчни действия.
+The first attempt runs after persistence. Each delivery has its own schedule with up to five attempts and delays of 1, 4, 16 and 64 minutes after temporary failures. The worker expires jobs after 20 hours. Locally, `uv run python -m feedback` from `apps/api` handles one batch of due jobs and cleans up receipts.
 
-## Активиране в Production след отделно одобрение
+The worker validates recipient-specific fields before sending. A legacy acknowledgment with an empty `{}` payload remains valid. An unexpected field, wrong type or rating outside 1–5 defers that message for up to three minutes while other jobs proceed. The attempt count and original 20-hour deadline stay unchanged. Logs contain only the recipient role and `state=invalid_projection`. The address, text and reference number remain private.
 
-1. Провери сървърните настройки във Vercel за Production. При Gmail служебният адрес в `GMAIL_USER` е подател и получател на отзивите по подразбиране. Провери `GMAIL_APP_PASSWORD`. За друг получател или при Resend задай `FEEDBACK_TO_EMAIL` с потвърден адрес. Локалният пример е само за тестове.
-2. Следвай [процедурата за внедряване](DEPLOYMENT.md#съвместимост-на-схемата). Провери целта в Neon, [потвърдената начална версия](DEPLOYMENT.md#работна-среда) и възстановяването от архив. Съгласувай кратък прозорец за пауза на трафика и фоновите задачи. Използвай само одобрената крайна ревизия от проверения commit. Конкретно за прехода от 0023 до 0026 изпълни `uv run --locked alembic upgrade 0026` и `uv run --locked alembic current` от `apps/api` с директната връзка към одобрената база. Прилагат се последователно 0024 за двете доставки, 0025 за регистрацията и 0026 за неизменяемата дата. Връщането на 0025 е блокирано при активни регистрационни кодове, а на 0024 при незавършени доставки.
-3. Внедри одобрения код чрез `main`. Провери версията на домейна и `/api/v1/ready`. Възстанови трафика и провери [съществуващата задача](../.github/workflows/audio.yml). Тя вика `/api/v1/maintenance/audio-tick` по график на пет минути. Защитата използва същия `AUDIO_TICK_SECRET` в GitHub Actions и Vercel. Не е необходим нов график. Проверката на готовността сама по себе си не удостоверява доставка на писма.
+After a provider change, the worker takes only messages for the available, configured transport. Others wait for a compatible worker or restored settings without consuming attempts or blocking new deliveries. The original 20-hour expiry still applies.
+
+Resend retries reuse the same key per message. SMTP can accept a message even if the response is lost. For ambiguous outcomes, the system stops retrying that message and records `unknown`, including interruptions during the final attempt or expiry of the retry window. Monitor server logs for `feedback_delivery` with `unknown` or `failed`. Check provider status before manual intervention.
+
+## Production activation after separate approval
+
+1. Check Vercel Production server settings. For Gmail, `GMAIL_USER` is the default sender and feedback recipient. Verify `GMAIL_APP_PASSWORD`. For a different recipient or Resend, set `FEEDBACK_TO_EMAIL` to a verified address. The local example is for tests only.
+2. Follow the [deployment procedure](DEPLOYMENT.md#schema-compatibility). Verify the Neon target, [confirmed starting revision](DEPLOYMENT.md#production) and backup restore. Arrange a short pause in traffic and background jobs. Use only the approved target revision from the verified commit. For the specific 0023 → 0026 transition, run `uv run --locked alembic upgrade 0026` and `uv run --locked alembic current` from `apps/api` over a direct connection to the approved database. This applies 0024 for paired deliveries, 0025 for registration and 0026 for immutable deadlines. Active registration codes block reversal of 0025. Unfinished deliveries block reversal of 0024.
+3. Deploy approved code through `main`. Check the version serving the domain and `/api/v1/ready`. Restore traffic and verify the [existing job](../.github/workflows/audio.yml). It calls `/api/v1/maintenance/audio-tick` every five minutes with a shared `AUDIO_TICK_SECRET` in GitHub Actions and Vercel. No extra schedule is needed. Readiness alone cannot confirm mail delivery.

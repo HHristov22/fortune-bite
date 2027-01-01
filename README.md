@@ -1,93 +1,69 @@
-# FortuneBite
-**One bite. One fortune.** · Хапка с късмет
+# FortuneBite · One bite. One fortune.
 
-[Три слоя в бекенда и модули в React](docs/ARCHITECTURE.md#три-слоя-в-бекенда) · [Преглед на архитектурата и SOLID при схема 0026](docs/SOLID-REVIEW.md) · [Предишен преглед при схема 0019](docs/PROJECT-REVIEW.md)
+<img align="right" src="apps/web/public/fortunebite-card.jpg" width="128" alt="A slice of banitsa with a paper fortune">
 
-## Вход и сесии
+In Bulgaria, families often ring in the new year with *banitsa s kasmeti*, a flaky pastry with a paper fortune tucked into each slice.
 
-Входът и регистрацията се отварят в прозорец над началния екран. При регистрация избери един от 20 коледни героя. Можеш да го смениш в „Моят профил“ → „Смени героя“. На трапезата се виждат аватарът, собственото име, фамилията, @името и броят парчета от избраната баница. Бащиното име и имейлът остават лични.
+**FortuneBite brings that tradition online.** Gather around a virtual table, write fortunes for each other and take a slice to see what the new year has in store.
 
-Снегът реагира на мишката и наклона на устройството. Ако е нужно разрешение за наклона, браузърът може да го поиска при първото докосване. При отказ снегът продължава да вали. При ограничено движение снегът е статичен и свитъкът се показва разгънат.
+[Open FortuneBite](https://fortune-bite.vercel.app) on your phone or computer. The app is in Bulgarian and runs in your browser, with nothing to install.
 
-При регистрация са задължителни собствено, бащино и фамилно име. Например Христо Кирилов Христов получава `@hrh` и четири случайни цифри. Бащиното име остава лично. Съществуващите потребителски имена се запазват.
+## Who it’s for
 
-При регистрация се изискват имейл и пол. Влез с потребителско име (със или без @) или имейл и парола от поне 8 знака. За регистрация въведи шестцифрения код от имейла до 10 минути. Едва тогава се създават профилът и първата сесия. Следващите влизания са с парола. Сесията изтича след 168 часа без активност.
+Families, friends and colleagues can draw fortunes together over dinner. If you’re celebrating in different time zones, leave the table open so everyone can take a slice when they’re ready.
 
-При „Забравена парола?“ въведи имейла на профила и получения код. Успешната смяна на паролата потвърждава адреса и прекратява старите сесии. Ключ за възстановяване се показва само за стари профили без имейл. Ако някой е въвел твоя адрес и не го е потвърдил, избери „Някой е посочил моя имейл“. Кодът освобождава адреса и не дава достъп до чуждия профил.
+## How it works
 
-## Трапези и баници
+### 1. Set the table
 
-**Една трапеза, един повод, една баница.** Избери „Сложи трапеза“ и дай име на повода, например „Коледа у дома“. В същата форма избираш последния ден, кой да чете късметите и дали да одобряваш предложенията на гостите. По подразбиране последният ден е след седем календарни дни.
+Sign in and give your table a name, such as “New Year’s Eve at Home.” Choose the last day of the celebration and whether you’d like the fortunes read aloud. Once you save the table, you can’t change the date.
 
-Когато запазиш трапезата, тя вече има празна баница със същото име. Оттук можеш да поканиш гости и да избереш „Добави късмети“. Напиши свой текст или избери от 10 готови късмета. Отвори „Добави от каталога“, потърси късмети, отбележи един или няколко и натисни „Добави избраните“.
+<p align="center">
+  <picture>
+    <source media="(max-width: 560px)" srcset="docs/screenshots/set-the-table-mobile.png">
+    <img src="docs/screenshots/set-the-table.png" width="760" alt="The host sets up a family table with text-only fortunes and chooses to review guests’ submissions.">
+  </picture>
+</p>
 
-Под баницата се вижда само „Нов късмет“ и само когато има готово парче. Късметът се отваря в центъра на екрана и остава в „Моите късмети“. Няма действие за изтриване на отделен запис от историята.
+### 2. Invite guests
 
-Първият приет късмет отваря баницата автоматично. При „Само текст“ парчето е достъпно веднага. При „С текст и глас“ всяко парче става достъпно, щом записът му е готов. Избери „Нов късмет“ направо на трапезата. За друг повод сложи нова трапеза. Ако вече имаш код, избери „Седни на трапезата“.
+Enter a guest’s `@username` to send a personal invitation, or share a table code with the whole group. Guests can invite others too.
 
-Ролята зависи от членството на конкретната трапеза. Според пола в профила собственикът е Чорбаджия или Чорбаджийка, а останалите са Гост или Гостенка. Всеки може да кани гости и да генерира код. Само собственикът променя настройките, премахва гости, решава за предложенията, приключва баницата или изтрива трапезата. При напускане или закриване на профила му случаен активен гост поема трапезата. Ако е сам на активната трапеза, собственикът първо трябва да покани гост или да изтрие трапезата.
+<p align="center">
+  <img src="docs/screenshots/invite-guests.png" width="448" alt="An invitation confirmation above the option to generate a table code.">
+</p>
 
-„Кога ще вдигнем трапезата?“ задава последния ден включително. Датата се избира веднъж. След запазване се вижда в „Управление“ и не може да се променя. Собственикът може да прибере баницата по-рано, без да променя записаната дата. В полунощ след този ден по българско време поводът се заключва за всички. На самата трапеза активните членове могат да четат всички късмети от поднесената баница. След края достъпът до звук спира и личните записи се изтриват автоматично. След полунощ всеки на трапезата вижда по реда на теглене кой какъв късмет е изтеглил и кой го е добавил.
+### 3. Add fortunes
 
-Когато поднесената баница приключи по график, всеки на трапезата с потвърден имейл получава [отделно писмо с общия списък](docs/01-PRODUCT.md#имейл-в-полунощ). В него се вижда кой какъв късмет е изтеглил. Писмата се подготвят в полунощ по българско време. Доставката може да отнеме няколко минути.
+Write a wish, make a playful prediction or pick a ready-made fortune. As the host, you can review each suggestion or let guests add fortunes directly.
 
-Избери „Покани гости“ и въведи точното @име или натисни „Генерирай код“. Новите покани важат 24 часа. Един код допуска неограничен брой гости. Генерирането на кодове и изпращането на покани споделят лимит от 15 опита за 60 секунди на човек. Отвореното приложение показва известие при нова покана и иска кратка вибрация, ако устройството я поддържа.
+<p align="center">
+  <img src="docs/screenshots/add-fortunes.png" width="448" alt="The host types “Next year, you’re baking the banitsa!” in Bulgarian.">
+</p>
 
-„Как да добавяме късмети?“ предлага „С моето одобрение“ и „Свободно“. В първия режим гостите предлагат свои текстове или избират готови късмети от каталога. Собственикът решава за всеки поотделно. Във втория всеки добавя директно. Под всеки късмет се виждат името и фамилията на човека, който го е написал или избрал от каталога. При одобрение подписът остава на предложилия го гост. Всяка баница побира до 200 приети късмета. Всички активни членове могат да теглят, докато има готови парчета.
+### 4. Take a slice
 
-**„Стани от трапезата“** прекратява твоето участие. Поканите и кодовете ти спират да важат. За да се върнеш, поискай нов код или покана.
+When a slice is ready, tap the button below the banitsa. A scroll unfurls to reveal your fortune and the name of the person who added it. If the host has enabled audio, you can hear Lora or Yavor read it aloud in Bulgarian.
 
-**„Изтрий трапезата“** я премахва за всички след потвърждение с „Изтрий завинаги“. Това действие е необратимо. Всеки запазва в „Моите късмети“ текстовете, които вече е изтеглил. Достъпът до записите спира. Личните записи чакат изтриване. Ако имаш трапези, архивирани в стара версия, можеш да ги изтриеш окончателно. Виж [терминологията](docs/UI-COPY.md).
+<p align="center">
+  <img src="docs/screenshots/take-a-slice.png" width="268" alt="The button to draw a fortune appears below the golden banitsa.">
+  <img src="docs/screenshots/your-fortune.png" width="474" alt="The guest’s scroll reads “Next year, you’re baking the banitsa!” and is signed by Maria Snezhkova.">
+</p>
 
-## Работна среда
+Each fortune goes to just one person, and you can keep drawing as long as there are slices left.
 
-От `apps/api` изпълни `uv run --locked alembic heads` за последната миграция и `uv run --locked alembic current` за свързаната база. [API](apps/api/presentation/routers/operations.py) приема схемите в `SUPPORTED_REVISIONS`. Виж [последната потвърдена версия на Production](docs/DEPLOYMENT.md#работна-среда), [стъпките за миграция](docs/DEPLOYMENT.md#съвместимост-на-схемата) и [настройките за отзиви](docs/FEEDBACK.md).
+When the final day ends at midnight in Bulgaria, everyone at the table can see who drew each fortune and who added it.
 
-Внедряването започва само от одобрен commit в `main`. Виж [настройките](docs/DEPLOYMENT.md) и [прегледа на 23-те таблици](docs/TABLE-REVIEW.md).
+Recordings are available only while the table is open. You can still read your fortunes in **My fortunes** even after you leave.
 
-[Production](https://fortune-bite.vercel.app) използва Vercel Services, Neon и частно S3 хранилище. За потвърждение на адрес и възстановяване на парола се избира един доставчик, Resend или Gmail. Виж [примера с име и аватар](docs/email/preview.html) и [настройките за изпращане на кодове](docs/MANUAL-ACTIONS.md). Няма постоянна локална база. Виж [прегледа на данните и сроковете](docs/DATA-REVIEW.md).
+## Why share a banitsa?
 
-## Изолиран тестов старт
-Използвай Python 3.12, uv, Node 24 или 26, npm и Docker Compose. За тестовете на звука е нужен FFmpeg. В корена изпълни
+Families and friends thousands of kilometres apart can still raise a glass together on a video call. **But how do you pass the banitsa around?**
 
-```bash
-python3 scripts/init_env.py
-docker compose up -d --wait db mailpit
-(cd packages/api-client && npm ci)
-(cd apps/web && npm ci)
-cd apps/api
-uv sync --locked
-uv run alembic upgrade head
-uv run python -m catalog
-uv run uvicorn main:app --no-access-log --port 8000
-```
+With FortuneBite, everyone takes a slice from the same virtual banitsa. Part of the magic is finding out who drew the fortune you wrote.
 
-В нов терминал от корена изпълни `cd apps/web && npm run dev`. Отвори [FortuneBite](http://localhost:5189), регистрирай адрес от example.test и вземи кода от [Mailpit](http://127.0.0.1:8025). Там пристигат и писмата за възстановяване на парола. [Реално изпращане през Gmail](docs/FEEDBACK.md#локално-изпращане-през-gmail) се включва изрично. [OpenAPI](http://127.0.0.1:8000/api/docs) е достъпен локално. За проверка изпълни от корена
+Say you’re in Sofia and you write “Next year, you’re baking the banitsa!” Your brother in London draws it. Now he’s got a year to learn how to roll out the dough.
 
-```bash
-scripts/client.sh
-scripts/check_sdk.sh
-scripts/qa.sh -q
-(cd apps/web && npm test && npm run build && npx playwright install)
-scripts/qa.sh browser --project=chromium
-```
+## For developers
 
-За работа без звук избери „Само текст“ при създаване на трапезата. За реалните гласове следвай [старта на worker и GlasLab](docs/AUDIO.md).
-
-### Локално демо
-
-При наличен частен файл `private/local-accounts.dump` изпълни `scripts/local_demo.sh check` за пробно възстановяване в отделна временна база. При празна локална база изпълни `scripts/local_demo.sh restore` от корена. След възстановяването изпълни `uv run alembic upgrade head` и `uv run alembic current` от `apps/api`. Стартирай API, когато възстановената схема съвпада с `head` и [проверката за съвместимост](apps/api/tests/test_schema.py) минава. Архивът съдържа схема 0023 и 20 готови късмета. Записите са отделно в частната директория, зададена от `AUDIO_DIR`. При стартиране от `apps/api` текущото демо използва `../../private/audio21`. За проверка на всички варианти без нов синтез изпълни от корена `QA_CATALOG_DIR="$PWD/private/audio21" scripts/qa.sh -q tests/test_audio.py::test_full_catalog_playback_without_synthesis`. Скриптът отказва да презапише съществуващи таблици. Архивът съдържа двата начални профила и каталозите. При спиране на контейнера следващите промени се губят. Файлът с паролите е само за локален вход и не се споделя.
-
-## Карта на проекта
-
-[Критичен архитектурен преглед и предложени промени](docs/ARCHITECTURE-REVIEW.md)
-
-- [Архитектура и БД](docs/ARCHITECTURE.md) · [API](docs/05-API.md) · [среда](docs/ENVIRONMENT.md)
-- [Тестове](docs/TESTING.md) · [внедряване и архиви](docs/DEPLOYMENT.md) · [ръчни действия](docs/MANUAL-ACTIONS.md)
-- [Напредък](PROGRESS.md) · [ограничения](docs/KNOWN-ISSUES.md) · [промени](CHANGELOG.md)
-
-За спиране прекрати процесите с Ctrl+C и изпълни `docker compose --profile voice down`. Тестовите данни в tmpfs се губят при спиране на контейнера. Не използвай Production за тези команди.
-
-## Гласове
-
-От схема 0029 можеш да [смениш готов късмет директно в базата и да провериш записите за Лора и Явор](docs/AUDIO.md#проверка-на-двата-гласа). Командата `python -m catalog` попълва само празен каталог. При включен звук фоновият процес използва [готовия запис от каталога](docs/AUDIO.md) или подготвя прочита и го изпраща към публичния [GlasLab FastAPI](docs/06-VOICE.md). При създаване на трапезата избери Лора или Явор и натисни бутона с избраното име, например „Чуй Лора“.
+[Local setup](docs/DEVELOPMENT.md) · [Product guide](docs/01-PRODUCT.md) · [Architecture](docs/ARCHITECTURE.md) · [Testing](docs/TESTING.md) · [Changelog](CHANGELOG.md)

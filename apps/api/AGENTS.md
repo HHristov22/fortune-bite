@@ -1,23 +1,23 @@
-# Бекенд
+# Backend
 
-[main.py](main.py) регистрира маршрутите под `/api/v1`. [bootstrap.py](bootstrap.py) свързва услугите с адаптерите. [Архитектурният тест](tests/test_architecture.py) проверява границите.
+[main.py](main.py) registers routes under `/api/v1`. [bootstrap.py](bootstrap.py) connects services to adapters. The [architecture test](tests/test_architecture.py) enforces boundaries.
 
-## Проследи операцията
+## Trace an operation
 
-- [Presentation](presentation/) валидира HTTP с Pydantic и предава домейн модели. Без SQL и импорт от Data. [authenticate](presentation/dependencies.py) разпознава сесията. Изисквай `User` за защитените маршрути. При запис пази проверките за Origin и за CSRF при активна сесия. [Системните операции](presentation/routers/operations.py) имат отделна защита за планираните задачи.
-- [Domain](domain/) използва само свои модули и стандартната библиотека. Отделяй правилата от операциите в [services](domain/services/). Описвай нужните зависимости в [interfaces](domain/interfaces/) и проверявай [адаптерите](tests/test_adapter_contracts.py).
-- [Data](data/) реализира договорите без зависимости от Presentation или `domain.services`. В [хранилищата](data/repositories/) преобразувай SQL резултатите чрез [projections.py](data/projections.py). Връщай конкретни типове. Провери липсващи, излишни и лични полета с PostgreSQL.
-- Не извиквай `begin`, `commit` или `rollback` в хранилищата. Следвай [жизнения цикъл на сесията](data/database/runtime.py) и изричния `UnitOfWork` при [теглене](domain/services/draws.py). При промяна на повод запази [заключването, проверките на членството, срока и версията](domain/services/event_access.py).
+- [Presentation](presentation/) validates HTTP input with Pydantic and passes domain models onward. Keep SQL and Data imports out of this layer. [authenticate](presentation/dependencies.py) resolves the session. Require a `User` on protected routes. Preserve Origin checks on writes and CSRF checks for active sessions. [Operations routes](presentation/routers/operations.py) protect scheduled jobs separately.
+- [Domain](domain/) depends only on its own modules and the standard library. Separate rules from operations in [services](domain/services/). Declare dependencies in [interfaces](domain/interfaces/) and test the [adapter contracts](tests/test_adapter_contracts.py).
+- [Data](data/) implements contracts without importing Presentation or `domain.services`. Map SQL results in [repositories](data/repositories/) through [projections.py](data/projections.py). Return concrete types. Test for missing, extra and private fields against PostgreSQL.
+- Never call `begin`, `commit` or `rollback` in a repository. Follow the [session lifecycle](data/database/runtime.py) and the explicit `UnitOfWork` for [draws](domain/services/draws.py). Event mutations must preserve [locking, membership, deadline and version checks](domain/services/event_access.py).
 
-## Критични случаи
+## Critical cases
 
-- [Регистрацията](domain/services/auth_registration.py) започва с `/auth/register/start`. Кодът важи 10 минути. Генерирай [потребителското име](domain/username.py) от първите две букви на собственото име и първата на фамилията, всяка сведена до една латинска буква, плюс четири случайни цифри. Изпращай код за възстановяване и при непотвърден адрес.
-- `POST /groups` записва трапезата, членството, кода и баницата в една транзакция (`collecting`, версия 1). [Поканите](domain/policies/invitations.py) важат 24 часа. Генерирането на код и личните покани делят 15 опита за 60 секунди на човек. Един код допуска неограничен брой гости.
-- При напускане или закриване на профила на собственика [прехвърли правата](data/repositories/ownership.py) на случаен активен гост. Ако е сам на активната трапеза, първо трябва да покани гост или да я изтрие.
-- Само стара чернова без срок може да получи първа дата. Предсрочното приключване записва `closed_at`. Пази [защитата на ends_at](migrations/versions/immutable_deadline.py). При приключване или изтриване спри достъпа до звук и постави личните записи в [опашката за изтриване](data/audio/lifecycle.py). Пази споделените записи от каталога.
+- [Registration](domain/services/auth_registration.py) starts at `/auth/register/start`. Codes last ten minutes. Generate the [username](domain/username.py) from the first two letters of the first name and the first letter of the surname, each mapped to one Latin letter, plus four random digits. Send password reset codes even to unverified addresses.
+- `POST /groups` writes a table, membership, code and banitsa in one transaction (`collecting`, version 1). [Invitations](domain/policies/invitations.py) last 24 hours. Code generation and direct invitations share a limit of 15 attempts per person per 60 seconds. A code can admit unlimited guests.
+- If the owner leaves or closes their account, [transfer ownership](data/repositories/ownership.py) to a random active guest. A sole owner at an active table must invite a guest or delete the table first.
+- Only a legacy draft with no deadline can receive its first date later. Closing early sets `closed_at`. Preserve the [guard on ends_at](migrations/versions/immutable_deadline.py). On closure or deletion, block playback and [queue personal recordings for deletion](data/audio/lifecycle.py). Keep shared catalog recordings.
 
-## Схема и проверки
+## Schema and checks
 
-- Добавяй [миграции](migrations/versions/), без да редактираш приложените. [Тестът за съвместимост](tests/test_schema.py) сверява единствената крайна ревизия на Alembic със `SUPPORTED_REVISIONS` на API. Виж [локалните команди](README.md) и [потвърдената схема на Production](../../docs/DEPLOYMENT.md#работна-среда).
-- Vercel пакетира API самостоятелно. Не зареждай външни файлове от репото при изпълнение. Синхронизирай 10-те текста в [каталога](builtin.bg.json) и [копието за проверки](../../reference/builtin.bg.json). Във Vercel [фоновите задачи](data/jobs/) обработват опашките за GlasLab и отзиви на ограничени порции.
-- Оттук изпълни `uv run --locked ruff check .`, `uv run --locked ruff format --check .` и `uv run --locked mypy`. За промени в схемата провери и възстановяването с `scripts/qa.sh restore` от корена.
+- Add [migrations](migrations/versions/) without editing applied revisions. The [schema test](tests/test_schema.py) compares the single Alembic head with API `SUPPORTED_REVISIONS`. See the [local commands](README.md) and [confirmed production schema](../../docs/DEPLOYMENT.md#production).
+- Vercel packages the API independently. Avoid runtime file dependencies outside the service. Keep the ten texts in the [seed catalog](builtin.bg.json) and [reference copy](../../reference/builtin.bg.json) in sync. On Vercel, [background jobs](data/jobs/) process the GlasLab and feedback queues in bounded batches.
+- Run `uv run --locked ruff check .`, `uv run --locked ruff format --check .` and `uv run --locked mypy` here. For schema changes, also run `scripts/qa.sh restore` from the root.

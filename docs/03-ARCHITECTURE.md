@@ -1,43 +1,43 @@
-# Едно репо, един домейн и една база
+# One repository, one domain and one database
 
-Един GitHub проект [HHristov22/fortune-bite](https://github.com/HHristov22/fortune-bite). Уеб интерфейсът и Python API се издават като две услуги на общ адрес през Vercel Services. Заедно променяме интерфейса, HTTP договора и тестовете. Neon PostgreSQL е източникът на състояние за всички инстанции. Каталогът с текстове се импортира в базата. Vercel Services е в бета версия, затова провери маршрутизацията на Preview още в M1.
+[HHristov22/fortune-bite](https://github.com/HHristov22/fortune-bite) contains both Vercel services. The React frontend and Python API share a domain and ship together with their HTTP contract and tests. Neon PostgreSQL holds shared state for all instances, including the fortune catalog.
 
 ```mermaid
 flowchart TD
-  B["Браузър"] --> V["Vercel"]
-  V -->|"Страници"| W["React и Vite"]
+  B["Browser"] --> V["Vercel"]
+  V -->|"Pages"| W["React and Vite"]
   V -->|"/api/v1"| A["Python FastAPI"]
-  A --> P["Поща за вход"]
+  A --> P["Email delivery"]
   A <--> N[("Neon PostgreSQL")]
-  A -->|"Чете MP3"| F["Частно S3"]
+  A -->|"Read MP3"| F["Private S3"]
   N <--> J["Python worker"]
   J --> T["GlasLab FastAPI"]
   T -->|"MP3"| J
-  J -->|"Качва MP3"| F
+  J -->|"Upload MP3"| F
 ```
 
-Виж [трите слоя на API и модулите в React](ARCHITECTURE.md#три-слоя-в-бекенда) за разпределението на кода и проверките при промяна.
+See the [three backend layers and React modules](ARCHITECTURE.md#three-backend-layers) for code ownership and checks.
 
-| Папка | Каква работа върши |
+| Component | Responsibility |
 |---|---|
-| `apps/web` | React, TypeScript, Vite, React Router. Показва разрешените екрани. Праща заявки на същия домейн. Не прави избор на късмети. |
-| `apps/api` | FastAPI, Pydantic, SQLAlchemy 2, psycopg 3 и Alembic. Проверява самоличност, група, лимити, подготовка и теглене. `main.py` експортира `app`. |
-| `packages/api-client` | Типове, генерирани от OpenAPI, и общ транспортен договор. Генерирай при променен договор. Провери достъпността при Vercel build или генерирай артефакта в `apps/web` преди build. |
-| `apps/api` като отделен процес | В разработка `python -m audio_worker run` взема задачи от временната база. Във Vercel [работникът за звук](../apps/api/data/jobs/audio.py) обработва ограничени порции след запис и по график. |
-| GlasLab FastAPI | Отделен проект за синтез на българска реч, без достъп до базата. |
-| `reference` | SQL проект, тестове, генератор на имена и изходен каталог. |
-| `infra` | Настройки за Vercel и инструкции за локална работа. |
+| `apps/web` | React, TypeScript, Vite and React Router. Renders authorized pages and sends same-origin requests. The server selects each fortune. |
+| `apps/api` | FastAPI, Pydantic, SQLAlchemy 2, psycopg 3 and Alembic. Verifies identity, membership, limits, preparation and draws. `main.py` exports `app`. |
+| `packages/api-client` | OpenAPI-generated types and standalone HTTP client. Regenerate on contract changes. The generator copies types into `apps/web` for the independent Vercel build. |
+| Background work in `apps/api` | During development, `python -m audio_worker run` claims jobs from the temporary database. On Vercel, the [audio worker](../apps/api/data/jobs/audio.py) processes bounded batches after writes and on a schedule. |
+| GlasLab FastAPI | Separate Bulgarian speech service without database access |
+| `reference` | Pilot SQL, tests, username generator and reference catalog |
+| `infra` | Vercel configuration example and local setup notes |
 
-## Поток на данните
+## Data flow
 
-1. **Акаунт.** Влез с потребителско име (със или без @) или имейл и парола от поне 8 знака. Новите профили изискват имейл и пол. За регистрация въведи шестцифрения код от имейла до 10 минути. Едва тогава се създават профилът и първата сесия. Следващите влизания са с парола. Сесията изтича след 168 часа без активност. API проверява паролите с Argon2id и пази сървърни сесии.
-2. **Трапеза и членство.** При създаване на трапеза API записва нейния собственик, код и празна баница в обща транзакция. След запис използвай върнатия `event_id` за добавяне на късмети. Груповият код и личната покана са различни механизми. Довеждат до един и същ уникален ред в `memberships`. Приемането има транзакция с проверка на адресата.
-3. **Събиране.** При всяко добавяне, модериране или попълване API заключва събитието за кратко, проверява правата и оставащите места. При ръчно добавяне взема профила от сесията. При каталог копира текста в текущия празник.
-4. **Автоматично отваряне.** В транзакцията на първия приет късмет API отваря баницата. При включен звук добавя и задача за всяко ново парче. След commit работникът използва [готов запис](AUDIO.md) или синтезира през GlasLab. В тегленето участват само готовите парчета.
-5. **Теглене.** Всеки активен член може да тегли. Само POST може да раздаде късмет. Нов request_id разрешава ново теглене. Повторение на същата заявка връща същия резултат. GET чете личната история. Звукът идва през отделна защитена заявка.
+1. **Account.** New profiles require email and gender along with the other [registration fields](01-PRODUCT.md#accounts). Verify the six-digit email code within ten minutes before creating the account and first session. Subsequent sign-ins use an email or username with or without `@` and a password of at least eight characters. The API checks passwords with Argon2id and tracks server-side sessions with a 168-hour inactivity limit.
+2. **Membership.** Creating a table writes its owner membership, code and empty banitsa in one transaction. Use the returned `event_id` for contributions. Code entry and acceptance of a direct invitation both produce one unique `memberships` row. Direct acceptance verifies the recipient in the same transaction.
+3. **Contributions.** On additions, moderation or catalog selection, the API briefly locks the event and checks permission and capacity. The session identifies the contributor. Catalog selections copy the text into the event.
+4. **Opening.** The first accepted fortune opens the banitsa in the same transaction. When audio is enabled, each new slice needs a recording. After commit the worker uses a [shared recording](AUDIO.md) or requests synthesis from GlasLab. Only ready slices enter the draw.
+5. **Drawing.** Any active member can draw. Only a POST can allocate a fortune. A new `request_id` permits a new draw. Repeating the same request returns the same result. GET reads personal history. Playback uses a separate protected request.
 
-## Отговорности при хостване
+## Hosting boundaries
 
-В M1 до M4 единствените нужни външни компоненти за облачния вариант са Vercel, Neon и доставчик на поща. За разработка има локални заместители на инфраструктурата. Не изисквай Redis, постоянен VPS, GPU или изтегляне на модела преди M5. В продукция не разчитай на локална памет за сесии, таймери и заключвания между заявки. Пази файловете в частно обектно хранилище.
+The initial M1–M4 cloud setup required Vercel, Neon and a mail provider. Local substitutes support development without Redis, a persistent VPS, a GPU or a model download. Keep production sessions, scheduling and cross-request locks independent of instance memory. Store files in private object storage. The original pilot called for testing routing in Preview. Follow the [current deployment rules](DEPLOYMENT.md) for the approved GitHub workflow.
 
-Android и iOS остават за следващ етап. Добави `apps/mobile` само при такава задача. Приложението ще ползва същия API, данни, @имена, роли, каталози и тегления. Процесът на вход, звукът и екраните му ще имат собствена реализация. Локалната транскрипция на аудио и видео е самостоятелен бъдещ проект.
+Android and iOS are future work. Create `apps/mobile` only on explicit request. A mobile client would reuse the API, data, handles, roles, catalogs and draws with its own sign-in flow, audio and screens. Local audio or video transcription is a separate future project.

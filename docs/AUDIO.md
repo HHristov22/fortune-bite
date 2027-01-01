@@ -1,76 +1,76 @@
-# GlasLab и частни записи
+# GlasLab and private recordings
 
-Схема 0019 прекратява достъпа до MP3 при ръчно приключване или достигане на крайния срок според PostgreSQL. При приключване тригер премахва метаданните и задачите и записва ключовете в retired_objects в същата транзакция. След COMMIT изтриването се потвърждава за всеки обект. Неуспешните остават за повторение. При S3 използвай частен bucket без запазване на стари версии.
+Since schema 0019, MP3 access ends when the owner closes a banitsa or PostgreSQL reaches its deadline. A trigger removes metadata and jobs and puts the keys into `retired_objects` in the same transaction. After COMMIT, deletion is confirmed separately for each object. Failures remain queued for retry. Use a private S3 bucket that discards old object versions.
 
-Графиците в [vercel.json](../vercel.json) са за 21 и 22 UTC заради лятното и зимното часово време. Всеки обработва само изтекли записи. Ежедневната поддръжка повтаря почистването. Пускането на Cron може да закъснее. Самостоятелният worker проверява през 30 секунди между задачите. Общите мостри на гласове и записите на вградените късмети остават.
+The schedules in [vercel.json](../vercel.json) run at 21:00 and 22:00 UTC to cover daylight saving and standard time. Each processes only expired recordings. Daily maintenance repeats cleanup in case cron runs late. The standalone worker checks every 30 seconds between jobs. Shared voice samples and built-in fortune recordings remain available.
 
-## Версии на записите
+## Recording versions
 
-При първа подготовка или автоматично отваряне на баница със звук [хранилището](../apps/api/data/repositories/events.py) заменя `unprepared` в `events.model_revision` с текущата версия. При повторна подготовка и добавяне на парчета запазва вече избраната версия. След премахване на последното парче или преминаване към „Само текст“ версията отново е `unprepared`.
+On first preparation or automatic opening of a banitsa with audio, the [repository](../apps/api/data/repositories/events.py) replaces `unprepared` in `events.model_revision` with the current version. Retries and added pieces retain that version. Removing the last piece or switching to text only resets it to `unprepared`.
 
-[Регистърът](../apps/api/data/audio/formats.py) свързва всяка версия с начин за разпознаване на запис, прочит на текста, синтез, проверка на файла и тип на съдържанието. Работникът взема само задачи за поддържани версии. При несъответствие на версията, отпечатъка или разширението приложението не подменя записа с текущия формат. Готовите записи остават достъпни до края на повода и при отпадане на гласа от активния каталог. Изборът на глас за нова баница със звук продължава да изисква активен глас.
+The [format registry](../apps/api/data/audio/formats.py) defines how each version identifies a recording, prepares the reading, synthesizes audio, validates the file and determines its content type. Workers claim only jobs for supported versions. A version, fingerprint or extension mismatch never triggers substitution with the current format. Ready recordings remain accessible until the event ends even if their voice leaves the active catalog. New banitsas with audio require an active voice.
 
-В приложението е включен само [GlasLab v1 с MP3](../apps/api/data/audio/glaslab.py). [Изчисляването на ключовете за v1](../apps/api/data/audio/glaslab_v1.py) разпознава оригиналния прочит и по-късния вариант с изписване на числа. [Миграция 0006](../apps/api/migrations/versions/glaslab.py) винаги използва оригиналния алгоритъм. Промяна на правилата за прочит, която засяга записани ключове, изисква отделна версия.
+Only [GlasLab v1 with MP3](../apps/api/data/audio/glaslab.py) is enabled in the app. The [v1 key algorithm](../apps/api/data/audio/glaslab_v1.py) recognizes both the original reading and the later variant that spells out numbers. [Migration 0006](../apps/api/migrations/versions/glaslab.py) always uses the original algorithm. Any change in reading rules that affects stored keys requires a separate version.
 
-За нов формат добави адаптер със собствена версия. Запази старите адаптери, докато има достъпни записи или задачи за тях. Преди да избереш новата версия по подразбиране, осигури поддръжката ѝ в API и във всички работници според [процедурата за внедряване](DEPLOYMENT.md). Активният каталог с гласове и мострите са общи. Провери съвместимостта на гласовете за баниците, които още чакат първия си запис. [Тестовете за формати](../apps/api/tests/test_audio_formats.py) използват втори адаптер само за проверка. [Тестовете с PostgreSQL](../apps/api/tests/test_audio.py) проверяват общата опашка, тегленето и прослушването за двете версии.
+For a new format, add an adapter with its own version. Retain old adapters while recordings or jobs depend on them. Before making a version the default, [deploy support](DEPLOYMENT.md) in the API and every worker. The active voice catalog and samples are shared. Check voice compatibility for banitsas awaiting their first recording. [Format tests](../apps/api/tests/test_audio_formats.py) use a second adapter solely for verification. [PostgreSQL tests](../apps/api/tests/test_audio.py) exercise the shared queue, draws and playback for both versions.
 
-[Броячите и тегленето](../apps/api/data/repositories/stock.py) използват същата проверка на версията, разширението и отпечатъка на записа като прослушването. Неподдържан запис не дава готово парче. В подготовката несъвместимият запис има статус `missing` и участва в броя на неуспешните записи. При различни версии на работниците чакащата задача остава за този, който познава формата.
+[Counts and draws](../apps/api/data/repositories/stock.py) check the same version, extension and fingerprint as playback. An unsupported recording cannot make a piece available. Preparation reports an incompatible recording as `missing` and counts it among failures. With mixed worker versions, pending jobs wait for a worker that supports the format.
 
-Под заключване на повода се проверяват данните в PostgreSQL. Самият файл се чете при прослушване. Ако липсва, първата заявка връща 503 и насрочва възстановяване. Вече полученият текст остава в историята със същия автор. Докато трае възстановяването, `audio_url` е празен и парчето не се връща при свободните. След възстановяване връзката се появява отново, ако достъпът още е активен.
+The event lock protects the database checks. Playback reads the file itself. If the file is absent, the first request returns 503 and schedules recovery. The recipient keeps the same text and author in history. During repair, `audio_url` is empty and the piece stays out of the available pool. The link reappears after repair if access remains active.
 
-## Готови записи на вградените късмети
+## Recordings for built-in fortunes
 
-От [миграция 0029](../apps/api/migrations/versions/builtin_recordings.py) редактирай каталога директно в PostgreSQL. В `builtin_fortunes` променяш само `display_text`. Базата изчислява ключа за дубликати и обновява версията. При смяна на текста старият специален прочит се изчиства. Ако е необходимо различно произношение, можеш да зададеш и `spoken_text`. За скриване от бъдещи избори постави `active = false`. Вече добавените парчета запазват текста и записа си.
+Since [migration 0029](../apps/api/migrations/versions/builtin_recordings.py), edit the catalog directly in PostgreSQL. Normally, change only `display_text` in `builtin_fortunes`. The database computes the duplicate key, updates the version and clears any old pronunciation override on a text change. Set `spoken_text` when pronunciation needs an override. Set `active = false` to hide the fortune from future selections. Existing pieces retain their text and recording.
 
-### Проверка на двата гласа
+### Check both voices
 
-В SQL Editor на Neon изпълни тази справка. Тя връща един ред за всеки късмет, включително скритите.
+Run this read-only query in the Neon SQL Editor. It returns one row per fortune, including hidden ones.
 
 ```sql
 SELECT b.id, b.display_text, b.active,
-       l.status AS "Лора", y.status AS "Явор"
+       l.status AS "Lora", y.status AS "Yavor"
 FROM builtin_fortunes b
 LEFT JOIN builtin_recordings l ON l.builtin_id = b.id AND l.voice_id = 'lora'
 LEFT JOIN builtin_recordings y ON y.builtin_id = b.id AND y.voice_id = 'yavor'
 ORDER BY b.active DESC, b.display_text;
 ```
 
-Състоянието `pending` означава, че записът чака обработка, а `ready` означава, че файлът е проверен и свързан. При `failed` виж `last_error_code` за съответния глас. Частният ключ за файла се пази в `builtin_recordings.object_key`. Не е нужно да копираш адреси или да качваш файлове ръчно.
+`pending` means the recording awaits processing. `ready` means the file has been verified and linked. For `failed`, inspect `last_error_code` for the relevant voice. The private file key is in `builtin_recordings.object_key`. No manual URL copying or file upload is needed.
 
-### Подмяна на текст
+### Replace a text
 
-Замени примерния UUID с идентификатора от справката и напиши новия късмет. След записа провери върнатия ред.
+Verify the target and obtain approval before modifying Production. Substitute the UUID from the query and the new Bulgarian fortune for the example values. Check the returned row.
 
 ```sql
 UPDATE builtin_fortunes
-SET display_text = 'Очакват те пътешествия и много усмивки!'
+SET display_text = 'Travel and plenty of smiles await you!'
 WHERE id = '00000000-0000-0000-0000-000000000000'
 RETURNING id, display_text, content_version;
 ```
 
-За изцяло нов късмет е достатъчно `INSERT INTO builtin_fortunes (display_text) VALUES ('Твоят нов късмет!') RETURNING id;`. В този случай получаваш нов идентификатор. Той позволява да добавиш новия текст и на трапеза, която вече е използвала стария.
+For a new fortune, use `INSERT INTO builtin_fortunes (display_text) VALUES ('Your new fortune!') RETURNING id;` with the intended Bulgarian text. A new identifier allows selection even at a table that already used the old fortune.
 
-Сайтът чете активните текстове при всяко отваряне на каталога. При нов или променен прочит [фоновата задача](../apps/api/data/jobs/audio.py) проверява хранилището и при нужда генерира запис за Лора и за Явор. Това може да използва квота от GlasLab. В Production [графикът](../.github/workflows/audio.yml) предвижда проверка на всеки пет минути. При забавяне на графика или чакащи задачи на трапези подготовката може да отнеме повече време. Локално изпълни `uv run python -m audio_worker run` от `apps/api`. Готовият запис за избрания глас се свързва веднага при добавяне към баницата.
+The site loads active texts each time the catalog opens. For a new or changed reading, the [background job](../apps/api/data/jobs/audio.py) checks storage and generates recordings for Lora and Yavor as needed. This can consume GlasLab quota. The [Production schedule](../.github/workflows/audio.yml) calls for checks every five minutes. Delays or pending table jobs can extend preparation time. Locally, run `uv run python -m audio_worker run` from `apps/api`. Adding a fortune to a banitsa immediately links any ready recording for the selected voice.
 
-При миграция и първоначално зареждане от JSON работникът само проверява наличните файлове. Липсващите се отбелязват с `missing_audio`. При добавяне към баница със звук работникът може да създаде липсващия запис за избрания глас. За ръчна подготовка на първите 10 текста по UUID и двата гласа изпълни `uv run python -m audio_worker prewarm --limit 10` от `apps/api` след проверка на базата, хранилището и квотата. Валидните файлове се използват повторно. При 10 липсващи двойки това са до 20 нови заявки.
+During migration and initial JSON seeding, the worker only checks existing files. It flags absent files as `missing_audio`. When a fortune is added to a banitsa with audio, the worker can create a missing recording for the selected voice. To prepare both voices for the first ten texts in UUID order, verify the database, storage and quota, then run `uv run python -m audio_worker prewarm --limit 10` from `apps/api`. Valid files are reused. Ten missing pairs require up to 20 new requests.
 
-Общият MP3 се определя от идентификатора на вградения късмет, текста за четене, подготвения прочит, гласа, версията на модела, профила и настройките на звука. Когато липсва вариант или декодирането му се провали, работникът го създава при обработка на задачата за баницата. Кратко заключване в `worker_leases` ограничава едновременните заявки за същия вариант. Ръчно написаните късмети винаги получават отделни лични записи.
+A shared MP3 depends on the built-in fortune ID, text for speech, prepared reading, voice, model version, profile and audio settings. If a variant is missing or fails decoding, the worker creates it while processing the banitsa job. A short lock in `worker_leases` limits concurrent requests for the same variant. Handwritten fortunes always get separate private recordings.
 
-За всеки повод `audio_assets.object_key` пази уникална препратка към общия файл. Само [хранилището](../apps/api/data/audio/storage.py) я преобразува във физическо име при четене. Достъпът минава през същите защитени маршрути за преглед и личен късмет. При приключване или изтриване отпадат само препратките на този повод. Споделените записи и по-старите им версии не се изтриват от автоматичното почистване. Преди ръчно отстраняване на стари версии провери активните препратки.
+Each event stores its own unique reference to the shared file in `audio_assets.object_key`. Only the [storage adapter](../apps/api/data/audio/storage.py) resolves it to a physical filename on read. Access uses the same protected routes for previews and personal fortunes. Closing or deleting an event removes only its references. Automatic cleanup preserves shared recordings and their older versions. Check active references before manually deleting an old version.
 
-За изолирана проверка от корена използвай `REAL_CATALOG_AUDIO=1 scripts/qa.sh -s -q tests/test_audio.py -k real_catalog`. Тестът изпраща един вграден текст с гласовете на Лора и Явор и повтаря обработката при забранен повторен синтез. По подразбиране файловете са временни. За да ги запазиш, задай `QA_CATALOG_DIR` към отделна частна папка за тестови записи.
+For an isolated integration check from the root, run `REAL_CATALOG_AUDIO=1 scripts/qa.sh -s -q tests/test_audio.py -k real_catalog`. This sends one built-in text to GlasLab for Lora and Yavor, then repeats processing with synthesis disabled. Files are temporary by default. To keep them, set `QA_CATALOG_DIR` to a separate private folder for test recordings.
 
-## Публичен GlasLab API
+## Public GlasLab API
 
-FortuneBite използва директно [GlasLab FastAPI](https://github.com/HHristov22/glaslab/blob/main/docs/api.md) в Cloud Run. Провери каталога с `curl -fsS https://glaslab-840583036406.europe-west1.run.app/v1/voices`. За озвучаване текстът за прочит се изпраща извън машината. При „Само текст“ няма заявка за синтез. Предложенията чакат одобрение преди синтез. Нужни са PostgreSQL, uv и FFmpeg за проверка на MP3.
+FortuneBite uses [GlasLab FastAPI](https://github.com/HHristov22/glaslab/blob/main/docs/api.md) directly on Cloud Run. Check the catalog with `curl -fsS https://glaslab-840583036406.europe-west1.run.app/v1/voices`. Synthesis sends the prepared reading off the machine. Text-only mode sends no synthesis requests. Proposals await approval before synthesis. Testing requires PostgreSQL, uv and FFmpeg for MP3 validation.
 
-В Production FastAPI стартира ограничени порции след запис и при проследяване на подготовката. Vercel Cron изпълнява /api/v1/maintenance всеки ден по график 03:00 UTC. Проверява каталога, обновява мострите, подновява опашката и почиства. При затворен екран и голям повод останалите задачи може да изчакат следващото изпълнение. Виж [подготовката на баницата](../apps/api/domain/services/audio.py).
+In Production, FastAPI starts bounded batches after writes and while clients track preparation. Vercel Cron schedules `/api/v1/maintenance` daily at 03:00 UTC to check the catalog, refresh samples, resume queue processing and clean up. If the screen closes during a large event, remaining jobs may wait for the next run. See [banitsa preparation](../apps/api/domain/services/audio.py).
 
-Версиите, които ползват една и съща квота, споделят `BACKOFF_KEY`. При HTTP 429 работникът записва паузата дори ако междувременно поводът е приключил или задачата е прехвърлена. Тя важи за нов синтез, гласови проби и синхронизиране на гласове. През това време може да се използва готов файл от общия каталог. Липсващият файл изчаква, без да губи опит за синтез. Паузата не блокира друга квота и не скрива нейното просрочие.
+Versions sharing a quota use the same `BACKOFF_KEY`. On HTTP 429 the worker records a pause even if the event has closed or the job has changed hands. The pause applies to new synthesis, voice samples and voice synchronization. Existing shared catalog files remain usable. A missing file waits without consuming a synthesis attempt. Other quotas can still proceed and report overdue work.
 
-## Самостоятелна проверка извън Production
+## Standalone check outside Production
 
-Преди обновяване спри стария worker и архивирай базата и частните обекти. От корена изпълни следното.
+Before upgrading, stop the old worker and back up the database and private objects. From the repository root, run the following commands.
 
 ```bash
 cd apps/api
@@ -82,22 +82,22 @@ uv run python -m audio_worker samples
 uv run python -m audio_worker run
 ```
 
-Командата samples кешира шестте готови мостри. Провери „Чуй пример“ в настройките на група. Процесът run работи постоянно. Docker Compose използва същия GLASLAB_URL. Осигури достъп за UID 1000 до apps/api/private/audio. Изпълни от корена `docker compose --profile voice run --build --rm worker samples` и `docker compose --profile voice up -d --build worker`.
+`samples` caches all six prepared samples. Test sample playback in group settings. `run` stays active. Docker Compose uses the same `GLASLAB_URL`. Give UID 1000 access to `apps/api/private/audio`. From the root, run `docker compose --profile voice run --build --rm worker samples` and `docker compose --profile voice up -d --build worker`.
 
-## Публикуване
+## Deployment
 
-За самостоятелен worker изгради apps/api/Dockerfile.worker с контекст apps/api. По подразбиране работникът използва `https://glaslab-840583036406.europe-west1.run.app` без API ключ. GLASLAB_URL е сървърна настройка. Няма локален резервен адрес. Използвай отделни бази и частни S3 хранилища за Preview и Production според [настройките](ENVIRONMENT.md).
+For a standalone worker, build `apps/api/Dockerfile.worker` with `apps/api` as the build context. By default, the worker uses `https://glaslab-840583036406.europe-west1.run.app` without an API key. `GLASLAB_URL` is a server setting. There is no local fallback URL. Use separate databases and private S3 buckets for Preview and Production as described in [environment settings](ENVIRONMENT.md).
 
-Публичната услуга има споделен лимит от 20 синтеза в минута на инстанция. При 429 работникът изчаква Retry-After. [Автоматичната подготовка](06-VOICE.md) е част от фоновата задача за озвучаване. При грешка в късмета авторът редактира единствения видим текст по време на събирането. Изтеглянето използва готовите защитени записи, без заявка към GlasLab. В API и worker използвай еднакъв профил и хранилище. При локално съхранение директорията е apps/api/private/audio.
+The public service has a shared limit of 20 synthesis requests per minute per instance. On 429, the worker honors `Retry-After`. [Automatic reading preparation](06-VOICE.md) runs in the audio job. During collection the author can correct a fortune through the single visible text field. Draws use ready, protected recordings without contacting GlasLab. Configure the API and worker with the same profile and storage. Local storage uses `apps/api/private/audio`.
 
-## Поддръжка
+## Maintenance
 
-Командите са аргументи на `uv run python -m audio_worker` от apps/api. С metrics провери опашката, с once обработи една задача. Планирай purge за изтеклите поводи и cleanup за осиротелите файлове над 24 часа. Подробности за [гласовете и миграцията](06-VOICE.md) и [тестовете](TESTING.md).
+From `apps/api`, pass these subcommands to `uv run python -m audio_worker`. Use `metrics` to inspect the queue and `once` to process one job. Schedule `purge` for expired events and `cleanup` for orphaned files older than 24 hours. See [voices and migration](06-VOICE.md) and [testing](TESTING.md).
 
-## Обработка след внедряване на 0021
+## Scheduled processing since 0021
 
-[Работният процес](../.github/workflows/audio.yml) извиква само защитения маршрут за обработка на записи. [GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) задава интервал от 5 минути и допуска забавяне. Маршрутът не разчита на отворен браузър. Ключът AUDIO_TICK_SECRET е отделен от CRON_SECRET. При HTTP 429 важи общо изчакване преди следващия опит. Изтриването обработва порции от 500 файла и отлага проблемните ключове. Прекъснатото обхождане на хранилището продължава от последната запазена страница.
+The [workflow](../.github/workflows/audio.yml) calls only the protected processing endpoint. [GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) schedules it every five minutes and may run late. It needs no open browser. Keep `AUDIO_TICK_SECRET` separate from `CRON_SECRET`. HTTP 429 triggers shared backoff before the next attempt. Deletion works in batches of 500 files, deferring problematic keys. Interrupted storage scans resume at the last saved page.
 
-В maintenance_runs провери отчета за audio-tick. За синтеза следи failed_jobs, overdue_seconds, mean_ready_seconds и backoff_seconds. За изтриването провери retired_objects, deletion_retries и oldest_deletion_seconds. При просрочие над 15 минути без активно изчакване или при изтриване, чакащо над 24 часа, маршрутът сигнализира с HTTP 503. Показателят inbox_connections отчита директните връзки за известия в текущата база. Сравнявай го с наличните връзки на Neon.
+Inspect `audio-tick` in `maintenance_runs`. For synthesis, monitor `failed_jobs`, `overdue_seconds`, `mean_ready_seconds` and `backoff_seconds`. For deletion, check `retired_objects`, `deletion_retries` and `oldest_deletion_seconds`. The endpoint returns HTTP 503 for work overdue by more than 15 minutes without active backoff or a deletion waiting longer than 24 hours. Compare `inbox_connections`, the count of direct notification connections to the current database, with Neon's connection allowance.
 
-За тест с реални гласове изпълни ръчно [GlasLab integration](../.github/workflows/glaslab.yml) след публикуването на файла. При тестовете се използват само синтетични текстове върху временна PostgreSQL база.
+For a real voice check after the workflow is published, manually run [GlasLab integration](../.github/workflows/glaslab.yml). Tests use only synthetic text and a temporary PostgreSQL database.

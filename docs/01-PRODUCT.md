@@ -1,68 +1,72 @@
-# Продукт и решения за пилота
+# FortuneBite product guide
 
-**FortuneBite** · *One bite. One fortune.* · „Хапка с късмет“
+**One bite. One fortune.** FortuneBite brings the Bulgarian tradition of sharing a banitsa, a pastry with a written fortune in each slice, to the browser. People can gather around the same virtual table even if they celebrate at different times.
 
-Профилът може да участва в много трапези. Всяка нова трапеза е за един повод и има една баница със същото име. При създаването ѝ избираш последния ден, звука и режима за одобрение. Баницата е празна. След запазване можеш да добавяш късмети и да каниш гости. За следващия повод сложи нова трапеза.
+An account can belong to many tables. Each new table represents one occasion (an event in the API) and starts with one empty banitsa of the same name. The host chooses the final day, audio settings and approval mode, then invites guests and adds fortunes. Start a new table for the next occasion.
 
-## Акаунт преди всичко
+## Accounts
 
-Началният екран на гост има два основни избора „Вход“ и „Създай акаунт“. Влез с потребителско име (със или без @) или имейл и парола от поне 8 знака. Новите профили се създават с имейл и пол. За регистрация въведи шестцифрения код от имейла до 10 минути. Едва тогава се създават профилът и първата сесия. Следващите влизания са с парола. Сесията изтича след 168 часа без активност. За регистрация трябват три имена, парола и избор на герой.
+The public home page offers **Sign in** and **Create account**. Registration requires first, middle and last names, gender, email, a password of at least eight characters and one of 20 avatars. Enter the six-digit email code within ten minutes. Only verification creates the account and its first session. Subsequent sign-ins use an email or username (with or without `@`) and password. Sessions expire after 168 hours of inactivity.
 
-При „Забравена парола?“ въведи имейла на профила и получения код. Успешната смяна на паролата потвърждава адреса и прекратява старите сесии. Ключ за възстановяване се показва само за стари профили без имейл.
+The [username generator](../apps/api/domain/username.py) accepts Bulgarian and Latin letters, including compound names. It takes the first two letters of the first name, skipping separators and repeating a single letter if necessary, plus the first letter of the surname. Each contributes one Latin character, so a letter transliterated as `sh` contributes `s`. Hristo Kirilov Hristov gives `hrh`. Four random digits, unrelated to dates of birth, complete a handle such as `@hrh2212`. Existing names stay valid. Handles are fixed for the pilot.
 
-Трите имена са задължителни. За нови профили вземи първите две букви на собственото име без разделители и първата от фамилията. При една буква в собственото име я повтори. Всяка дава една латинска буква. „Христо Кирилов Христов“ дава `hrh`. Старите имена остават валидни. Четири случайни цифри, например `2212`, дават краткото име `@hrh2212`. Цифрите не съдържат рождена дата. За начална буква „Ш“ ползваме първата буква от `sh`. Поддържаме български и латински имена, включително съставни. Бащиното име и имейлът са лични. В обща група се виждат собствено име, фамилия и аватар. Публичният в рамките на групата идентификатор е `@username`. За пилота той е постоянен.
+Table members see first and last names, avatar and @username. Middle names and emails remain private. Users can change their avatar in their profile.
 
-## Група и членство
+**Password recovery** uses the account email and a code. A successful reset verifies the address and revokes existing sessions. Only legacy accounts without email see a recovery key. If someone registered another person's email without verifying it, the mailbox owner can use a separate code to release the address without gaining access to that account.
 
-| Действие | Кой го извършва |
+## Membership and invitations
+
+Roles belong to individual tables. The Bulgarian interface uses gender-specific labels for the owner (host) and guests.
+
+| Action | Who can do it |
 |---|---|
-| Създава група и става неин собственик | Всеки влязъл потребител |
-| Влиза веднага с валиден групов код | Всеки влязъл потребител |
-| Кани по точно @име | Всеки активен член |
-| Приема или отказва лична покана | Само поканеният |
-| Генерира нов код през „Покани гости“ | Всеки активен член |
-| Управлява настройките и приключва баницата | Само текущият собственик |
-| Изтрива трапезата окончателно | Само текущият Чорбаджия или Чорбаджийка |
-| Премахва гости, задава режима и преглежда предложения | Чорбаджия или Чорбаджийка |
-| Добавя ръчно или от каталога | Според избора на чорбаджията за повода |
-| Тегли за отворен повод | Всеки активен член на активната група, докато има готови парчета |
+| Create a table and become its owner, or join with a valid code | Any signed-in user |
+| Invite by exact @username or generate a table code | Any active member |
+| Accept or decline a direct invitation | The named recipient |
+| List and revoke active codes, change settings, remove guests or close the banitsa | Current owner |
+| Set the contribution mode, decide on proposals, remove undrawn fortunes or permanently delete the table | Current owner |
+| Write or choose fortunes | Active members, subject to the event's approval mode |
+| Draw while a ready slice remains | Any active member of an active table with an open event |
 
-Избери „Покани гости“ и въведи точното @име или натисни „Генерирай код“. Новите покани важат 24 часа. Един код допуска неограничен брой гости. Генерирането на кодове и изпращането на покани споделят лимит от 15 опита за 60 секунди на човек. Отвореното приложение показва известие при нова покана и иска кратка вибрация, ако устройството я поддържа. Премахването на член прекратява достъпа му. Старите кодове не го връщат автоматично.
+New invitations and codes last 24 hours. One code admits any number of guests immediately. It never creates an account. Sending invitations and generating codes share a limit of 15 attempts per person per 60 seconds. The open app announces new invitations and requests a brief vibration where supported.
 
-При напускане на собственика случаен активен гост поема трапезата. При изтриване трапезата изчезва за всички и няма възстановяване. Всеки запазва вече получените си текстове в „Моите късмети“ без звук.
+Removal ends access. Old codes do not automatically reinstate the guest. Leaving invalidates the member's invitations and codes. Returning requires a fresh invitation or code. When the owner leaves or closes their account, a random active guest takes over. A sole owner at an active table must invite a guest or delete the table first. Deletion is irreversible for everyone. Recipients retain the text and attribution of past draws in **My fortunes** without audio.
 
-## Кой създава късметите
+## Contributions
 
-„Как да добавяме късмети?“ предлага „С моето одобрение“ и „Свободно“. В първия режим гостите предлагат текстове. При одобрение се запазва авторът. Във втория всеки добавя директно. Всяка баница побира до 200 приети късмета. Всички активни членове могат да теглят, докато има парчета.
+- **With my approval** lets guests propose their own texts or catalog entries. The owner sees who proposed each fortune and reviews proposals individually. Approval preserves the guest's credit.
+- **Open contributions** lets every active member add fortunes directly.
 
-Всеки активен член може да напише свой текст или да избере един или повече от активните късмети в каталога. При „С моето одобрение“ собственикът вижда кой е предложил готовия късмет. След одобрение остава името на предложилия го гост. В „Моите текстове“ гостът вижда своите късмети. Докато баницата е отворена, собственикът вижда всички текстове и авторите им. Всеки вижда само своите тегления.
+Members can write a fortune or select one or more active entries from the catalog. The initial catalog has ten fortunes. Each banitsa holds up to **200 accepted fortunes**. While it is open, the owner sees all texts and contributors. Guests see their own contributions and proposals. Each member sees only their own draw results.
 
-## Жизнен цикъл на празника
+Authors with direct contribution rights can edit their own undrawn custom fortunes. Catalog selections cannot be edited in the banitsa. Only the owner can remove an accepted, undrawn fortune. Guests can withdraw their own pending proposals.
 
-| Статус | Какво може да се извършва |
+## Event lifecycle
+
+| State | Behavior |
 |---|---|
-| `draft` | Запазена чернова или върната за настройване баница |
-| `collecting` | Начално състояние при създаване на трапезата. Добавяне на текстове, преглед на предложения и попълване от каталога |
-| `preparing` | Подготовка на записи при стария процес |
-| `ready` | Готовност за публикуване при стария процес |
-| `scheduled` | Само за съвместимост с предишни версии |
-| `open` | Добавяне на късмети и теглене на готовите свободни парчета |
-| `closed` | Без нови тегления. Личният текст остава |
+| `draft` | A saved draft or an event returned to setup |
+| `collecting` | Initial state for a new table. Members can add texts, submit proposals and select catalog entries. The owner can review proposals. |
+| `preparing` | Legacy recording preparation |
+| `ready` | Ready to publish under the legacy workflow |
+| `scheduled` | Compatibility with earlier versions |
+| `open` | Members can add fortunes and draw ready, unclaimed slices. |
+| `closed` | Drawing stops. Personal texts remain available. |
 
-„Кога ще вдигнем трапезата?“ задава последния ден включително. В полунощ след този ден по българско време поводът се заключва за всички. На самата трапеза активните членове могат да четат всички късмети от поднесената баница без звук. В полунощ се показват и получателите по реда на теглене. При предсрочно приключване имената на получателите остават скрити до този час.
+The first accepted fortune opens the banitsa automatically. Removing the last fortune returns it to `collecting`. A text-only slice is ready immediately. With audio enabled, each slice becomes available when its recording is ready. Members can draw repeatedly, including late arrivals. Leaving ends shared access and never puts claimed slices back.
 
-При право на директно добавяне авторът може да редактира неизтеглените късмети, които сам е написал. Избраните от каталога не се редактират в баницата. Само текущият собственик може да премахне вече добавен, неизтеглен късмет. Гостът може да оттегли свое предложение, докато то чака одобрение. Ако баницата остане празна, тя се връща в `collecting`.
+Show **New fortune** beneath the banitsa only when a slice is ready. Center the result and save it in **My fortunes**. Personal texts remain until account closure. Users cannot delete individual history entries. Replay uses no additional slice and requires active access while the banitsa is open.
 
-Първият приет късмет отваря баницата автоматично. При „Само текст“ парчето е достъпно веднага. При „С текст и глас“ всяко парче става достъпно, щом записът му е готов. Всеки активен член може да тегли многократно, включително при късно присъединяване. Напускането прекратява общия достъп и не връща взетите парчета.
+The final day defaults to seven calendar days from today. **A saved date cannot be changed or cleared.** The event locks at midnight after the selected day in `Europe/Sofia`. The owner can close it earlier without altering the deadline. After closure, active members can read all texts from a served banitsa with contributor names and no audio. Personal recordings are queued for deletion. Recipients appear in draw order only at the scheduled midnight, even after early closure.
 
-Под баницата се вижда само „Нов късмет“ и само когато има готово парче. Късметът се отваря в центъра на екрана и остава в „Моите късмети“. Няма действие за изтриване на отделен запис от историята. Получателят пази личния текст до закриване на профила. Аудиото изисква активен достъп и спира при края на баницата. Повторното слушане не взема парче.
+## Midnight email
 
-## Имейл в полунощ
+When a served banitsa closes on schedule, each active member with a verified address gets a separate email, even members who never drew. Recipients must have belonged to the table at midnight and still belong when the message goes out. Delivery can take a few minutes. Early closure, table deletion and an unserved banitsa suppress the email.
 
-Когато изтече срокът на поднесена баница, всеки активен член с потвърден адрес получава отделно писмо, дори да не е теглил. Писмото е за хората, които са били на трапезата в полунощ и все още са там при изпращането. При предсрочно приключване, изтрита трапеза или неподнесена баница не се изпращат писма.
+Everyone receives the same list in draw order. Above each fortune are its sequence number and the recipient's first and last names. The signature at bottom right credits the contributor, including catalog selections. Departed members appear as former guests. Omit hidden draws and closed accounts. Say so if nobody drew.
 
-Участниците виждат един и същ списък по реда на теглене. Над текста се виждат поредният номер и двете имена на получателя. Подписът „От …“ долу вдясно посочва кой е добавил късмета, включително при избор от каталога. За напуснал човек пише „Бивш гост“. Пропускаме скритите тегления и закритите профили. Ако никой не е теглил, писмото съобщава това. Няма бащини имена, адреси на други участници, записи или неизтеглени късмети. На трапезата има кратко пояснение преди теглене. В сайта след изтеглените късмети се виждат и останалите текстове от баницата.
+Exclude middle names, other recipients' addresses, recordings and undrawn fortunes. Explain the recap before drawing. The website also shows the remaining fortunes after the drawn ones.
 
-## Един изпълним пример
+## Example
 
-Мария избира „С моето одобрение“, пише два текста и добавя два от каталога. Христо влиза с код и кани Яна. Тримата теглят по веднъж. Остава едно парче. Яна може да го вземе, дори докато предложението ѝ чака одобрение.
+Maria chooses approval mode, writes two fortunes and adds two from the catalog. Hristo joins by code and invites Yana. All three draw once. One slice remains. Yana can draw it while her own proposal is still awaiting review.

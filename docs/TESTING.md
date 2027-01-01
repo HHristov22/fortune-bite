@@ -1,6 +1,6 @@
-# Проверки на локалния пилот
+# Testing the local pilot
 
-Използвай само локална тестова база и Mailpit. `scripts/qa.sh` създава отделна база за всяко изпълнение и я премахва накрая. Командите browser и firefox стартират собствени процеси на 5190 и 8019. Изпълнявай ги последователно. При E2E_VOICE=1 скриптът пуска и отделен worker. Не изпълнявай npm run e2e или scripts/outage_check.sh директно срещу демото. При проблем с Firefox на macOS ползвай варианта в Docker. След [старта](../README.md) изпълни от корена
+Use only a local test database and Mailpit. `scripts/qa.sh` creates and removes a separate database per run. Its `browser` and `firefox` commands start their own processes on ports 5190 and 8019. Run them sequentially. With `E2E_VOICE=1` the script also starts a dedicated worker. Never point `npm run e2e` or `scripts/outage_check.sh` at the demo. If Firefox fails on macOS, use Docker. After [local setup](DEVELOPMENT.md), run these commands from the repository root.
 
 ```bash
 python3 scripts/check_kit.py
@@ -14,11 +14,11 @@ python3 scripts/check_bundle.py
 python3 scripts/verify_routes.py http://localhost:5189
 ```
 
-При промяна на инструкциите `python3 scripts/check_kit.py` проверява и вложените AGENTS.md в работното копие на Git, включително новите неигнорирани файлове. Проверяват се относителни Markdown връзки, препратки към заглавия и оградени блокове. За тестовете на скриптовете изпълни `python3 -B -m unittest discover -s scripts -p 'test_*.py'` от корена.
+`python3 scripts/check_kit.py` checks nested `AGENTS.md` files in the Git working tree, including new files outside ignore rules. It checks relative Markdown links, heading references in agent guides and fenced blocks. For script tests, run `python3 -B -m unittest discover -s scripts -p 'test_*.py'` from the root.
 
-За целенасочена проверка на архитектурата изпълни `scripts/qa.sh -q tests/test_architecture.py tests/test_adapter_contracts.py tests/test_auth_domain.py tests/test_table_services.py tests/test_event_domain.py`. В `apps/web` командата `npm test` проверява и зависимостите между функционалните модули. След промяна на API изпълни `scripts/client.sh` и прегледай разликата в `packages/api-client` и `apps/web/src/api/generated`.
+For focused architecture checks, run `scripts/qa.sh -q tests/test_architecture.py tests/test_adapter_contracts.py tests/test_auth_domain.py tests/test_table_services.py tests/test_event_domain.py`. In `apps/web`, `npm test` also checks dependencies between feature modules. After API changes, run `scripts/client.sh` and inspect the diff in `packages/api-client` and `apps/web/src/api/generated`.
 
-За [пълното аудио покритие](AUDIO.md) инсталирай FFmpeg на машината за тестовете. RustFS ползва временен контейнер на локален порт 19867.
+For [full audio coverage](AUDIO.md), install FFmpeg on the test machine. RustFS uses a temporary container on local port 19867.
 
 ```bash
 REAL_GLASLAB=1 TEST_S3_DOCKER=1 scripts/qa.sh -qs
@@ -27,101 +27,106 @@ E2E_VOICE=1 scripts/qa.sh browser --project=chromium
 scripts/qa.sh firefox
 ```
 
-При блокиран локален Firefox използвай [резервната команда с Linux](../apps/web/README.md). Пускай тестовете последователно. При много повторения от един IP изчакай изтичането на лимита за пощата. Playwright оставя тестови профили и писма само в локалната среда. Контролираните самоличности от част от тестовете за права живеят единствено в тестовия процес.
+If local Firefox is blocked, use the [Linux fallback](../apps/web/README.md). Run tests sequentially. After many requests from one IP, allow the mail rate limit to expire. Playwright creates test accounts and messages only in the local environment. Controlled identities in some permission tests exist only in the test process.
 
-За проверка на прекъсване изпълни [scripts/outage_check.sh](../scripts/outage_check.sh) от корена. Скриптът стартира собствен контейнер PostgreSQL и използва временна директория за звук. [Проверката на целта](../scripts/outage_check.py) сверява връзките на API и Alembic с публикувания локален порт, името на базата и идентификатора на сървъра преди миграция и почистване. При несъответствие тестът спира. След спиране на контейнера очаквай 200 от `/api/v1/health` и 503 от `/api/v1/ready`.
+For an outage check, run [scripts/outage_check.sh](../scripts/outage_check.sh) from the root. It starts its own PostgreSQL container and uses a temporary audio directory. The [target check](../scripts/outage_check.py) compares the API and Alembic connections with the published local port, database name and server identifier before migration and cleanup. Any mismatch stops the test. After stopping the container, expect 200 from `/api/v1/health` and 503 from `/api/v1/ready`.
 
-## Имейл в полунощ
+## Midnight email
 
-Изпълни `scripts/qa.sh -q tests/test_recaps.py` и `scripts/qa.sh restore`. [Тестовете](../apps/api/tests/test_recaps.py) проверяват отделните писма в Mailpit, реда на тегленията, изключването на непотвърдени адреси, късното присъединяване, напускането и повторните опити. Покриват сезонните задачи, наваксването, два повода на една трапеза и паралелни работници. Проверката на възстановяването включва опашката от 0028 и индекса за чакащи доставки.
+Run `scripts/qa.sh -q tests/test_recaps.py` and `scripts/qa.sh restore`. The [tests](../apps/api/tests/test_recaps.py) cover individual messages in Mailpit, draw order, exclusion of unverified addresses, late joins, departures and retries. They also cover seasonal schedules, catch-up runs, two events at one table and parallel workers. The restore check includes the 0028 queue and pending delivery index.
 
-## Производителност на трапезата
+## Table performance
 
-С `scripts/qa.sh benchmark` сравни четири последователни HTTP четения и новия преглед на същата трапеза с 20 късмета. Първото четене се отчита отделно. За следващите 21 повторения сценарият извежда медиана, p95 и брой SQL команди с проверката на сесията. Времената са за локалния TestClient. В браузъра измери отделно общото зареждане и времето до заглавките на API в `Server-Timing`. При одобрено внедряване провери реалния регион, първо отваряне след престой и следващи отваряния.
+Use `scripts/qa.sh benchmark` to compare four sequential HTTP reads with a single overview of the same table with 20 fortunes. The first read is reported separately. Across 21 subsequent runs, the scenario reports median latency, p95 and SQL statement count including session validation. These are local TestClient timings. In the browser, measure total load time and time to API headers separately using `Server-Timing`. After an approved deployment, verify the actual region and compare the first load after idle time with subsequent loads.
 
-[Браузърните тестове](../apps/web/tests/resilience.spec.ts) задържат профила, проверяват единичното четене на прегледа, предизвикват промяна извън интерфейса и симулират липса на EventSource. Провери също прекъснат отговор при теглене и отнет достъп. `scripts/qa.sh restore` проверява възстановяването на шестте тригера от 0027.
+[Browser tests](../apps/web/tests/resilience.spec.ts) delay the profile response, verify a single overview read, trigger an external change and simulate missing EventSource support. Also check interrupted draw responses and revoked access. `scripts/qa.sh restore` verifies all six triggers from 0027 after restoration.
 
-## Неизменяема дата и паралелна работа
+## Immutable deadlines and concurrency
 
-1. Създай трапеза и отвори „Управление“. Провери последния ден включително и липсата на поле за дата, преди и след първия късмет. Смяната на глас при празна баница не трябва да изпраща `ends_on`.
-2. В стара чернова без дата запази срок от два раздела. Само един запис трябва да успее. Следващ опит за смяна на датата с актуална версия трябва да върне 409. Предсрочното приключване трябва да запази `ends_at`.
-3. Отвори избора за одобрение. Смени режима от друг раздел. След обновяване първият раздел трябва да показва новия режим и да изисква „Разбрах“ преди следващ запис.
+1. Create a table and open **Manage**. Check the inclusive last day and the absence of an editable date before and after the first fortune. Changing the voice of an empty banitsa must omit `ends_on`.
+2. On a legacy draft with no date, save a deadline from two tabs. Only one write should succeed. A subsequent date change with the current version must return 409. Closing early must preserve `ends_at`.
+3. Open the approval mode selector. Change the mode in another tab. After refresh, the first tab must show the new mode and require acknowledgment before the next write.
 
-## Сценарий за приемане
+## Acceptance scenario
 
-1. В три отделни контекста регистрирай Мария, Христо и Яна от [пилота](../reference/pilot.json) с три имена, пол, имейл, аватар и парола. Използвай действителните имена от сървъра.
-2. Мария избира „Сложи трапеза“, въвежда „Христови“, задава бъдещ край и избира „Свободно“. За проверка със звук избира Явор. При другите изпълнения избира „Само текст“. След запис провери за един `POST /groups`, едно заглавие „Христови“ и видими бутони „Добави късмети“ и „Покани гости“. Няма втора форма за повод или автоматично отворен диалог.
-3. Христо влиза с кода за трапезата и кани Яна по точното ѝ @име. Яна приема. Христо и Мария пишат по един текст. Яна също може да добавя. Мария избира още два текста от каталога с едно действие. Първият приет късмет вече е отворил баницата.
-4. Всеки тегли по един късмет. Провери три различни текста, автор, презареждане, лична история и вход в друг контекст. В режима със звук провери прослушване и повторение. Преди полунощ участниците виждат само броя чужди парчета.
+1. Register Maria, Hristo and Yana from the [pilot](../reference/pilot.json) in separate contexts with first, middle and last names, gender, email, avatar and password. Use the handles actually assigned by the server.
+2. Maria selects **Set the table**, enters the Hristovi family name, sets a future deadline and enables free contributions. For the audio run she chooses Yavor. For other runs she chooses text only. After saving, expect one `POST /groups`, a single matching heading and visible **Add fortunes** and **Invite guests** buttons. There should be no second event form or automatically opened dialog.
+3. Hristo joins with the table code and invites Yana by her exact @handle. Yana accepts. Hristo and Maria each write one text. Confirm Yana can also contribute. Maria adds two catalog texts in one action. The first accepted fortune has already opened the banitsa.
+4. Each participant draws once. Check three different texts, authorship, reload, personal history and sign-in from another context. For audio, verify playback and replay. Before midnight, participants see only the number of pieces others have drawn.
+5. Hristo draws again. Verify an empty plate, a count of two for Hristo and one each for the others, with no private texts visible to the group. After signing in again, Hristo should see both results in history.
+6. Maria adds a new handwritten fortune and one more from the catalog. Expect two available pieces out of six after audio preparation. Retrying the same `request_id` must preserve the previous result. Only the recipient can play audio by `draw_id` through the personal route.
 
-5. Христо тегли още един път. Провери празна чиния, брой 2 за него, по 1 за другите и липса на лични текстове в групата. Историята му трябва да съдържа и двата резултата при повторно влизане.
-6. Мария добавя ръчно един нов късмет и още един от каталога. Провери 2 налични от общо 6 след подготовка на записите. При повторно изпращане на същия request_id се запазва предишният резултат. Аудиото по draw_id е достъпно само за получателя през личния маршрут.
+Import the catalog twice into a fresh database and confirm exactly ten active texts. Full [catalog preparation](AUDIO.md) covers 20 recordings for Lora and Yavor. Use `--limit 1 --voice lora --voice yavor` to check a single text.
 
-В текущата версия импортирай каталога два пъти и провери точно 10 активни текста в нова база. Пълната [подготовка на каталога](AUDIO.md) обхваща 20 записа за Лора и Явор. За преглед на един текст използвай `--limit 1 --voice lora --voice yavor`.
+## Historical measurements from 23 December 2026
 
-## Исторически измервания на 23.12.2026
+- 30 pytest tests passed with the real model and local S3, including 11 name subtests. Four separate contract tests used a synthetic signal, and two Vitest tests passed. All six voices were checked in small and full variants. A code from an older attempt could not replace a newer version.
+- Six Playwright scenarios passed with audio in Chromium and WebKit on Mac and Firefox on Linux with PulseAudio. Screenshots covered 360, 390, 768, 1024 and 1440 px, with checks for overflow, keyboard use and reduced motion. Checks were repeated after the 200% zoom fix.
+- Two HTTP tests each launched 100 concurrent requests with separate SQLAlchemy sessions and a pool of up to 24 physical connections. One group hosted two celebrations. PostgreSQL `count` and `count distinct` checks ran before deleting test rows. One account produced 1 × 201 and 99 × 200 with one row and a p95 of 308.6 ms. For 100 accounts, 100 × 201 produced 100 rows with distinct recipients and fortunes and a p95 of 470.7 ms. These are local results from one run.
+- Stopping a separate PostgreSQL container yielded 200 for health and 503 for readiness. Restoring to a fresh database confirmed migration 0001, 210 active fortunes and uniqueness.
+- Vercel CLI 69.8.0 with `--local` recognized FastAPI and Vite. Responses included JS assets, HTML for internal pages, JSON 404 for an unknown API route, 401 for `/me` without an account and 202 for a code request through Mailpit. For any Preview check, follow the [deployment procedure](DEPLOYMENT.md).
 
-- 30 успешни pytest теста с реален модел и локален S3, включително 11 подпроверки на имена. Отделно 4 договорни теста със синтетичен сигнал и 2 Vitest теста. Проверени са шестте гласа в small и full. Кодът за стар опит не може да замени нова версия.
-- 6 успешни Playwright сценария със звук. Chromium и WebKit на Mac, Firefox в Linux с PulseAudio. Снимки на 360, 390, 768, 1024 и 1440 px, проверки за преливане, клавиатура и ограничено движение. След корекция за 200% увеличение проверките са повторени.
-- Два HTTP теста с по 100 едновременно започнати заявки. Отделни SQLAlchemy сесии, пул до 24 физически връзки. Една група с два отделни празника. Проверка чрез count и count distinct в PostgreSQL преди премахването на тестовите записи. За един профил 1×201 и 99×200, един ред, p95 308.6 ms. За 100 профила 100×201, 100 реда с различни получатели и късмети, p95 470.7 ms. Това са локални стойности от конкретно изпълнение.
-- При спиране на отделен контейнер с PostgreSQL health отговори с 200, ready с 503. Възстановяването в нова база потвърди миграция 0001, 210 активни късмета и проверка на уникалността.
-- Vercel CLI 69.8.0 с --local разпозна FastAPI и Vite. Върнати са JS ресурси, HTML за вътрешните страници, JSON 404 за непознат API път, 401 за /me без профил и 202 за заявка за код през Mailpit. За Preview повтори [процедурата](DEPLOYMENT.md).
+## Dialogs, avatars and winter scene
 
-## Диалози, аватари и зимна сцена
+Check registration with no avatar selected, 20 distinct radio buttons and persistence after an avatar change and reload. Test Escape, back navigation and focus. In a group, verify first and last names with no middle name.
 
-При регистрация провери липсващ избор, 20 различни радиобутона, избор и запазване след смяна на аватар и презареждане. Тествай Escape, връщане назад и фокус. В групата провери име и фамилия без бащино име. tests/snow.spec.ts подава синтетични събития за наклон и проверява обръщане на посоката, разрешение, изключване, мишка и ограничено движение. За физически телефон провери през HTTPS с включено и отказано разрешение за сензори и в двете ориентации. tests/pilot.spec.ts заснема свитъка с панделката и след разгъване. За реален запис върху хартията използвай E2E_VOICE=1.
+`tests/snow.spec.ts` sends synthetic tilt events and checks direction reversal, permission, disabling, mouse input and reduced motion. On a physical phone, test over HTTPS with sensor access allowed and denied in both orientations. `tests/pilot.spec.ts` captures the scroll tied with a ribbon and after opening. Use `E2E_VOICE=1` for actual playback on the scroll.
 
 ## M7–M10
 
-Тестовете изискват празна временна база и Mailpit. CI използва tmpfs. Не насочвай pytest, Playwright или пробно възстановяване към Production. Обхватът включва двата режима за добавяне, две сесии с промяна на права, окончателно изтриване на трапеза, достъп до броячите, лична история след премахване на повода, повторна обработка при отказ на хранилището и защита на Cron. Провери съответствието между активни тегления и история чрез scripts/restore_check.sh.
+Tests require an empty temporary database and Mailpit. CI uses tmpfs. Never point pytest, Playwright or a trial restore at Production. Coverage includes both contribution modes, permission changes across two sessions, permanent table deletion, access to counts, personal history after event deletion, retries after storage failures and cron protection. Compare active draws with personal history using `scripts/restore_check.sh`.
 
-## Проверка на миграциите
+## Migration checks
 
-В `apps/api` изпълни `uv run --locked pytest -q tests/test_schema.py` за [съвместимостта на API с миграциите](DEPLOYMENT.md#съвместимост-на-схемата). Тестът чете ревизиите без връзка с база. От корена `scripts/qa.sh -q` прилага миграциите до `head` във временна база. С `scripts/qa.sh restore` провери и възстановяването на защитата на крайната дата. tests/test_data.py проверява прехода от по-стари схеми със сесии, потвърдени адреси, код за възстановяване и късмети от вече изтрити поводи. Следи за запазване на активните връзки към късметите, създаване на архивни текстове при изтриване на повода и премахване на последното неизползвано заглавие.
+From `apps/api`, run `uv run --locked pytest -q tests/test_schema.py` for [API and migration compatibility](DEPLOYMENT.md#schema-compatibility). The test reads revisions without connecting to a database. From the root, `scripts/qa.sh -q` migrates a temporary database to `head`. Use `scripts/qa.sh restore` to verify deadline protection after restoration.
 
-## Една трапеза, една баница · 0022
+`tests/test_data.py` covers migrations from older schemas with sessions, verified addresses, a recovery code and fortunes from deleted events. Check that active fortune references survive, deleting an event creates archived texts and the final unused title disappears.
 
-- Във временна база със схема 0021 подготви трапези без поводи, с един повод и с няколко повода. Включи архивирана трапеза и трапеза с история само в `archived_occasions`. След прехода провери [избора на основната баница](04-DATA.md#една-трапеза-за-един-повод), старите UUID и личните текстове. Опитай да запишеш втора основна баница за същата трапеза. Уникалният индекс трябва да откаже записа.
-- Подай само име на `POST /groups`. Провери `event_id`, същото заглавие, версия 1, статус `collecting`, срок след седем календарни дни в София, звук и режим `review`. Провери също `all` и `text_only`. При невалидна дата не трябва да остават трапеза, членство, код или баница.
-- Провери, че старият адрес за нова баница връща посетителя към трапезата без запис. В OpenAPI за `/groups/{g}/events` трябва да остане само GET. При смяна на името запази заглавията на приключилите и допълнителните поводи. При редакция на трапезата провери отказ за `default_voice_id`.
+## One table, one banitsa · 0022
 
-## Добавяне на късмети и изтриване
+- In a temporary 0021 database, create tables with zero, one and several events. Include an archived table and one with history only in `archived_occasions`. After migration, verify [primary banitsa selection](04-DATA.md#one-table-per-event), old UUIDs and personal texts. A unique index must reject a second primary banitsa at the same table.
+- Send only a name to `POST /groups`. Verify `event_id`, matching title, version 1, `collecting` status, a deadline seven calendar days ahead in Sofia, audio and `review` mode. Also test `all` and `text_only`. An invalid date must leave no table, membership, code or banitsa behind.
+- The legacy new-banitsa URL must redirect to the table without writing. OpenAPI should list only GET for `/groups/{g}/events`. Renaming a table must preserve titles on closed and extra events. Verify that table edits reject `default_voice_id`.
 
-- В `tests/table-fortunes.spec.ts` за създаването очаквай точно един `POST /groups` без `fortunes`. Провери, че във формата липсват редактор на късмети и избор от каталога. Опит за създаване с `fortunes`, дори с празен списък, трябва да върне 422 без частични записи.
-- След запис провери общото име, версия 1 и нула парчета. Провери, че първият приет късмет отваря баницата без отделно публикуване. Избери няколко текста от каталога и добави собствен текст. Провери имената на авторите след презареждане. При звук тегли само готовите парчета. Никъде не трябва да има поле за брой късмети.
-- В режим на одобрение предложи конкретен готов текст като гост. Провери автора, липсата на парче преди одобрение и тегленето след него. Провери центрирането на прозореца, затварянето с Escape и липсата на бутон за изтриване от историята. Провери, че гост вижда в `/manage` само своите текстове. Разреши генериране на код от гост, но забрани преглед на кодовете, отмяна, промени в настройките и приключване на баницата.
-- Провери границата от 200 текста и отказ при дублиран текст или текст без букви и цифри при включен звук. Потвърди, че формата за добавяне има едно текстово поле и че „12 повода“ остава на листчето, докато фоновият процес подготвя „дванадесет повода“ за синтез.
-- Провери отказ за гост и несвързан профил, отказ от диалога без промени и окончателно изтриване от собственика с 204. Провери списъка за стари архивирани трапези и липсата на действия за архивиране и възстановяване. След изтриване провери личните текстове, забранения достъп до звук, ключовете в `retired_objects` и липсата на активни покани, кодове и задачи за тази трапеза.
+## Adding fortunes and deleting tables
 
-## Прекъснати заявки и смяна на права
+- In `tests/table-fortunes.spec.ts`, expect exactly one `POST /groups` without `fortunes` on creation. Check that the creation form omits the fortune editor and catalog picker. Including `fortunes`, even an empty list, must return 422 with no partial writes.
+- After saving, verify a shared name, version 1 and zero pieces. The first accepted fortune should open the banitsa automatically. Select several catalog texts and add a custom text. Check author names after reloading. With audio enabled, draw only ready pieces. There should be no fortune quantity field anywhere.
+- In review mode, propose a specific built-in text as a guest. Check authorship, no piece before approval and availability afterward. Verify the centered result dialog, Escape to close and no history deletion button. In `/manage` guests should see only their own texts. Guests can generate a code but cannot list or revoke codes, change settings or close the banitsa.
+- Check the 200-text cap, duplicate rejection and rejection of text without letters or digits when audio is enabled. Confirm a single text field. For a Bulgarian phrase meaning “12 occasions,” keep the digits visible on the slip while the worker spells out twelve in Bulgarian for synthesis.
+- Test denial for guests and unrelated accounts, cancellation without changes and permanent owner deletion with 204. Check the list of legacy archived tables and the absence of archive and restore actions. After deletion, verify personal texts, denied audio access, keys in `retired_objects` and no active invitations, codes or jobs for that table.
 
-Изпълни от корена с временна база и Mailpit
+## Interrupted requests and permission changes
+
+Run from the root with a temporary database and Mailpit.
 
 ```sh
 scripts/qa.sh -q tests/test_http_contract.py tests/test_events.py tests/test_groups.py tests/test_feedback.py
 E2E_VOICE=0 scripts/qa.sh browser tests/resilience.spec.ts tests/table-fortunes.spec.ts --project=chromium
 ```
 
-[Тестовете на HTTP договора](../apps/api/tests/test_http_contract.py) създават временна сесия в PostgreSQL и минават през приложението с истинските зависимости за достъп и CSRF. Използват локални файлове и заместват обработката на облачната опашка с наблюдение на извикванията. Провери 409 с актуалната версия, 422 без входни стойности, отмяна на транзакция, поправка на липсващ запис и приключване при отказ на опашката за изтриване.
+The [HTTP contract tests](../apps/api/tests/test_http_contract.py) create a temporary PostgreSQL session and run the app with its actual authorization and CSRF dependencies. They use local files and observe calls in place of cloud queue processing. Verify 409 with the current version, 422 without input values, transaction rollback, repair of missing audio and closure when the deletion queue fails.
 
-[Сценариите с Playwright](../apps/web/tests/resilience.spec.ts) прекъсват отговора след действителен запис. При загубени два отговора за теглене провери еднаквите идентификатори, един личен запис и еднократно отваряне на прозореца. При закъснял отговор след второ теглене първият късмет трябва да остане затворен. При временно недостъпна баница черновата остава. След отнет достъп дори следващ отказ на мрежата не трябва да върне съдържанието. За смяна на режима между отваряне и изпращане използвай двата отделни профила в теста.
+[Playwright scenarios](../apps/web/tests/resilience.spec.ts) interrupt responses after real writes. After losing two draw responses, check matching identifiers, one personal history entry and exactly one dialog opening. A delayed response after a second draw must leave the first fortune closed. A temporarily unavailable banitsa must retain the draft. After access is revoked, even a subsequent network failure must keep the content hidden. Use two distinct test accounts to change the mode between opening and submitting the form.
 
-## Проверки от схема 0013
+## Checks since schema 0013
 
-Провери късно присъединяване след отваряне на баницата, напускане, повторно влизане и право на теглене при чакащо предложение. Провери пренасяне на стари тегления и лична история на премахнат член. Изпълни [пробното възстановяване](../scripts/restore_check.sh) само в тестова среда. [Агрегираната SQL проверка](../scripts/data_review.sql) е отделна проверка само за четене. Виж [тълкуването на резултатите](DATA-REVIEW.md).
+Test late joins after opening, departure, rejoining and draw access with a pending proposal. Check migration of legacy draws and a removed member's personal history. Run the [trial restore](../scripts/restore_check.sh) only in a test environment. The [aggregate SQL report](../scripts/data_review.sql) is a separate read-only check. See [interpreting the results](DATA-REVIEW.md).
 
-Тествай полунощ в София при смяна на часа, забрана за писане и теглене за всички, четене без звук и отнемане на достъп след напускане. Сравни имената и подписите в архива и в писмото. Провери, че при предсрочно приключване получателите остават скрити до крайния срок.
+Test Sofia midnight across daylight saving changes, blocking writes and draws for everyone, text access without audio and access revocation after leaving. Compare names and signatures in the archive and email. Early closure must hide recipients until the deadline.
 
-## Възстановяване на профил
+## Account recovery
 
-Провери код до непотвърден адрес без име и аватар. При успех провери потвърждаването на адреса, отмяната на старите сесии и отказа при повторен код. За стар профил без имейл тествай едновременна употреба на ключ. Провери вход след седем дни неактивност с име, @име и имейл преди и след потвърждение. Трите варианта трябва да използват един общ лимит за опити и да не изпращат писмо. Провери възстановяването при въведен адрес и при въведено име. В tests/snow.spec.ts провери наклона без бутон, отказа на достъп до датчика и ограниченото движение.
+Check that a code sent to an unverified address omits the name and avatar. A successful reset must verify the address, revoke old sessions and reject code reuse. For a legacy account without email, test concurrent use of the recovery key. After seven days of inactivity, test sign-in by username, @handle and email before and after verification. All three forms should share one rate limit and send no email. Check recovery after entering an email and after entering a username. In `tests/snow.spec.ts`, verify tilt without a button, sensor denial and reduced motion.
 
-От корена изпълни `scripts/qa.sh -q tests/test_mail_delivery.py tests/test_auth.py` с временна база и Mailpit. Gmail и Resend използват тестови заместители на мрежовите връзки. Проверяват се кодът за регистрация по имейл, входът с парола без писмо, кодовете при потвърждение и възстановяване, TLS, отделните среди, отказът на SMTP и анулирането на кода. Реалната доставка е [отделна проверка](MANUAL-ACTIONS.md).
+From the root, run `scripts/qa.sh -q tests/test_mail_delivery.py tests/test_auth.py` with a temporary database and Mailpit. Test doubles handle Gmail and Resend network connections. Checks cover email registration codes, password sign-in without mail, verification and reset codes, TLS, environment separation, SMTP refusal and code invalidation. Live delivery requires a [separate check](MANUAL-ACTIONS.md).
 
-За [примерното писмо](email/preview.html) използвай само примерни кодове. Провери HTML и текстовата версия, собственото име, актуалния аватар след редакция, показването без изображения и дълго име при 320 px. В Mailpit провери трите вградени изображения. От apps/web с работещ тестов API изпълни `npx playwright test tests/auth.spec.ts --project=chromium --project=webkit`.
+Use only sample codes in the [email preview](email/preview.html). Check HTML and plain text versions, first name, updated avatar, rendering with images disabled and a long name at 320 px. Verify the three inline images in Mailpit. From `apps/web` with an isolated test API running, use `npx playwright test tests/auth.spec.ts --project=chromium --project=webkit`.
 
-## Трапези, напускане и статистика
+## Tables, departure and counts
 
-В tests/inbox.spec.ts провери защитения SSE поток, известието, командата за вибрация и ролите. Провери физическия ефект отделно на телефон. tests/writers.spec.ts проверява предложение, одобрение и добавяне в свободен режим. В tests/test_groups.py провери едновременно приемане и вход с код, изтичане след 24 часа, лимит от 15 действия за 60 секунди, многократна употреба и оттегляне. tests/test_audio.py проверява изтичане без Cron, ръчно приключване, временен отказ и частично изтриване. Провери и трите защитени задачи.
+In `tests/inbox.spec.ts`, check the protected SSE stream, notification, vibration request and roles. Verify actual vibration on a phone separately. `tests/writers.spec.ts` covers proposals, approval and free contributions. In `tests/test_groups.py`, check concurrent acceptance and code entry, 24-hour expiry, the limit of 15 actions per 60 seconds, code reuse and revocation. `tests/test_audio.py` checks expiry without cron, manual closure, temporary failure and partial deletion. Check all three protected jobs.
 
-За съвместимост със старите данни в `tests/test_events.py` подготви две едноименни трапези с общ участник и един допълнителен стар повод. При поднасяне в обратен ред на създаването картата, списъкът и броячът трябва да съвпадат. Провери 404 при чужд event_id. При нова трапеза, след присъединяване и при премахване на последния неизтеглен късмет провери дали всички присъстващи имат нулеви бройки. След изтегляне на последния късмет запази реалните бройки. В `tests/writers.spec.ts` провери добавянето на предложение веднага след присъединяване и смяната на режима. Провери позицията на „Затвори“ при петте ширини. В tests/pilot.spec.ts и tests/auth.spec.ts провери илюстрираните карти и червения бутон за изтриване.
+For legacy compatibility in `tests/test_events.py`, set up two tables with the same name, a shared member and one extra legacy event. Serve them in reverse creation order and compare the card, list and count. Verify 404 for another table's `event_id`. Check zero counts for everyone at a new table, after joining and after removing the last undrawn fortune in an otherwise empty banitsa. Preserve actual counts after drawing the final fortune.
+
+In `tests/writers.spec.ts`, check proposals immediately after joining and after a mode change. Verify the position of **Close** at all five widths. In `tests/pilot.spec.ts` and `tests/auth.spec.ts`, check the illustrated cards and red delete button.

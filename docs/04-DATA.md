@@ -1,92 +1,96 @@
-# Данни, авторство и транзакции
+# Data, attribution and transactions
 
-## Писма в полунощ от схема 0028
+The [Alembic migrations](../apps/api/migrations/versions/) define the runtime schema. Check the API's [supported revisions](../apps/api/presentation/routers/operations.py) before starting a service. Revision numbers below mark when each feature was introduced.
 
-Тази версия на API изисква [миграция 0028](../apps/api/migrations/versions/fortune_recaps.py). Тя изключва вече приключилите поводи и тези с изтекъл срок. Когато автоматичното приключване запише `closed_at = ends_at`, [работникът](../apps/api/data/jobs/recaps.py) обработва до 100 повода в една транзакция. Той изчиства `events.recap_pending` и създава по един ред в `recap_outbox` за всеки получател. При връщане на гост `memberships.rejoined_at` определя началото на последното му членство. Смяната на ролята не променя този момент.
+## Midnight email
 
-Ключът е `(event_id, user_id)`. Двата външни ключа изискват поводът и членството да са от една трапеза. В опашката няма адреси, имена или текстове. Преди всяко изпращане работникът проверява отново членството, профила и потвърдения адрес. Подрежда тегленията по `drawn_at, id` и използва общо писмо за един повод в рамките на партидата. Изтриването на повода премахва и опашката му.
+[Revision 0028](../apps/api/migrations/versions/fortune_recaps.py) excluded events that had already closed or expired. When automatic closure records `closed_at = ends_at`, the [recap worker](../apps/api/data/jobs/recaps.py) processes up to 100 events per transaction. It clears `events.recap_pending` and creates a `recap_outbox` row per recipient. For a returning guest, `memberships.rejoined_at` marks the start of the latest membership. A role change leaves it intact.
 
-Работниците използват `FOR UPDATE SKIP LOCKED` и три минути за отделна доставка. Изпращат извън транзакцията. При временен отказ има до пет опита в рамките на 20 часа от създаването на реда. При неясен резултат от SMTP записваме `unknown` и спираме повторенията. Срокът за окончателните записи е 48 часа от създаването им, след което ежедневната задача ги почиства. Преди връщане до 0027 трябва да приключат чакащите доставки.
+The key is `(event_id, user_id)`. Two foreign keys require the event and membership to belong to the same table. The queue contains no addresses, names or fortune texts. Before every send, the worker rechecks membership, account and verified email. It orders draws by `drawn_at, id` and reuses one message body per event within a batch. Deleting the event removes its queue.
 
-## Известия от схема 0027
+Workers claim rows with `FOR UPDATE SKIP LOCKED` and a three-minute lease per delivery. They send outside the transaction. Temporary failures allow up to five attempts within 20 hours of row creation. An ambiguous SMTP outcome sets `unknown` and stops retries. Daily maintenance removes terminal rows 48 hours after creation. Finish pending deliveries before downgrading to 0027.
 
-[Миграция 0027](../apps/api/migrations/versions/table_notifications.py) добавя шест тригера към съществуващия канал за покани. Данните в таблиците се запазват. Връщането на миграцията премахва само тези тригери и функцията им. Преди внедряване провери версията, резервното копие и възстановяването според [процедурата](DEPLOYMENT.md).
+## Notifications
 
-При промяна на текст или предложение операцията трябва да увеличи версията на повода в същата транзакция. Тригерът на `events` следи версията. Тегленията и промяната на готовността на запис имат отделни сигнали, защото могат да не променят версията. Членството, името на трапезата и видимите данни за участниците също задействат известие.
+[Revision 0027](../apps/api/migrations/versions/table_notifications.py) added six triggers to the existing invitation channel without changing stored data. A downgrade removes only those triggers and their function. Verify the revision, backup and restore using the [deployment procedure](DEPLOYMENT.md).
 
-## Крайна дата от схема 0026
+Text and proposal changes must increment the event version in the same transaction. The `events` trigger watches that version. Draws and recording readiness can change without a version increment, so they have separate signals. Membership, table names and visible participant details also trigger notifications.
 
-Първата стойност на `events.ends_at` се запазва за целия живот на събитието. [Миграция 0026](../apps/api/migrations/versions/immutable_deadline.py) не променя съществуващите данни. Тригерът `event_deadline_fixed` отхвърля нова дата и връщане към `NULL` при вече зададен срок. API разрешава попълване само при създаване или при стара чернова без дата. Последният ден включва времето до следващата полунощ в `Europe/Sofia`. При предсрочно приключване `closed_at` съдържа действителния час, от който започва срокът за почистване.
+## Fixed deadline
 
-## Таблици и връзки
+[Revision 0026](../apps/api/migrations/versions/immutable_deadline.py) left existing values intact. The first value of `events.ends_at` lasts for the event's lifetime. The `event_deadline_fixed` trigger rejects changes and resets to `NULL`. The API accepts a date only on creation or for a legacy draft with no date. The selected day runs until the next midnight in `Europe/Sofia`. On early closure, `closed_at` records the actual close time and starts the cleanup period.
 
-Справочната [схема](../reference/schema.sql) описва 16 таблици. Пресъздай я по етапи с Alembic, включително уникалните индекси, външните ключове и функциите за авторство. След M1 миграциите са източникът за реалната база. [Проверката с psql](../reference/check.sql) е само за тестова база и се отменя с ROLLBACK. Не прилагай едновременно справочния SQL и миграциите върху продукция.
+## Tables and relationships
 
-| Област | Таблици и роля |
+The [reference schema](../reference/schema.sql) describes the original 16 tables. Since M1 the migrations define the actual indexes, foreign keys and attribution functions. The [psql check](../reference/check.sql) is for test databases only and ends with `ROLLBACK`. Never apply the reference SQL alongside production migrations.
+
+| Area | Tables and purpose |
 |---|---|
-| Вход | `users`, `otp_challenges`, `sessions`. Лични данни, име, еднократни кодове, отменяеми сесии |
-| Членство | `groups`, `memberships`, `invites`, `personal_invites`. Една двойка група и профил. Кодове и покани за конкретни адресати |
-| Поводи | `events`, `fortune_proposals`. При контрол текстовете чакат преглед |
-| Текстове | `builtin_fortunes`, `fortunes`. Централен каталог и отделни копия, неизменни след теглене |
-| Раздаване | `draws`. Уникални са късметът в събитието и заявката за профила в събитието. Личната връзка е в `personal_fortunes`. След почистване заглавието се пази в `archived_occasions` |
-| Звук | `voices`, `builtin_recordings`, `audio_assets`, `jobs`. Гласове, споделени записи на каталога, препратки за конкретна баница и работни задачи |
-| Писма | `recap_outbox` за резултатите от трапезата и `feedback_outbox` за отзивите |
-| Проследяване | `audit_log`. Кодове и покани за достъп, промени в членството и правата за писане, приключване на повод и премахване на текстове. Без самите текстове, кодове и получатели |
+| Authentication | `users`, `otp_challenges`, `sessions` hold personal details, handles, one-time challenges and revocable sessions. |
+| Membership | `groups`, `memberships`, `invites`, `personal_invites` represent unique group and account pairs, codes and recipient-specific invitations. |
+| Events | `events` and `fortune_proposals` track the occasion and pending contributions. |
+| Texts | `builtin_fortunes` is the central catalog. `fortunes` holds event copies that become immutable on draw. |
+| Allocation | `draws` enforces one allocation per event and fortune, and one result per event, user and request. `personal_fortunes` preserves personal history. `archived_occasions` retains titles after cleanup. |
+| Audio | `voices`, `builtin_recordings`, `audio_assets` and `jobs` store voices, shared recordings, event-specific references and work items. |
+| Mail | `recap_outbox` queues results. `feedback_outbox` queues feedback. |
+| Audit | `audit_log` records actions on codes, invitations, membership and writing rights, event closure and fortune removal. Exclude texts, actual codes and recipients. |
 
-## Една трапеза за един повод
+## One table per event
 
-В [схема 0023](TABLE-REVIEW.md) `POST /groups` записва трапезата, членството на собственика, празната баница и кода в една транзакция. Баницата получава името на трапезата, избрания четец, срок и режими. Началното състояние е `collecting`, версия 1. В `fortunes` няма записи за новата баница. Стойността 1 в `target_count` е технически минимум. Интерфейсът показва нула парчета.
+In [schema 0023](TABLE-REVIEW.md), `POST /groups` writes a table, owner membership, empty banitsa and code atomically. The banitsa inherits the table name, chosen voice, deadline and modes. It starts in `collecting` at version 1 with no `fortunes` rows. The technical minimum `target_count` of 1 still means zero slices in the UI.
 
-Всяко добавяне след създаването е отделна транзакция за конкретния `event_id`. При грешка в текста запази трапезата и вече приетите късмети. При включен звук фоновият процес подготвя [прочита](06-VOICE.md#автоматичен-прочит), без да променя текста на листчето.
+Each later contribution has its own transaction for the selected `event_id`. Invalid text leaves the table and previously accepted fortunes intact. With audio enabled, a worker [prepares the reading](06-VOICE.md#automatic-reading) without changing the displayed text.
 
-Частичният уникален индекс `events_one_primary` допуска най-много един ред с `legacy_extra = false` за всеки `group_id`. [Миграция 0022](../apps/api/migrations/versions/one_table.py) избира основната баница сред старите поводи в следния ред.
+The partial unique index `events_one_primary` permits at most one row with `legacy_extra = false` per `group_id`. [Migration 0022](../apps/api/migrations/versions/one_table.py) selected the primary event for older tables in priority order.
 
-1. Отворена или насрочена баница с оставащо време.
-2. Друг неприключил повод без изтекъл срок.
-3. Приключил или изтекъл повод.
+1. An open or scheduled banitsa with time remaining.
+2. Another unfinished event that has not expired.
+3. A closed or expired event.
 
-Във всяка категория първа е най-новата по `created_at`, а при равенство решава `id` в низходящ ред. Допълнителните редове получават `legacy_extra = true` и запазват идентификаторите, текстовете и тегленията си. При прехода заглавието се изравнява с името на трапезата само при единствена неприключила баница без други поводи. Празна активна трапеза с активен собственик получава баница само ако няма предишен повод в `archived_occasions`.
+Within each category, the latest `created_at` wins, breaking ties by descending `id`. Other rows get `legacy_extra = true` and keep their IDs, texts and draws. The migration aligned titles only for tables with a single unfinished event and no others. An empty active table with an active owner received a banitsa only if it had no previous event in `archived_occasions`.
 
-При последващо преименуване промени заглавието само на неприключилата основна баница. Ако заглавието се е променило, увеличи и версията ѝ. Пази имената на приключилите и допълнителните поводи.
+When renaming a table later, update only the unfinished primary banitsa's title. Bump its version if the title changes. Preserve titles of completed and extra events.
 
-## 1. Регистрация и вход
+## Registration and sign-in
 
-Имейлът и полът са задължителни за нови активни акаунти. NULL се допуска за незавършени стари профили, при освобождаване на адрес и при анонимизация. Пази само отпечатък на ключа за възстановяване. Изпращай код за смяна на парола до свързания адрес и при непотвърден имейл. При успех в една транзакция потвърди адреса, смени паролата, обезсили ключа, останалите кодове и старите сесии и издай нова сесия.
+New active accounts require email and gender. Allow `NULL` for incomplete legacy profiles, email release and anonymization. Store only a fingerprint of a recovery key. Send reset codes to the linked address even if unverified. On success, verify the email, change the password, invalidate the key, remaining codes and old sessions, and issue a new session in one transaction.
 
-При регистрация до потвърждаването пази в `otp_challenges` само технически данни, HMAC на адреса и подпис на кода. Миграция 0025 изисква точно една връзка за всеки код. При регистрация тя е `signup_binding`, а за съществуващ профил е `reset_user_id`. Паролата се изпраща при завършване на регистрацията.
+Before signup verification, `otp_challenges` holds only technical metadata, an email HMAC and a code signature. Revision 0025 requires exactly one binding per code, `signup_binding` for registration or `reset_user_id` for an existing profile. Submit the password at registration completion.
 
-След верен код в една транзакция отбележи използването му, създай потвърдения профил и първата сесия. За потребителското име извикай [reserve_username](../apps/api/domain/username.py) с функция за `INSERT INTO users (...) VALUES (...) ON CONFLICT (username) DO NOTHING RETURNING id`. Пробвай до 16 различни суфикса. Създай сесия при успех. Съхранявай `hrh2212` без знака @. Забрани редактируем username в пилота.
+After a correct code, mark it used, create a verified profile and issue the first session atomically. Call [reserve_username](../apps/api/domain/username.py) with a callback that performs `INSERT INTO users (...) VALUES (...) ON CONFLICT (username) DO NOTHING RETURNING id`. Try up to 16 distinct suffixes. Store `hrh2212` without `@`. Pilot usernames are immutable.
 
-## 2. Членство и покани
+## Membership and invitations
 
-При окончателно изтриване първо заключи всички поводи на трапезата по реда на техните UUID, после самата трапеза. Провери отново дали заявителят е активният собственик. В същата транзакция изтрий журнала за трапезата, поводите, поканите, кодовете, членствата и самата трапеза. Тригерите запазват получените текстове в `personal_fortunes` и заглавията в `archived_occasions`. Връзката на заглавието към изтритата трапеза става `NULL`. Ключовете за частните записи остават в `retired_objects` до потвърдено изтриване.
+**Table deletion.** Lock every event in UUID order, then lock the table. Recheck that the caller is its active owner. Delete the table's audit records, events, invitations, codes, memberships and the table itself in the same transaction. Triggers retain received texts in `personal_fortunes` and titles in `archived_occasions`. The title's link to the deleted table becomes `NULL`. Private recording keys remain in `retired_objects` until storage deletion is confirmed.
 
-При промяна на членство или покана първо заключвай групата, след това поканата и засегнатите членства в стабилен ред. Новата покана по код има HMAC и срок 24 часа без лимит на гостите. Провери валидност под заключване. Увеличи брояча само при действително ново или възстановено членство. Две едновременни заявки не могат да заемат две места за един човек.
+**Membership changes.** Lock the group first, then the invitation and affected memberships in a stable order. New table codes have an HMAC, a 24-hour lifetime and unlimited guest capacity. Validate under lock. Increment the counter only for new or restored memberships. Concurrent requests for one person must produce a single membership.
 
-За лична покана премахни едно начално @ и превърни в малки букви. Изисквай точно съвпадение. Не допускай покана към себе си или текущ член. Няма търсене по представка и връщане на профил чрез този маршрут. Съхрани UUID на адресата и подателя. При нов опит отбележи изтеклите чакащи покани като `expired` преди проверка на уникалния индекс. Не изпращай дублирани покани. При приемане заключи поканата, провери `user_id` на адресата, подателя, срока, статуса и групата. Създай активно членство без повишаване на роля. При присъединяване с код приключи ненужната чакаща покана към същата група. Отказът не създава членство.
+**Direct invitations.** Strip one leading `@` and lowercase the username. Require an exact match and reject the sender and existing members. The route offers no prefix search or profile lookup. Store recipient and sender UUIDs. Before checking uniqueness on another attempt, mark overdue pending invitations `expired`. Suppress duplicates.
 
-## 3. Последното свободно място
+On acceptance, lock the invitation and verify recipient `user_id`, sender, expiry, status and group. Activate membership without elevating the role. Joining by code settles any redundant pending invitation to that group. Declining creates no membership.
 
-В PostgreSQL заключвай реда на повода с FOR UPDATE, после провери активното членство и правата в отделна заявка. Използвай content_version за текстове и expected_version за административни промени. Не извиквай външна услуга под заключване.
+## The last free slot
 
-1. Провери достъпа според `writer_mode` и активното членство. Забрани промени по изтеглени текстове.
-2. Провери общия лимит от 200 под заключване. При редакция на вече съществуващ текст не се заема ново място.
-3. Валидирай текст от 1 до 400 знака. Ключът за дубликати е SHA-256 след NFC, свити интервали, изрязани краища и `casefold()`. Сравнявай ръчните и вградените текстове еднакво. От схема 0030 `author_id` идва от сесията или от първоначалното предложение и за двата източника. Извличай `author_name` от собственото име и фамилията чрез връзката с профила. При вграден текст попълни и `builtin_id`. Старите готови парчета без известен автор запазват `author_id=NULL`. Не приемай тези полета от формата.
-4. При „Добави от каталога“ провери версията и всички подадени UUID. Запиши избора в една транзакция. При нужда от одобрение [миграция 0023](../apps/api/migrations/versions/catalog_proposals.py) позволява на `fortune_proposals.builtin_id` да сочи към оригиналния късмет. Провери повторно текста и прочита при одобрение. При неактивен, повторен или зает текст, включително съвпадение с чакащо предложение, откажи цялата заявка.
-5. При премахване на добавен късмет изисквай активна роля на собственик на конкретната трапеза. Откажи при вече изтеглено парче. Отменяй остарелите задачи. Промените увеличават версията на празника и връщат актуални броячи. Обикновените независими добавяния под един и същ лимит не изискват глобална версия от автора.
+Lock the event row with `FOR UPDATE` in PostgreSQL, then check active membership and permissions in a separate query. Use `content_version` for texts and `expected_version` for administrative edits. Keep external calls outside the lock.
 
-От схема 0029 PostgreSQL определя активните текстове. Командата `uv run python -m catalog` зарежда [началните 10 късмета](../apps/api/builtin.bg.json) само в празна таблица и запазва стабилните UUID от полето `code`. При следващо изпълнение само отчита броя активни редове. За всеки `builtin_fortunes.id` има две препратки в `builtin_recordings`, по една за `lora` и `yavor`. При промяна на прочита се обновяват само тези два записа. При липса на отделен прочит се използва `display_text`. Виж [справката и примера за подмяна](AUDIO.md#проверка-на-двата-гласа).
+1. Check `writer_mode` and membership. Reject edits to drawn fortunes.
+2. Enforce the 200-fortune limit under lock. Editing an existing text consumes no additional slot.
+3. Validate 1–400 characters. For duplicate detection, normalize to NFC, collapse whitespace, trim, apply `casefold()` and compute SHA-256. Treat manual and catalog texts identically. Since 0030, both derive `author_id` from the session or original proposal. Join the profile for the first and last names in `author_name`. For catalog entries also set `builtin_id`. Legacy catalog slices of unknown authorship retain `author_id=NULL`. Never accept these fields from a form.
+4. For catalog additions, check the version and every submitted UUID. Commit the entire selection atomically. [Revision 0023](../apps/api/migrations/versions/catalog_proposals.py) lets `fortune_proposals.builtin_id` reference the original entry when approval is required. Recheck text and reading on approval. Reject the entire request for inactive, repeated or taken items, including a match with a pending proposal.
+5. Only the active owner of this table can remove an accepted, undrawn fortune. Cancel obsolete jobs. Mutations increment the event version and return updated counts. Independent ordinary additions under the shared limit do not require a global version from the author.
 
-## 4. Автоматично отваряне
+Since 0029, PostgreSQL controls the active catalog. `uv run python -m catalog` inserts the [ten seed fortunes](../apps/api/builtin.bg.json) only into an empty table, deriving stable UUIDs from `code`. Later runs report the active row count. Each `builtin_fortunes.id` has two `builtin_recordings` references, one for `lora` and one for `yavor`. A reading change updates only that pair. Use `display_text` when there is no separate reading. See [checking and replacing recordings](AUDIO.md#check-both-voices).
 
-Първият приет късмет отваря баницата в същата транзакция. Само предложение не я отваря. При включен звук създай задачи за новите парчета. Тегли само свободните парчета с готов запис или без изискване за звук. При премахване на последния текст върни баницата в `collecting`. Преобразувай `ends_on` в полунощ в началото на следващия ден в Europe/Sofia. Пази моментите в UTC.
+## Automatic opening
 
-## 5. Многократни тегления
+Open the banitsa in the transaction that accepts its first fortune. A pending proposal alone leaves it closed to draws. Queue recording work for new voiced slices. Draw only free slices with ready audio or no audio requirement. Removing the last text restores `collecting`. Convert `ends_on` to the next day's midnight in `Europe/Sofia` and store timestamps in UTC.
 
-1. Вземи UUID от сесията. Заключи повода с `FOR UPDATE`. Провери отново членството, групата и профила под `FOR SHARE`. При ново теглене тригер проверява същата група и активното членство. Виж [данните и личната история](DATA-REVIEW.md).
-2. Ползвай `clock_timestamp()` след чакането. Прилагай начало включително и край изключително. Изчисли и при нужда запиши прехода от `scheduled` към `open` или от двете към `closed`. Не разчитай на работещ фонов процес. При автоматично закриване началото на 90-дневния срок е `ends_at`, при ръчно е моментът на закриване.
-3. При изтекъл достъп не показвай резултат. Иначе при наличен `draws` за същите събитие, профил и request_id върни същия резултат с 200, включително след закриване. При липса изисквай отворено събитие, преди да избереш. Потвърди промяна на статус преди отговор за изтекъл прозорец.
-4. Избери свободен ID чрез `secrets.choice` от заявката по-долу. Запиши `draws`. Никога не показвай списъка с кандидати на клиента. Потвърди преди 201. При недостиг върни `409 no_fortunes`.
+## Repeat draws
+
+1. Take the UUID from the session. Lock the event with `FOR UPDATE`. Recheck membership, group and profile under `FOR SHARE`. On insertion, a trigger verifies the same group and active membership. See [data and personal history](DATA-REVIEW.md).
+2. Read `clock_timestamp()` after waiting. Include the start and exclude the end. Compute and persist transitions from `scheduled` to `open` or from either state to `closed` as needed, even without a running worker. The 90-day retention period starts at `ends_at` for automatic closure and at the actual closing time for early closure.
+3. Withhold results if access has ended. Otherwise return an existing `draws` result for the same event, account and `request_id` with 200, even after closure. A fresh allocation requires an open event. Commit state transitions before reporting an expired window.
+4. Select a free ID from the following query with `secrets.choice`. Insert into `draws`. Keep the candidate list on the server. Commit before returning 201. When no slices remain, return `409 no_fortunes`.
 
 ```sql
 SELECT f.id FROM fortunes f JOIN events e ON e.id=f.event_id
@@ -98,4 +102,4 @@ WHERE f.event_id = :event_id
   );
 ```
 
-`UNIQUE (event_id,user_id,request_id)` и `UNIQUE (event_id,fortune_id)` са последната защита. Пази авторството от момента на писане. При загубен отговор клиентът повтаря същия request_id. При отнето членство не прераздавай късмета. Нито писането, нито тегленето изискват облачна операция със звук в транзакцията.
+`UNIQUE (event_id,user_id,request_id)` and `UNIQUE (event_id,fortune_id)` are the final safeguards. Preserve the original contributor. Retry a lost response with the same `request_id`. Revoking membership never reallocates a claimed fortune. Neither writing nor drawing requires a cloud audio call inside the transaction.

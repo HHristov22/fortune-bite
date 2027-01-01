@@ -1,153 +1,163 @@
-# HTTP договор
+# HTTP contract
 
-Един произход и префикс `/api/v1`. JSON UTF-8. UUID за ресурси. ISO 8601 за време с изрична зона. Връщай моментите като UTC с Z. Във FastAPI забрани непознати полета. Отделни модели за публичен профил в група, личен профил, автор, участник и чорбаджия. Само личната секция `/me` може да връща собствените три имена и имейла.
+All paths below use the same origin and the `/api/v1` prefix. Send UTF-8 JSON, UUID resource IDs and ISO 8601 timestamps with an explicit time zone. Responses use UTC with `Z`. FastAPI rejects unknown input fields. Separate public member, private profile, author, participant and owner models. Only the private `/me` area may return all three names and the user's email.
 
-## M1 • Удостоверяване
+The [OpenAPI schema](../packages/api-client/openapi.json) defines the wire formats. Human-readable messages, role labels and fallback names are in Bulgarian in the app. Examples below show their English meanings.
 
-| Метод и път | Вход и резултат |
+## M1 · Authentication and service health
+
+| Method and path | Request and result |
 |---|---|
-| `GET /health` и `GET /ready` | Работещ процес и отделна проверка на връзка с БД и актуална миграция. Втората връща 503 при проблем. |
-| `POST /auth/register/start` | `first_name`, `middle_name`, `last_name`, `avatar_id` (1–20), `email`, `gender` (male или female). Изпраща код и връща 202 с `challenge_id`, `expires_in`, `retry_after` и `test_mail`. При `test_mail=true` кодът е само в локалния Mailpit. Не създава профил или сесия. |
-| `POST /auth/register` | Същите данни плюс `password`, `challenge_id` и шестцифрен `code`. След потвърждение връща 201 с username и сесия. Кодът важи 10 минути с до пет опита. След 60 секунди може да се поиска нов код, който отменя предходния. |
-| `POST /feedback` | [Обратна връзка](FEEDBACK.md) от профил с потвърден имейл. При `kind=problem` се изискват `area` и непразно описание в `message`. При мнение или идея `area` не се подава. Връща 202 и общ номер за двете писма. |
-| `POST /auth/login` | `identifier` (име със или без @ или имейл) и `password`. Двата начина за вход в профил споделят един лимит. Връща 200 със сесия и username, 401 при грешка или 429 при достигнат лимит. |
-| `POST /me/recovery-key` | Текуща парола. В интерфейса се предлага само за стари профили без имейл. Ключът се показва само при издаване. |
-| `POST /auth/recover` | `identifier`, `recovery_key` и нова `password`. Отменя ключа и старите сесии. |
-| `POST /auth/reset/start`, `POST /auth/reset/verify` | Код до адреса на активния профил, включително непотвърден. При успех потвърждава адреса, сменя паролата и отменя старите кодове, ключ и сесии. |
-| `POST /auth/email-release/start` и `/verify` | Притежателят на непотвърден адрес доказва достъп до пощата с код в същия браузър. Освобождава адреса без достъп до чуждия профил. |
-| `GET /me` | Личен профил, включително `has_recovery_key`, или 401. |
-| `PATCH /me/profile` | Пол и имейл с текуща парола. Потвърденият адрес се запазва. |
-| `POST /me/email/start` и `/verify` | Потвърждение на адрес от профила. |
-| `PATCH /me/avatar` | Сесия и CSRF. Подай `avatar_id` от 1 до 20 за своя профил. Връща обновения профил. |
-| `POST /auth/activity` | При действие в интерфейса обновява срока на сесията и cookies до 168 часа. Изисква CSRF. Връща 204. |
-| `POST /auth/logout` | Отмени текущата сесия и изчисти cookies. 204. |
+| `GET /health` and `GET /ready` | Process liveness and separate database connectivity and schema checks. Readiness returns 503 on failure. |
+| `GET /status` | Database and mail configuration status |
+| `POST /auth/register/start` | Send `first_name`, `middle_name`, `last_name`, `avatar_id` (1–20), `email` and `gender` (`male` or `female`). Sends a code and returns 202 with `challenge_id`, `expires_in`, `retry_after` and `test_mail`. With `test_mail=true` the code goes only to local Mailpit. No profile or session exists yet. |
+| `POST /auth/register` | Same fields plus `password`, `challenge_id` and six-digit `code`. Verification returns 201 with username and session. Allow five attempts within ten minutes. A new code requested after 60 seconds invalidates the previous one. |
+| `POST /feedback` | [Feedback](FEEDBACK.md) from a verified address. For `kind=problem` require `area` and a nonempty `message`. Omit `area` for opinions or ideas. Returns 202 with a reference shared by both emails. |
+| `POST /auth/login` | Send `identifier` (username with or without @, or email) and `password`. Both methods share one account limit. Returns 200 with username and session, 401 on failure or 429 at the limit. |
+| `POST /me/recovery-key` | Requires the current password. The UI offers this only to legacy accounts without email. Reveal the key only on issuance. |
+| `POST /auth/recover` | Send `identifier`, `recovery_key` and a new `password`. Revokes the key and previous sessions. |
+| `POST /auth/reset/start` and `POST /auth/reset/verify` | Send a code to the active account's address, even if unverified. Success verifies the address, changes the password and revokes older codes, the recovery key and sessions. |
+| `POST /auth/email-release/start` and `POST /auth/email-release/verify` | The mailbox owner verifies a code in the same browser to release an unverified address without gaining account access. |
+| `GET /me` | Private profile including `has_recovery_key`, or 401 |
+| `PATCH /me/profile` | Gender and email with current password. A verified email stays fixed. |
+| `POST /me/email/start` and `POST /me/email/verify` | Verify an address from the profile. |
+| `PATCH /me/avatar` | Send `avatar_id` from 1 to 20 with session and CSRF. Returns the updated profile. |
+| `POST /auth/activity` | UI activity extends the session and cookies to 168 hours. Requires CSRF and returns 204. |
+| `POST /auth/logout` and `POST /auth/logout-all` | Revoke the current session or all sessions, clear cookies and return 204. |
+| `DELETE /me` | Close the account with the current password, clear cookies and return 204. |
 
-Не изпращай OTP обратно през API. Изисквай валиден Origin за всички записи и CSRF заглавка при установена сесия.
+Never return a one-time code through the API. Require a valid Origin on every write and a CSRF header for established sessions.
 
-## M2 • Групи и два начина за присъединяване
+## M2 · Tables and membership
 
-| Метод и път | Договор |
+A group is a table. `{g}` identifies the group, `{u}` a user and `{i}` a code or invitation.
+
+| Method and path | Contract |
 |---|---|
-| `GET /groups` | Активните ми трапези с роля, обръщение, основна баница и най-близък публикуван повод. |
-| `GET /groups/archived` | Само трапези, архивирани в предишни версии, на които заявителят е собственик. Връща `id`, `name`, `archived_at` за избор преди изтриване. |
-| `DELETE /groups/{g}` | Само настоящият собственик. Изтрива окончателно активна или архивирана трапеза. Връща 204 без тяло. Личните текстове остават, а записите влизат в опашката за изтриване. Гост получава 403, външен човек получава 404. |
-| `POST /groups` | В обща транзакция създава трапеза, членство `owner`, празна баница и код. Връща 201 с данните на трапезата, `event_id` и еднократно показания `code`. |
-| `POST /groups/join` | `code`. При валиден код върни 200 с `group_id` и `status=active`. Повторението не прави ново членство. |
-| `GET /groups/{g}/overview` | За активен член. В едно четене връща `group`, `event` според ролята, `counts` и `can_draw`. Няма лични резултати или адреси за звук. При стари трапези с няколко повода или почистена баница `event` е null, а броячите са празни. |
-| `GET /groups/{g}` | Само за членове. Настройки и лична роля. |
-| `PATCH /groups/{g}` | Само собственикът може да промени името. Задължително е `name`. Всяко друго поле, включително `kind`, връща 422. Новото име се пренася и върху основната баница, ако още не е приключила. |
-| `POST /groups/{g}/codes` | Без параметри. Важи 24 часа без ограничение за броя гости. Нов код само в отговора. |
-| `GET /groups/{g}/codes` и `DELETE /groups/{g}/codes/{id}` | Само собственикът вижда списъка и отменя кодовете. Не разкривай оригиналния код. |
-| `DELETE /groups/{g}/membership` | При напускане от собственик случаен активен гост поема ролята в същата транзакция. Без наследник на активна трапеза отговорът е 409. |
-| `GET /groups/{g}/members` | Членовете виждат ID, име, фамилия, аватар, @име, роля и обръщение. |
-| `PATCH /groups/{g}/members/{u}` | Само `remove` от текущия собственик за обикновен член. |
-| `POST /groups/{g}/invitations` | Активен член подава `{"username":"@hrh2212"}`. При изпращане 201. Валидирай точния адресат и ограничи опитите. |
-| `GET /invitations` | Само моите валидни входящи покани. Полето `invited_by` съдържа собственото име и фамилията на подателя. |
-| `GET /invitations/stream` | Един защитен SSE поток за поканите и трапезите. [Сигнали и възстановяване](ARCHITECTURE.md#обновяване-в-реално-време). |
-| `POST /invitations/{i}/accept` и `POST /invitations/{i}/decline` | Само адресатът. Приемането връща групата, отказът дава 204. |
-| `DELETE /groups/{g}/invitations/{i}` | Подателят оттегля неприета покана. |
-| `GET /voices` | Списък от `id`, `label` и `sample_url` или null. |
+| `GET /groups` | My active tables with role, role label, primary banitsa and nearest published event |
+| `GET /groups/archived` | Only legacy archived tables the caller owns. Returns `id`, `name` and `archived_at` for selection before deletion. |
+| `DELETE /groups/{g}` | Only the current owner can permanently delete an active or archived table. Returns 204 without a body. Personal texts remain and recordings enter the deletion queue. Guests receive 403 and outsiders 404. |
+| `POST /groups` | Atomically create a table, `owner` membership, empty banitsa and code. Returns 201 with table data, `event_id` and the `code` shown once. |
+| `POST /groups/join` | A valid `code` returns 200 with `group_id` and `status=active`. Repeating the request creates no additional membership. |
+| `GET /groups/{g}/overview` | Active members get `group`, role-specific `event`, `counts` and `can_draw` in one read. Excludes personal results and audio URLs. For legacy multi-event tables or a cleaned-up banitsa, `event` is null and counts are empty. |
+| `GET /groups/{g}` | Table settings and the caller's role, members only |
+| `PATCH /groups/{g}` | Owner only. Require `name` and reject any other field, including `kind`, with 422. Also rename the unfinished primary banitsa. |
+| `POST /groups/{g}/codes` | No parameters. The response is the only place to see the new code. It admits unlimited guests for 24 hours. |
+| `GET /groups/{g}/codes` and `DELETE /groups/{g}/codes/{i}` | Only the owner can list and revoke codes. Never reveal the original value here. |
+| `DELETE /groups/{g}/membership` | Leave the table. If the owner leaves, transfer ownership to a random active guest in the same transaction. An active table without a successor returns 409. |
+| `GET /groups/{g}/members` | Members see IDs, first and last names, avatars, handles, roles and role labels. |
+| `PATCH /groups/{g}/members/{u}` | Only the current owner can apply `remove` to an ordinary member. |
+| `POST /groups/{g}/invitations` | An active member submits `{"username":"@hrh2212"}`. Require an exact match and rate-limit attempts. Returns 201 on success. |
+| `GET /groups/{g}/invitations` | The member's outgoing invitations to this table |
+| `GET /invitations` | My valid incoming invitations. `invited_by` contains the sender's first and last names. |
+| `GET /invitations/stream` | One protected SSE stream for invitations and tables. See [signals and recovery](ARCHITECTURE.md#live-updates). |
+| `POST /invitations/{i}/accept` and `POST /invitations/{i}/decline` | Recipient only. Acceptance returns the group ID. Declining returns 204. |
+| `DELETE /groups/{g}/invitations/{i}` | The sender withdraws an unaccepted invitation. |
+| `GET /groups/{g}/audio-status` | Table audio overview for the owner |
+| `GET /voices` | List of `id`, `label` and nullable `sample_url` |
 
-Отпадналите полета `default_target_count` и `default_source_mode` се отхвърлят с 422 при създаване и редакция. Използвай `can_write` за текущия потребител. Управлението вече не връща `writing_host_id`. Полето `source_mode` остава в отговора за повод и се изчислява от текстовете. Празна баница връща `mixed` за съвместимост.
+The retired `default_target_count` and `default_source_mode` fields cause 422 on creation or update. Use `can_write` for the caller. Management responses omit `writing_host_id`. Event responses derive `source_mode` from the texts, using `mixed` for an empty banitsa for compatibility.
 
-### Създаване на трапеза с баница
+### Create a table with a banitsa
 
-В `POST /groups` е задължително само името. Минимална заявка е `{"name":"Коледа у дома"}`.
+The minimal `POST /groups` request is `{"name":"Christmas at home"}`.
 
-| Поле | Допустими стойности | При пропускане |
+| Field | Accepted values | Default |
 |---|---|---|
-| `name` | Име на трапезата и заглавие на баницата, 1–100 знака | Задължително |
+| `name` | Table name and banitsa title, 1–100 characters | Required |
 | `kind` | `family`, `friends`, `community` | `family` |
-| `default_voice_id` | Идентификатор на активен четец от `GET /voices` | `lora` |
-| `ends_on` | Днешна или бъдеща дата във формат `YYYY-MM-DD` | Днешната дата в `Europe/Sofia` плюс 7 календарни дни |
-| `audio_mode` | `required` за звук, `text_only` за текст | `required` |
-| `writer_mode` | `review` за одобрение, `all` за свободно добавяне | `review` |
+| `default_voice_id` | Active voice ID from `GET /voices` | `lora` |
+| `ends_on` | Today or a future date as `YYYY-MM-DD` | Today in `Europe/Sofia` plus seven calendar days |
+| `audio_mode` | `required` for audio or `text_only` | `required` |
+| `writer_mode` | `review` for approval or `all` for direct contributions | `review` |
 
-Полето `fortunes` не е част от заявката. Дори празен списък води до 422. При успех `id` сочи трапезата, а `event_id` сочи празната баница със същото име в състояние `collecting`, версия 1. Използвай `id` за покани и `event_id` за добавяне на късмети. Събирането започва веднага.
+Omit `fortunes`. Even an empty list returns 422. Use the returned `id` for table invitations and `event_id` to add fortunes immediately to the empty banitsa in `collecting` at version 1.
 
-При четене на съществуваща трапеза `event_id` и `occasion_status` могат да са `null`, ако основната баница вече не е достъпна. `has_legacy` показва наличието на допълнителни стари поводи. Полето се връща и за управлението и личните приноси, за да може клиентът да отвори конкретен стар повод по адрес. При тях `nearest_event` може да сочи друга баница. За всяко действие използвай UUID на избраната баница.
+When reading an existing table, `event_id` and `occasion_status` may be `null` if the primary banitsa is unavailable. `has_legacy` flags extra historical events. Management and personal contribution views also expose this flag so the client can open a specific old event by URL. The `nearest_event` may be a different banitsa. Use the selected banitsa's UUID for all actions.
 
-## M3 • Празник и авторски текстове
+## M3 · Events and contributions
 
-`{e}` е идентификатор на празник, `{f}` на късмет. Следвай правата в [продукта](01-PRODUCT.md). Административните промени приемат `expected_version`. При конкурентна редакция отговори с 409 и актуалната версия.
+`{e}` identifies the event, `{f}` a fortune and `{p}` a proposal. Follow the [product permissions](01-PRODUCT.md). Administrative changes accept `expected_version`. A concurrent edit returns 409 with the current version.
 
-| Метод и път | Договор |
+| Method and path | Contract |
 |---|---|
-| `GET /groups/{g}/counts?event_id={e}` | Само за членове. Брой парчета на активен член от конкретната баница, роля (`role`) и надпис (`role_label`). При празна баница всеки активен член има 0 парчета. Чужд или недостъпен повод връща 404. При липсващ параметър се избира първият достъпен повод по реда на трапезата. Ако няма такъв, всички стойности са нула. |
-| `GET /groups/{g}/events` | Без параметри връща списък. При `view=current` включва само активните поводи. При `view=past` връща `items` с до 10 резултата и `next_before`. За следващата страница подай полученото UUID като `before`. |
-| `DELETE /events/{e}/draft` | Собственикът изтрива изтекла непубликувана баница или чернова без дата с актуална версия в `If-Match`. |
-| `GET /events/{e}/manage` | Връща версия, статус и броячи. Гостът вижда само своите текстове и предложения. Собственикът вижда всички. Полето `author_name` съдържа собствено име и фамилия. |
-| `PATCH /events/{e}` | Собственикът подава `expected_version`. Полето `ends_on` служи само за първоначално задаване на срок на стара чернова без дата. Тя преминава в `collecting`. При вече записана дата пропусни полето. Повторно задаване при активна баница връща `409 deadline_fixed`, а `null` връща 422. Могат да се променят `writers`, а при празна баница и `voice_id` и `audio_mode`. Чакащ текст, добавен без звук, блокира включването му. Новоизбраният глас трябва да е активен. |
-| `PUT /events/{e}/writers` | Собственикът задава `writer_mode` (review или all) и `expected_version`. |
-| `POST /events/{e}/collect` | За съвместимост. Само собственикът може да върне баница за редакция преди отварянето. Повторно преминаване в `collecting` с актуалната версия запазва състоянието и версията. |
-| `GET /events/{e}/contributions/me` | Активен член вижда свои късмети с id и версия, общо попълнени, лимит, режим и право за добавяне. |
-| `POST /events/{e}/fortunes` | При review гостът предлага текст, при all добавя директно. |
-| `POST /events/{e}/proposals/{p}/approve` и `/reject` | Само текущият собственик решава. |
-| `DELETE /events/{e}/proposals/{p}` | Авторът оттегля предложението си. |
-| `PATCH /events/{e}/fortunes/{f}` | Само авторът с право на директно добавяне, преди парчето да е взето. `display_text` и `content_version`. |
-| `DELETE /events/{e}/fortunes/{f}` | Само собственикът премахва неизтеглен текст с текущата версия на реда в `If-Match`. |
-| `GET /events/{e}/catalog` | За всеки активен член до приключване на баницата. Връща активните записи с `id`, `display_text` и `added`. Последното отчита и чакащите предложения, видими за заявителя. |
-| `POST /events/{e}/fill-builtin` | Същото право. Изисква `expected_version` и `builtin_ids` с различни UUID на активни текстове. Уеб приложението подава и `builtin_versions` с показаната `content_version` за всеки UUID. При промяна на избран текст сървърът връща 409 с `catalog_changed`. За съвместимост със старите клиенти полето е незадължително. В режим на одобрение изборът на гост става набор от предложения. В останалите случаи се добавя веднага. Заявката е атомарна. Връща броя на добавените (`added`) и предложените (`proposed`) късмети. |
-| `POST /events/{e}/prepare` | Стар процес, само за собственика. Проверява текстове, звук и срок. |
-| `POST /events/{e}/publish` | Стар процес, само за собственика при `ready`. Новият интерфейс отваря баницата автоматично. |
-| `POST /events/{e}/close` | Само собственикът прекратява тегленето. Транзакцията спира достъпа до звук и поставя личните записи в опашка за изтриване. След успешен запис API връща 200 дори при временен отказ на фоновото изтриване. |
-| `GET /events/{e}/archive` | Само активни членове след края. Текст, източник и подпис, без запис. От крайния срок се вижда и `recipient_name`. |
-| `GET /history?draw={id}` | Личен късмет по UUID на тегленето, само за получателя. Без активно членство `title` и `group_name` са „Трапеза“, включително след изтриване на трапезата. Текстът и авторството остават. |
+| `GET /groups/{g}/counts?event_id={e}` | Members see each active member's slice count, `role` and `role_label` for this event. An empty banitsa gives everyone zero. An unrelated or inaccessible event returns 404. Without a parameter use the first accessible event in table order, or zeros if none exists. |
+| `GET /groups/{g}/events` | Returns a list by default. `view=current` selects active events. `view=past` returns up to ten `items` and `next_before`. Pass that UUID as `before` for the next page. |
+| `DELETE /events/{e}/draft` | The owner can discard an expired unpublished banitsa or an undated draft with the current version in `If-Match`. |
+| `GET /events/{e}/manage` | Returns version, status and counts. Guests see their own texts and proposals. Owners see all. `author_name` gives first and last names. |
+| `PATCH /events/{e}` | Owner supplies `expected_version`. Set `ends_on` only once on an undated legacy draft to enter `collecting`. Omit an existing date. Resubmitting it on an active event returns `409 deadline_fixed` and `null` returns 422. Owners may change `writers` and, on an empty banitsa, `voice_id` and `audio_mode`. Pending text submitted without audio prevents enabling audio. A newly selected voice must be active. |
+| `PUT /events/{e}/writers` | Owner supplies `writer_mode` (`review` or `all`) and `expected_version`. |
+| `POST /events/{e}/collect` | Legacy owner action to resume editing before opening. Repeating `collecting` with the current version preserves state and version. |
+| `GET /events/{e}/contributions/me` | Active members see their own fortunes with IDs and versions, total filled, limit, mode and contribution rights. |
+| `POST /events/{e}/fortunes` | Guest submissions become proposals in `review` and direct additions in `all`. |
+| `POST /events/{e}/proposals/{p}/approve` and `POST /events/{e}/proposals/{p}/reject` | Only the current owner decides. |
+| `DELETE /events/{e}/proposals/{p}` | The author withdraws a pending proposal. |
+| `PATCH /events/{e}/fortunes/{f}` | Only the author with direct contribution rights can edit an undrawn custom fortune. Send `display_text` and `content_version`. |
+| `DELETE /events/{e}/fortunes/{f}` | Only the owner can remove an undrawn text. Send the current row version in `If-Match`. |
+| `GET /events/{e}/catalog` | Active members until closure. Returns active entries with `id`, `display_text`, `content_version` and `added`. The latter includes pending proposals visible to the caller. |
+| `POST /events/{e}/fill-builtin` | Same access. Require `expected_version` and `builtin_ids` containing distinct active UUIDs. The web client sends `builtin_versions` mapping each UUID to the displayed `content_version`. A changed selection returns `409 catalog_changed`. Older clients may omit the map. A guest in approval mode creates proposals. Other selections are added immediately. The request is atomic and returns `added` and `proposed` counts. |
+| `POST /events/{e}/prepare` | Legacy owner check for texts, audio and deadline |
+| `POST /events/{e}/text-only` | The owner can switch an event in `preparing`, `ready` or `open` to text only. |
+| `POST /events/{e}/publish` | Legacy owner action in `ready`. The current UI opens the banitsa automatically. |
+| `POST /events/{e}/close` | Only the owner can stop draws early. The transaction blocks playback and queues personal recordings for deletion. After commit the API returns 200 even if background deletion temporarily fails. |
+| `GET /events/{e}/archive` | Active members after closure. Returns text, source and signature without audio. Recipients become visible at the scheduled deadline. |
+| `GET /history?draw={id}` | Personal result by draw UUID, recipient only. Without active membership, including after table deletion, `title` and `group_name` use the generic Bulgarian label for a table. Text and credit remain. `GET /history` also accepts `event`, `before` and `limit` (1–100, default 40). |
 
-Първият приет късмет отваря баницата автоматично. При звук всяко парче влиза в тегленето след готов запис. Краят е в полунощ след избрания ден по българско време. Архивът и [имейлът в полунощ](01-PRODUCT.md#имейл-в-полунощ) използват един и същ ред на теглене. В архива `recipient_name` съдържа име и фамилия или „Бивш гост“. Преди срока и за късмет без видимо теглене стойността е `null`. Текстовете без видимо теглене са накрая и остават извън имейла. Няма публичен маршрут за четене или повторно изпращане на списъка.
+The first accepted fortune opens the banitsa automatically. Voiced slices enter the draw once their recordings are ready. The deadline is midnight after the selected day in Bulgaria. The archive and [midnight email](01-PRODUCT.md#midnight-email) share draw order. In the archive, `recipient_name` contains first and last names or the former-guest label. It is `null` before the deadline or without a visible draw. Texts without a visible draw appear last and stay out of email. There is no public route to read or resend the mailing list.
 
-### Добавяне след създаването
+### Add fortunes after creation
 
-При отваряне на редактора или каталога запомни дали показаното действие изисква одобрение. Подай `expected_approval=true` за предложение или `false` за директно добавяне. Сървърът проверява режима и членството под заключване. При несъответствие връща 409 с `approval_changed`, без да добавя текст, предложение или задача за звук. При остаряла версия на каталога първо се връща `version_conflict`. Обнови настройките, запази въведеното и поискай изрично потвърждение, ако действието се е променило.
+When the editor or catalog opens, remember whether the displayed action requires approval. Send `expected_approval=true` for a proposal or `false` for direct addition. The server checks mode and membership under lock. A mismatch returns `409 approval_changed` without creating text, proposals or audio jobs. A stale event version on a catalog request yields `version_conflict` first. Refresh settings, preserve input and ask for confirmation if the action changed.
 
-За съвместимост със стари клиенти API приема и заявки без `expected_approval`. Тогава решава според текущите права. Уеб приложението винаги изпраща полето за нов текст или избор от каталога.
+Older clients may omit `expected_approval` and rely on current permissions. The web client always sends it for new text and catalog selections.
 
-Избери от `GET /events/{e}/catalog` записи с `added=false`. Изпрати избраните идентификатори и текущата версия на баницата към `POST /events/{e}/fill-builtin`. Пример за един запис при версия 1
+Choose entries with `added=false` from `GET /events/{e}/catalog`. Send the selected IDs and current event version to `POST /events/{e}/fill-builtin`. This example selects one item at event version 1.
 
 ```json
-{"expected_version":1,"expected_approval":false,"builtin_ids":["5d32f406-ddc0-4696-83ac-e12fec9fa588"]}
+{"expected_version":1,"expected_approval":false,"builtin_ids":["5d32f406-ddc0-4696-83ac-e12fec9fa588"],"builtin_versions":{"5d32f406-ddc0-4696-83ac-e12fec9fa588":1}}
 ```
 
-За един ръчен късмет изпрати `POST /events/{e}/fortunes` с текста за показване. Можеш да подадеш и `expected_audio_mode` за проверка дали настройката за звук е променена по време на писането. API не приема и не връща отделен `spoken_text`. При включен звук фоновият процес подготвя произношението автоматично.
+For one custom fortune, send `POST /events/{e}/fortunes` with the text to display. Include `expected_audio_mode` to detect a setting change during composition. The API neither accepts nor returns separate `spoken_text`. A worker prepares pronunciation automatically when audio is enabled.
 
 ```json
-{"display_text":"Ще имаш 12 повода за празник!","expected_approval":true,"expected_audio_mode":"text_only"}
+{"display_text":"You will have 12 reasons to celebrate!","expected_approval":true,"expected_audio_mode":"text_only"}
 ```
 
-## M4 и M5 • Личен резултат и звук
+## M4 and M5 · Personal results and audio
 
-| Метод и път | Договор |
+| Method and path | Contract |
 |---|---|
-| `GET /events/{e}/me` | Всеки активен член извън чернова. Статус, часове, `can_draw`, `total`, `remaining`, лични `results`, последен `result` или null и `available_until`. При прекъснат отговор от теглене потърси същия `request_id` в `results`. Покажи получения късмет само веднъж. Никога не тегли автоматично. |
-| `POST /events/{e}/draw` | Нов UUID в `request_id` за всяко натискане. 201 за нов резултат и 200 при повторение на същата заявка. Празен обект ползва нулев UUID за съвместимост. |
-| `GET /events/{e}/me/audio` | Личен MP3 по `draw_id` или последният при липса. Провери достъпа преди поточното четене. Поддържай `Range` и 206. |
-| `GET /voices/{v}/sample` | След вход. Готова стандартна проба. |
-| `GET /events/{e}/preparation` | Активен член. Версия, напредък, грешки без текст от външни услуги. `total` е броят на действителните парчета в `items`, включително нула при празна баница. |
-| `POST /events/{e}/fortunes/{f}/retry` | Активен член повтаря само актуална неуспешна задача. |
-| `GET /events/{e}/fortunes/{f}/preview` | Собственикът на трапезата или авторът прослушва актуален запис. |
+| `GET /events/{e}/me` | Active members outside draft state. Returns status, times, `can_draw`, `total`, `remaining`, personal `results`, latest `result` or null and `available_until`. After a lost draw response, find the same `request_id` in `results`. Show the fortune once. Never draw automatically. |
+| `POST /events/{e}/draw` | Use a fresh UUID in `request_id` for every new click. Returns 201 for a new allocation and 200 on replay. An empty object uses the all-zero UUID for compatibility. |
+| `GET /events/{e}/me/audio` | Personal MP3 by `draw_id`, defaulting to the latest. Check access before streaming. Supports `Range` and 206. |
+| `GET /voices/{v}/sample` | Prepared voice sample after sign-in |
+| `GET /events/{e}/preparation` | Active members see version, progress and errors without external service text. `total` counts actual slices in `items`, including zero for an empty banitsa. |
+| `POST /events/{e}/process` | Request audio processing. Returns 202 with `scheduled`. |
+| `POST /events/{e}/fortunes/{f}/retry` | An active member retries only a current failed job. |
+| `GET /events/{e}/fortunes/{f}/preview` | The table owner or author can preview a current recording. |
 
-Примерен личен резултат
+A personal result with playback available looks like this.
 
 ```json
 {
   "draw_id": "52cc34b7-e6cc-400e-bf6b-bba4d7a185ff",
   "event_id": "13654c68-c5ef-4e27-9657-7dbb2b844f7c",
-  "display_text": "Ще имаш 12 повода за празник!",
+  "display_text": "You will have 12 reasons to celebrate!",
   "source": "manual",
-  "author_name": "Христо Христов",
+  "author_name": "Hristo Hristov",
   "drawn_at": "2026-12-31T22:07:18Z",
   "audio_url": "/api/v1/events/13654c68-c5ef-4e27-9657-7dbb2b844f7c/me/audio?draw_id=52cc34b7-e6cc-400e-bf6b-bba4d7a185ff"
 }
 ```
 
-Полето `author_name` посочва кой е добавил късмета, включително при `source=builtin`. При липсващо име показвай „От гост“. При `text_only` върни `audio_url=null`. Не връщай авторски имейл, име на файл, ключ на обект, списък с кандидати или чужд резултат.
+`author_name` credits the contributor even for `source=builtin`. Fall back to the guest attribution when the name is absent. For `text_only` return `audio_url=null`. Exclude author emails, file names, object keys, candidate lists and other people's personal results.
 
-## Грешки
+## Errors
 
-[OpenAPI](../packages/api-client/openapi.json) описва JSON грешките с `ErrorResponse`. При невалидни данни 422 връща `error.code`, `error.message` и `error.request_id`. При 409 с код `version_conflict` сървърът добавя текущата версия в `error.version`.
+[OpenAPI](../packages/api-client/openapi.json) describes JSON errors as `ErrorResponse`. Invalid input returns 422 with `error.code`, `error.message` and `error.request_id`. A 409 `version_conflict` also includes the current `error.version`.
 
 ```json
-{"error":{"code":"capacity_full","message":"Всички места са заети.","request_id":"r_example"}}
+{"error":{"code":"capacity_full","message":"All slots are taken.","request_id":"r_example"}}
 ```
 
-Ползвай 401 за липса на сесия, 403 за CSRF или забранена роля в собствена група, 404 за чужд ресурс, 409 за конфликт на версия, запълнен брой, дублиран текст или затворено събитие, 422 за невалиден вход, 429 с `Retry-After` за лимит и 503 за временен отказ. Ограничи корекциите по полета до имена и безопасни съобщения. Не връщай входните стойности през стандартната валидационна грешка.
+Use 401 for a missing session, 403 for CSRF or a forbidden role in the caller's group, 404 for another group's resources, 409 for conflicting versions, capacity, duplicates or closure, 422 for invalid input, 429 with `Retry-After` for rate limits and 503 for temporary failure. Limit field errors to field names and safe messages. Never echo input values in validation errors.

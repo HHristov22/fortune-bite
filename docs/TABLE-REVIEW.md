@@ -1,39 +1,41 @@
-# Данните във FortuneBite · схема 0023
+# FortuneBite tables at schema 0023
 
-Локалната схема включва 23 таблици заедно с `alembic_version`. Последната потвърдена схема на Neon е 0015 с 22 таблици. [План за преход](DEPLOYMENT.md).
+At the time of this review the local schema had 23 tables including `alembic_version`. The last confirmed Neon revision was 0015 with 22 tables. See the [deployment guide](DEPLOYMENT.md) for subsequent migrations.
 
-| Таблица | За какво служи |
+| Table | Purpose at revision 0023 |
 |---|---|
-| `users` | Един профил с три имена, лично поле за имейл, потвърждение, пол, @име, номер на аватар и хеш на паролата. Старите профили попълват липсите след вход. |
-| `sessions` | Отделна сесия за всяко устройство с отпечатъци на токените, последна активност, срок и отмяна. |
-| `otp_challenges` | Подписан еднократен код за потвърждаване на адрес от профила, освобождаване на непотвърден адрес или възстановяване. Освобождаването изисква и отпечатък, свързан с браузъра. Сочи към акаунт по ID. Не копира имейла. |
-| `rate_limits` | Хеширан ключ, брой опити и начало на следващия период. Изпращането и генерирането на код споделят 15 опита за 60 секунди на потребител. Срещу спам има и 6 опита към същото @име за 10 минути от същия човек. |
-| `groups` | Трапеза с име, вид и първоначален четец. `archived_at` се пази за старите архивирани трапези, които собственикът може да изтрие. През настройките ѝ се променят само името и видът. |
-| `memberships` | Двойка от ID на трапеза и ID на човек със статус и роля. Полът се чете от users при показване. Активната трапеза има точно един собственик. Ролята може да премине към активен гост. |
-| `invites` | HMAC на споделения код, създател и трапеза по ID. Новите кодове важат 24 часа без лимит на гостите. Старите запазват първоначалните условия. |
-| `personal_invites` | Трапеза, подател и получател по ID, срок и отговор. Промяна задейства известие след потвърждение на транзакцията. |
-| `events` | Една основна баница за трапезата със срок, състояние и настройки за добавяне и четене. Частичен уникален индекс изключва [допълнителните стари поводи](04-DATA.md#една-трапеза-за-един-повод) с `legacy_extra = true`. |
-| `fortune_proposals` | Предложения на гости вместо списъка event_writers. При собствен текст се запазва авторът. При избор от каталога `builtin_id` сочи към готовия късмет, а `user_id` към предложилия го гост. Отказът и оттеглянето изтриват предложението. |
-| `builtin_fortunes` | Общ каталог с 20 активни текста. По-старите късмети запазват препратките си. |
-| `fortunes` | Конкретно парче с ID на автор или каталожен запис и текст за този повод. След теглене текстът не може да се подмени. |
-| `draws` | Връзка между парчето и получателя. Повторена заявка връща същия резултат, нова може да раздаде друго свободно парче. |
-| `personal_fortunes` | Личната история сочи към парчето чрез event_id и fortune_id. След почистване на баницата пази текста. Изтриването от историята не връща парчето. |
-| `archived_occasions` | Едно заглавие и препратка към трапезата за всеки премахнат повод с останали лични текстове. Старо име се пази само за вече изтрити поводи без надежден ID на трапезата. |
-| `voices` | Поддържани гласове и техните идентификатори в GlasLab. |
-| `audio_assets` | Метаданни и частни ключове към версиите на MP3. При приключване се премахват с поръчките за синтез. |
-| `jobs` | Опашка за синтез, опити и състояние. Включва само приети късмети. |
-| `retired_objects` | Ключове на файлове до потвърдено изтриване. След отказ пазим броя опити и часа за следващия опит. |
-| `worker_leases` | Временни права за изпълнение на фонови задачи без дублиране на работата. |
-| `maintenance_runs` | Последен отчет за поддръжката, включително частични откази и докъде е стигнала проверката на файловете. |
-| `audit_log` | Действия по достъп, модерация и приключване със срок 90 дни. При изтриване на трапезата отпадат и записите ѝ в журнала. |
-| `alembic_version` | Приложена ревизия на схемата. |
+| `users` | First, middle and last names, private email and verification status, gender, @username, avatar number and password hash. Legacy accounts supply missing fields after sign-in. |
+| `sessions` | One session per device, with token digests, last activity, expiration and revocation. |
+| `otp_challenges` | Signed one-time codes to verify an email from the profile, release an unverified address or recover an account. Release also requires a browser-bound digest. Rows reference an account by ID without copying the address. |
+| `rate_limits` | Hashed key, attempt count and start of the next window. Sending invitations and generating codes share 15 attempts per user per 60 seconds. Each sender also gets six attempts per recipient in 10 minutes. |
+| `groups` | A shared table, its name, type and initial voice. Owners can edit the name and type. `archived_at` identifies legacy archived tables the owner can delete. |
+| `memberships` | Table and user IDs, status and role. Read gender from `users` for display. Each active table has exactly one owner. Ownership can pass to an active guest. |
+| `invites` | HMAC of a shared code, creator ID and table ID. New codes allow unlimited guests for 24 hours. Older codes retain their original terms. |
+| `personal_invites` | Table, sender and recipient IDs, expiration and response. Changes trigger a notification after commit. |
+| `events` | One primary banitsa per table, with a deadline, state, contribution rules and voice settings. A partial unique index excludes [legacy events](04-DATA.md#one-table-per-event) marked `legacy_extra = true`. |
+| `fortune_proposals` | Guest proposals replace the `event_writers` list. Original texts keep their author. For catalog suggestions, `builtin_id` identifies the entry and `user_id` the guest. Rejection or withdrawal deletes the proposal. |
+| `builtin_fortunes` | Shared catalog of 20 active texts. Existing fortunes keep their references to older entries. |
+| `fortunes` | A piece with an author or catalog ID and text specific to that event. A drawn piece's text is immutable. |
+| `draws` | Maps a piece to its recipient. Repeating a request returns the same result. A new request may allocate another available piece. |
+| `personal_fortunes` | History links to each piece by `event_id` and `fortune_id`. It keeps the text after event cleanup. Deleting a history item never returns the piece to the pool. |
+| `archived_occasions` | One title and table reference per removed event with remaining personal texts. A legacy table name survives only for previously deleted events without a reliable table ID. |
+| `voices` | Supported voices and their GlasLab IDs. |
+| `audio_assets` | Metadata and private object keys for MP3 versions. Closing an event removes these rows and the synthesis jobs. |
+| `jobs` | Synthesis queue, attempts and status for accepted fortunes only. |
+| `retired_objects` | File keys awaiting confirmed deletion. Failed attempts retain the count and next retry time. |
+| `worker_leases` | Temporary leases that keep workers from running the same job twice. |
+| `maintenance_runs` | Latest maintenance report, including partial failures and progress through the file scan. |
+| `audit_log` | Access, moderation and closure actions for 90 days. Deleting a table removes its audit entries. |
+| `alembic_version` | Applied schema revision. |
 
-## Достъп и съхранение
+## Access and retention
 
-Адресът на личен късмет използва UUID на тегленето. Получателят се проверява по сесия при всяка заявка. Публичните етикети се получават при четене. Имена, имейл и текстове, които трябва да се показват, остават четими в основните таблици. Хешът на нормализирания текст служи за откриване на повторения. Връзките се проверяват чрез външни ключове и разрешения за съответното действие.
+Each personal fortune URL uses the draw UUID. Every request checks the recipient against the session. Public labels are resolved at read time. Names, addresses and text needed for display remain readable in their primary tables. A hash of normalized text detects duplicates. Foreign keys enforce relationships and permissions govern each action.
 
-Общият текстов архив е достъпен за активните членове до почистване на приключилия повод след 90 дни. При окончателно изтриване на трапезата от собственика общият архив отпада веднага. Личните текстове се пазят и след напускане или изтриване на трапезата. Звукът спира при края на баницата, включително при изтичане на чернова. [Агрегираната проверка](../scripts/data_review.sql) обхваща 17 показателя.
+Active members can read the shared text archive until cleanup 90 days after closure. Permanent deletion by the owner removes that archive immediately. Personal texts survive leaving or deleting a table. Audio stops at closure, including when a draft expires. The [aggregate review](../scripts/data_review.sql) covers 17 indicators.
 
-### Измерване без изтриване
+### Measure drafts without deleting them
 
-От apps/api изпълни `uv run python -m housekeeping --measure-drafts`. Връща брой баници и текстове, байтове на видимия и допълнителния произносим текст и размер на наличните записи, включително стари версии с ключ. Не включва индексите и служебния обем на PostgreSQL. Използва една заявка за метаданни на файл след приключване на транзакцията. При `missing` или `unavailable` над нула размерът е частичен. Проверката на S3 може да се таксува и не се изпълнява от ежедневната поддръжка.
+Run `uv run python -m housekeeping --measure-drafts` from `apps/api`. It reports banitsa and text counts, bytes of display text and additional spoken text, and the size of available recordings including older versions with keys. The estimate excludes indexes and PostgreSQL overhead.
+
+The command makes one metadata request per file after the transaction ends. A positive `missing` or `unavailable` count means the size is partial. S3 requests may incur charges. Daily maintenance skips this measurement.

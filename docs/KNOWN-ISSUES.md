@@ -1,16 +1,23 @@
-# Оставащи проверки
+# Known issues and outstanding checks
 
-- Свери [изискваната схема на API](../apps/api/presentation/routers/operations.py) с [последната потвърдена версия в Production](DEPLOYMENT.md#работна-среда). Преди миграцията спри стария API и фоновите задачи. Миграция 0015 няма автоматичен downgrade. Виж [прехода и ограниченията при връщане](DEPLOYMENT.md).
-- Изтеклите непубликувани баници са заключени, без автоматично изтриване. За стари чернови остава достъпен маршрутът за изтриване от собственика.
+## Database and operations
 
-- При възстановяване кодът се изпраща и до непотвърден адрес. Ако адресът е въведен погрешно, неговият притежател може да смени паролата. Писмото до непотвърден адрес не включва името или аватара на профила.
-- Известията работят в отворена страница. Вибрацията зависи от браузъра, настройките и взаимодействието с екрана. Реален телефон и SSE през Vercel предстоят за проверка.
-- Локалните проверки на графика за звук са описани в [дневника](../PROGRESS.md). При закъснял Cron или недостъпно хранилище физическото изтриване се отлага. След края API не дава достъп до записите.
+- Compare the [API schema requirements](../apps/api/presentation/routers/operations.py) with the [last confirmed Production revision](DEPLOYMENT.md#production). Stop the old API and background jobs before migrating. Migration 0015 has no automatic downgrade. Review the [transition and rollback limits](DEPLOYMENT.md).
+- Expired, unpublished banitsas remain locked until deleted. Owners can still delete legacy drafts through the API.
+- The [work log](../PROGRESS.md) covers local audio schedule checks. A late cron run or storage outage delays physical deletion. The API cuts off access as soon as the event ends.
+- Draws check MP3 readiness in the database. A read detects a missing object and requests recovery. Frequent worker polling may keep Neon awake. Monitor actual usage and consider polling less often outside peak hours.
+- The retention periods in `housekeeping.py` are pilot defaults. Confirm retention, account deletion and backup access before handling real data. Monitor the latest result in `maintenance_runs`. Long jobs may need another batch.
 
-- Внедрени са Vercel Services и Neon Production. Gmail е активен. Проверен е SMTP вход от работната среда. Собственикът потвърди получен код и успешна регистрация в Production. При връщане към Resend тестовият подател е ограничен до адреса на собственика. GitHub е свързан с main. Проверено е първото автоматично внедряване от GitHub. Виж [рисковете за данните](DATA-REVIEW.md). Първата проверка в GitHub Actions мина успешно с предупреждение за версии на действията за Node 20. Няма проверка на Preview, доставка при смяна на парола или пълно възстановяване от облачен архив.
-- Инсталираният Vercel CLI 54.9.1 не разбира Services. Използвай проверената версия 69.8.0. Не пускай едновременно Vite и vercel dev в същата папка.
-- Нативният Firefox в тази macOS среда не успя да създаде тестов профил. Linux Firefox в Docker премина сценариите. Не са проверени физически телефони, VoiceOver и TalkBack. Няма субективна оценка на произношението от слушатели.
-- TestClient използва httpx2 за тестовете. Приложението продължава да използва httpx за външни заявки.
-- При теглене API проверява готовността на MP3 в базата. Липсващ обект се установява при четене и се заявява възстановяване. Постоянното запитване от worker може да попречи на Neon да премине в режим на пауза. След включване на графика следи реалното потребление и прецени разреждане на проверките извън натоварените часове.
-- Оперативните срокове в housekeeping.py са начална политика за пилота. Преди реални данни потвърди сроковете, процеса за изтриване на акаунт и достъпа до архивите. Следи последния резултат в maintenance_runs. Дългите задачи може да изискват следваща порция.
-- Персонализираният шаблон е проверен в Mailpit и браузъри. Оформлението в Gmail и други реални пощенски клиенти предстои да се потвърди.
+## Delivery and deployment
+
+- Vercel Services and Neon Production are live. Gmail is active. SMTP login worked from the deployment environment, and the owner confirmed code delivery and successful Production registration. If switching back to Resend, the test sender can only reach the account owner. See the [data risk review](DATA-REVIEW.md).
+- GitHub tracks `main`. The first automatic deployment succeeded. The first GitHub Actions check passed with a warning about Node 20 action versions. Preview, password reset delivery and a full recovery from a cloud backup still need confirmation.
+- The installed Vercel CLI 54.9.1 lacks Services support. Use the tested version 69.8.0. Avoid running Vite and `vercel dev` concurrently in the same directory.
+- Password reset codes also go to unverified addresses. If someone enters an incorrect address, its owner can reset the password. Messages sent to unverified addresses omit the account name and avatar.
+- The personalized template passed checks in Mailpit and browsers. Its layout still needs confirmation in Gmail and other live mail clients.
+
+## Client and test coverage
+
+- Notifications require an open page. Vibration depends on the browser, settings and prior interaction. Test on a physical phone and verify SSE through Vercel.
+- Native Firefox could not create a test profile in this macOS environment. Linux Firefox passed the scenarios in Docker. Physical phones, VoiceOver and TalkBack remain untested. Listeners have yet to assess pronunciation.
+- TestClient uses `httpx2` in tests. The application still uses `httpx` for external requests.

@@ -1,11 +1,17 @@
-Работим на български по FortuneBite, „Хапка с късмет“, със слоган One bite. One fortune. Отворена е папката на съществуващото репо HHristov22/fortune-bite. Прегледай AGENTS.md, README.md, PROGRESS.md, всички документи в docs/, apps/api/username.py, apps/api/tests/test_username.py, reference/schema.sql, compose.yaml и infra/vercel.example.json.
+# Original kickoff prompt · M1
 
-Изпълни M1 от docs/08-PLAN.md. Започни с кратък план и премини директно към код.
+> Historical brief. Some requirements have changed since the pilot. Follow the [current instructions](../AGENTS.md) and [product guide](../docs/01-PRODUCT.md) for new work.
 
-Създай React + TypeScript + Vite в apps/web и Python FastAPI в apps/api с main.py, което експортира app. Подготви vercel.json в корена за двете услуги. Използвай SQLAlchemy, psycopg, Alembic и PostgreSQL. В облака базата е Neon през Vercel Marketplace. Направи локалния старт независим от облачни ключове с PostgreSQL и Mailpit. Използвай наличния compose.yaml. Генерирай OpenAPI типове за клиента.
+Work in Bulgarian on FortuneBite, with the slogan “One bite. One fortune.” The existing `HHristov22/fortune-bite` repository is open. Review `AGENTS.md`, `README.md`, `PROGRESS.md`, all documents under `docs/`, the [username generator](../apps/api/domain/username.py), [username tests](../apps/api/tests/test_username.py), `reference/schema.sql`, `compose.yaml` and `infra/vercel.example.json`.
 
-Първата страница има точно две действия „Вход“ и „Създай акаунт“. Регистрацията има задължителни три имена, имейл, парола и аватар. Входът е с парола. Код се изисква при регистрация, задаване на първа парола за стар профил и след 168 часа без активност. При първо потвърждение създай уникален кратък username от първите две букви на собственото име, първата от фамилията и четири случайни цифри, например @hrh2212. При вход запази съществуващото име. Приложи защитени сесии, CSRF, ограничения на опитите и изход. След вход покажи „Моите групи“ с личното @име и празно състояние. Не добавяй фалшиви работещи контроли за M2.
+Implement M1 from [the plan](../docs/08-PLAN.md). Start with a brief plan and proceed directly to code.
 
-Провери регистрацията от начало до край през Mailpit, повторен вход, зает username, дублиран имейл, грешен и изтекъл код и достъп без сесия. Тествай на телефонен и настолен размер. Не променяй GlasLab и не изисквай модела за M1.
+Set up React, TypeScript and Vite in `apps/web` and Python FastAPI in `apps/api` with `main.py` exporting `app`. Prepare root `vercel.json` for both services. Use SQLAlchemy, psycopg, Alembic and PostgreSQL. The cloud database is Neon through Vercel Marketplace. Support local startup without cloud keys using PostgreSQL, Mailpit and the existing `compose.yaml`. Generate OpenAPI client types.
 
-Не създавай ново репо. Не качвай, не внедрявай и не пращай истински писма. Напиши точните команди за старт от чисто копие, адресите на приложението и тестовата поща, обнови PROGRESS.md и посочи какво реално си проверил и какво остава за M2.
+The first page has exactly two actions, Sign in and Create account. Require three names, email, password and avatar for registration. Use password sign-in. Under the original M1 rules, require a code at registration, when setting a legacy profile's first password and after 168 hours of inactivity. On initial verification, create a unique short username from the first two letters of the first name, the first letter of the surname and four random digits, for example `@hrh2212`. Keep existing names at sign-in.
+
+Implement secure sessions, CSRF, rate limits and sign-out. After sign-in, display My groups with the user's handle and an empty state. Omit placeholders for unimplemented M2 controls.
+
+Check end-to-end registration through Mailpit, repeat sign-in, a taken username, duplicate email, wrong and expired codes and access without a session. Test phone and desktop sizes. Leave GlasLab unchanged and keep the model optional for M1.
+
+Use the existing repository. Do not push, deploy or send real email. Give exact clean-start commands and URLs for the app and test mailbox. Update `PROGRESS.md` and distinguish verified results from work left for M2.

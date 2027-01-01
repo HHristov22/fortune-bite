@@ -1,24 +1,28 @@
-# Гласове на GlasLab
+# GlasLab voices
 
-Единственият източник на гласове е [GlasLab FastAPI](https://github.com/HHristov22/glaslab/blob/main/docs/api.md). Във FortuneBite няма модел за синтез. Изборът по подразбиране е Лора.
+[GlasLab FastAPI](https://github.com/HHristov22/glaslab/blob/main/docs/api.md) supplies all speech. FortuneBite does not run a synthesis model. New tables offer **Lora** (the default) and **Yavor**. The full migration mapping below preserves the six historical voice IDs.
 
-| Глас | Идентификатор | Предишно име в групите |
+| Voice | ID | Previous group label |
 |---|---|---|
-| Лора | lora | Яна |
-| Вера | vera | Мила |
-| Сияна | siyana | Рая |
-| Ники | niki | Камен |
-| Иво | ivo | Борис |
-| Явор | yavor | Алекс |
+| Lora | `lora` | Yana |
+| Vera | `vera` | Mila |
+| Siyana | `siyana` | Raya |
+| Niki | `niki` | Kamen |
+| Ivo | `ivo` | Boris |
+| Yavor | `yavor` | Alex |
 
-Това е съпоставяне за миграция, без гаранция за еднакъв тембър. Каталогът е фиксиран с миграция 0006 и типовете на API. При добавяне на глас провери GET /v1/voices, обнови каталога, типовете и тестовете. При промяна на синтеза въведи нова версия на отпечатъка, като запазиш кода за миграция 0006.
+The mapping preserves references without promising the same vocal timbre. Migration 0006 and the API types define the original catalog. Before adding a voice, check `GET /v1/voices` and update the catalog, types and tests. Introduce a new fingerprint version when synthesis changes. Retain the implementation used by migration 0006.
 
-Worker получава мострите от GET /v1/voices/{voice}/sample. За 20-те каталожни текста има 40 готови MP3 файла с гласовете на Лора и Явор. При вграден късмет работникът първо проверява [споделения запис](AUDIO.md). При липса на запис или при авторски текст изпраща към POST /v1/speech само текста за прочит, гласа, скоростта и формата mp3. Личните данни на участниците и авторството не се добавят към заявката. При „Само текст“ няма заявка за синтез.
+## Samples and recordings
 
-Миграцията запазва тегленията, отменя старите задачи и поставя подготвените късмети с изискван звук в опашка за нов запис. Предишните обекти остават недостъпни до изчистването им по срока за съхранение. Наличността временно намалява, докато новите записи станат готови. Приложи [инструкциите за работника](AUDIO.md).
+The worker fetches samples from `GET /v1/voices/{voice}/sample`. The current ten catalog texts have 20 MP3 recordings, one per text for each of Lora and Yavor. The previous 20-text catalog had 40. Check the [shared recording](AUDIO.md#check-both-voices) first for catalog items.
 
-## Автоматичен прочит
+For a missing recording or custom fortune, send only the reading text, voice, speed and MP3 format to `POST /v1/speech`. Never attach participant details or attribution. Text-only mode makes no synthesis request.
 
-Авторът въвежда само текста на късмета. При включен звук [подготовката](../apps/api/domain/speech_text.py) обработва копие в паметта. Тя уеднаквява интервалите, сменя квадратните скоби с кръгли и изписва с думи често срещани числа и проценти до 100. За формите на едно и две ползва кратък речник. При непознати съчетания, дати и десетични дроби оставя цифрите на GlasLab. В листчето и историята остава оригиналът.
+The GlasLab migration preserved draws, canceled obsolete jobs and queued new recordings for prepared fortunes requiring audio. Old objects stayed inaccessible until retention cleanup. Fewer slices may be available while replacements are being prepared. Follow the [worker instructions](AUDIO.md).
 
-В опашката отпечатъкът включва подготвения текст. При обработка на задачата работникът извършва същата подготовка непосредствено преди заявката за MP3. Старите записи запазват валидността си чрез първоначалния отпечатък. При повторение на стара задача работникът използва оригиналния ѝ прочит. Няма допълнителна услуга, заявка или колона в базата. Пускай съвместими версии на API и работника заедно.
+## Automatic reading
+
+Authors enter only the fortune text. With audio enabled, [speech preparation](../apps/api/domain/speech_text.py) works on an in-memory copy. It normalizes spaces, replaces square brackets with parentheses and spells out common numbers and percentages up to 100. A small dictionary selects the Bulgarian forms of one and two. For unfamiliar combinations, dates and decimals, GlasLab handles the digits. The slip and history retain the original text.
+
+The job fingerprint includes the prepared text. The worker applies the same preparation immediately before requesting the MP3. Existing recordings remain valid under their original fingerprints. Retrying an older job uses its original reading. This requires no extra service, request or database column. Keep API and worker versions compatible.
