@@ -1,9 +1,13 @@
 # FortuneBite API
 
-Python 3.12 и FastAPI. Изпълнявай командите от тази директория след [локалната настройка](../../README.md). За миграции използвай `uv run alembic upgrade head`, за каталог `uv run python -m catalog`, за HTTP `uv run uvicorn main:app --no-access-log`. При промяна на API регенерирай клиента от корена с `scripts/client.sh`.
+This FastAPI service uses Python 3.12. Follow the [local setup](../../docs/DEVELOPMENT.md) to start PostgreSQL and Mailpit and install dependencies. From this directory, migrate the local database, seed an empty catalog and start HTTP.
 
-При промяна на бизнес правило започни от [domain](domain/). HTTP договорът е в [presentation](presentation/), а заявките към PostgreSQL и външните услуги са в [data](data/). [bootstrap.py](bootstrap.py) свързва реализациите с услугите. Виж [пример с добавяне на късмет](../../docs/ARCHITECTURE.md#три-слоя-в-бекенда).
+```sh
+uv run alembic upgrade head
+uv run python -m catalog
+uv run uvicorn main:app --no-access-log
+```
 
-- [Транзакции и достъп](../../docs/ARCHITECTURE.md)
-- [Фонови задачи и записи](../../docs/AUDIO.md)
-- [Проверки](../../docs/TESTING.md)
+Start business rule changes in [domain](domain/). The HTTP contract lives in [presentation](presentation/). PostgreSQL queries and external integrations live in [data](data/). [bootstrap.py](bootstrap.py) connects services to their implementations. When the API changes, regenerate the client with `scripts/client.sh` from the repository root.
+
+See [adding a fortune and transaction boundaries](../../docs/ARCHITECTURE.md#three-backend-layers), [background jobs and recordings](../../docs/AUDIO.md) and [testing](../../docs/TESTING.md).

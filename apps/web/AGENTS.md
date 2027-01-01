@@ -1,19 +1,19 @@
-# Уеб приложение
+# Web app
 
-## Модули и данни
+## Modules and data
 
-- Само [main.tsx](src/main.tsx) създава `QueryClient`. [App.tsx](src/app/App.tsx) свързва страниците с маршрутите. Компонентите, логиката и тестовете са в [features](src/features/). `features` и [shared](src/shared/) не импортират `app` или `main`. Пази `shared` независим от `features`. [Архитектурният тест](src/app/architecture.test.ts) проверява и за цикли.
-- Във файла `api.ts` на функционалността използвай [read, write и streamUrl](src/shared/api/endpoints.ts). За MP3 и SSE използвай URL. Единствено [http.ts](src/shared/api/http.ts) извиква `fetch` и добавя CSRF и `If-Match`. Вземай типовете и лимитите от [генерирания договор](src/api/generated/).
-- При запис, който засяга кеширани данни, опиши промяната в [changes.ts](src/features/changes.ts). Правилата за засегнатите заявки са в съответните `queries.ts` и се събират в [updates.ts](src/app/updates.ts). Провери [обновяването при успех и конфликт 409](src/app/updates.test.ts).
+- Only [main.tsx](src/main.tsx) creates a `QueryClient`. [App.tsx](src/app/App.tsx) maps routes to pages. Keep components, logic and tests together in [features](src/features/). Neither `features` nor [shared](src/shared/) may import `app` or `main`. Keep `shared` independent of `features`. The [architecture test](src/app/architecture.test.ts) also checks for cycles.
+- In each feature's `api.ts` use [read, write and streamUrl](src/shared/api/endpoints.ts). Use URLs for MP3 and SSE. Only [http.ts](src/shared/api/http.ts) calls `fetch` and attaches CSRF and `If-Match` headers. Import types and limits from the [generated contract](src/api/generated/).
+- For writes that affect cached data, describe the change in [changes.ts](src/features/changes.ts). Each feature's `queries.ts` defines which queries to refresh. [updates.ts](src/app/updates.ts) combines these rules. Test [refresh on success and 409 conflicts](src/app/updates.test.ts).
 
-## Интерфейс
+## Interface
 
-- Следвай [надписите](../../docs/UI-COPY.md) и [сценариите за телефон и компютър](../../docs/02-WEB-UX.md). Запази отделни „Вход“ и „Създай акаунт“. Ключ за възстановяване се вижда само без имейл. Без предупреждение за възстановяване или отделен бутон за смяна на адрес.
-- Създавай трапеза без редактор и без `fortunes`. В „За трапезата“ се променя само името. За собствен текст авторът попълва само `display_text`. За избор от `GET /events/{e}/catalog` изпрати `builtin_ids` и `expected_version` към `fill-builtin`. Без поле за брой или стъпка за публикуване. [Гласове](src/features/audio/VoicePicker.tsx) за избор са Лора и Явор.
-- До собственото име и фамилията показвай аватар, @име и роля. Ролята се вижда и в списъка с парчетата. В управлението гостът вижда само своите текстове и предложения. Подписвай с `author_name` и при готов късмет. След полунощ показвай `recipient_name` над текста и подписа долу вдясно. Само при готово парче показвай „Нов късмет“. Отвори резултата в центъра. Без изтриване на отделен запис от историята.
-- При нова покана покажи известие и поискай кратка вибрация, ако се поддържа. [Анализът на посещенията](src/app/PageAnalytics.tsx) допуска само разрешени обобщени маршрути без параметри и кодове за покани.
-- Изисквай потвърждение за окончателно изтриване на трапезата. Списъкът `GET /groups/archived` служи само за изтриване на стари собствени трапези. Не предлагай архивиране или възстановяване.
+- Follow the [copy guide](../../docs/UI-COPY.md) and [phone and desktop flows](../../docs/02-WEB-UX.md). Keep Sign in and Create account separate. Show a recovery key only for accounts without email. Omit recovery warnings and standalone change-email buttons.
+- Create tables without an editor or `fortunes` payload. Only the name is editable in table details. Authors supply only `display_text` for custom fortunes. For selections from `GET /events/{e}/catalog`, send `builtin_ids`, `builtin_versions`, `expected_approval` and `expected_version` to `fill-builtin`. Omit quantity inputs and publishing steps. Offer [Lora and Yavor](src/features/audio/VoicePicker.tsx).
+- Show avatar, @username and role alongside first and last names. Include roles in the slice counts. Guests can manage only their own texts and proposals. Credit `author_name` even for catalog selections. After midnight show `recipient_name` above the text and the signature at bottom right. Offer a new draw only when a slice is ready. Center the result and keep individual history entries intact.
+- Notify the user of new invitations and request a short vibration where supported. [Page analytics](src/app/PageAnalytics.tsx) allows only approved route patterns without parameters or invitation codes.
+- Require confirmation for permanent table deletion. Use `GET /groups/archived` solely to let owners delete their own legacy tables. Offer no archive or restore actions.
 
-## Проверки
+## Checks
 
-Оттук изпълни `npm run check` (Prettier), `npm test` (Vitest) и `npm run build` (TypeScript и Vite). След компилацията изпълни `python3 scripts/check_bundle.py` от корена. За Playwright използвай [изолираните команди](README.md#проверки) последователно, с отделна база за всеки браузър.
+From this directory, run `npm run check` (Prettier), `npm test` (Vitest) and `npm run build` (TypeScript and Vite). After building, run `python3 scripts/check_bundle.py` from the root. Run the [isolated Playwright commands](README.md#checks) sequentially so each browser has a fresh database.

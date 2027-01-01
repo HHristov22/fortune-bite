@@ -1,42 +1,42 @@
-# FortuneBite · Хапка с късмет
+# FortuneBite · One bite. One fortune.
 
-**One bite. One fortune.** Българско уеб приложение за споделени трапези и теглене на късмети с текст или глас. Отчитай работата на български.
+FortuneBite is a Bulgarian web app for sharing a virtual table and drawing fortunes as text or with audio. **Report your work to the user in Bulgarian.** Write project documentation in English, except for the root [README](README.md).
 
-## Започни оттук
+## Start here
 
-1. В корена на `HHristov22/fortune-bite` провери `git status --short --branch` и `git remote -v`. Пази историята и чуждите промени. Без второ репо, `git init`, нов remote или force push.
-2. Прочети края на [PROGRESS.md](PROGRESS.md), [README](README.md) и местните инструкции за задачата. Следвай последното изрично решение на собственика. [Старите задания](prompts/) и [пилотната схема](reference/schema.sql) описват и отменени правила.
-3. След всеки етап запиши в дневника промените, командите, резултатите, пречките и следващото действие. При липса на Docker или достъп изпълни независимите проверки и посочи пропуснатите.
+1. At the root of `HHristov22/fortune-bite`, run `git status --short --branch` and `git remote -v`. Preserve history and other people's changes. Do not create another repository, run `git init`, add a remote or force-push.
+2. Read the end of [PROGRESS.md](PROGRESS.md), the [README](README.md) and the local instructions for your task. Follow the project owner's latest explicit decision. The [original prompts](prompts/) and [pilot schema](reference/schema.sql) include superseded rules.
+3. After each stage, log changes, commands, results, blockers and the next step. If Docker or access is unavailable, run independent checks and record what you skipped.
 
-## Къде да работиш
+## Where to work
 
-| Обхват | Вход и проверки |
+| Area | Stack and responsibilities |
 |---|---|
-| [apps/api](apps/api/AGENTS.md) | Python 3.12, FastAPI, SQLAlchemy 2, psycopg 3, PostgreSQL и Alembic. Presentation → Domain ← Data. Изпълнявай `uv` от `apps/api`. |
-| [apps/web](apps/web/AGENTS.md) | React, TypeScript, Vite и TanStack Query. Модулите са по функционалност. |
-| [packages/api-client](packages/api-client/README.md) | Самостоятелен TypeScript SDK. React споделя моделите, но използва собствен HTTP транспорт. |
-| [Архитектура](docs/ARCHITECTURE.md) | Граници, потоци и таблици. За конкретна промяна виж [данните](docs/04-DATA.md), [HTTP договора](docs/05-API.md), [аудиото](docs/AUDIO.md) или [отзивите](docs/FEEDBACK.md). |
+| [API](apps/api/AGENTS.md) | Python 3.12, FastAPI, SQLAlchemy 2, psycopg 3, PostgreSQL and Alembic. Presentation → Domain ← Data. Run `uv` from `apps/api`. |
+| [Web](apps/web/AGENTS.md) | React, TypeScript, Vite and TanStack Query. Organize modules by feature. |
+| [API client](packages/api-client/README.md) | Standalone TypeScript SDK. React shares its models and has its own HTTP transport. |
+| [Architecture](docs/ARCHITECTURE.md) | Boundaries, flows and tables. See [data](docs/04-DATA.md), [HTTP contract](docs/05-API.md), [audio](docs/AUDIO.md) or [feedback](docs/FEEDBACK.md) for details. |
 
-Изпълнявай `npm` от съответния пакет. Поддържай lock файловете. Не въвеждай Next.js, Node бекенд, SQLite, отделно инсталируемо приложение, транскрипция, дообучаване или AI късмети без изрично задание.
+Run `npm` from the relevant package. Keep lockfiles up to date. Only introduce Next.js, a Node backend, SQLite, a separately installable app, transcription, fine-tuning or AI-generated fortunes when explicitly requested.
 
-## Общ работен процес
+## Workflow
 
-- [Локален старт](README.md#изолиран-тестов-старт) с Compose, Mailpit, FastAPI на 8000 и Vite на 5189. Базата е временна (tmpfs). Не създавай постоянна база и не използвай двата демо профила в тестове.
-- От корена пускай `scripts/qa.sh -q` за временна PostgreSQL база или `scripts/qa.sh -q tests/test_draws.py` за конкретен файл. Използвай адреси от `.test`. Натоварване, архив и аудио се изпитват само локално. Виж [тестовете](docs/TESTING.md) и [CI](.github/workflows/ci.yml).
-- При промяна на API или споделените лимити изпълни [scripts/client.sh](scripts/client.sh) от корена. Прегледай генерираните файлове в [SDK](packages/api-client/) и [React](apps/web/src/api/generated/) без ръчни редакции. Изпълни [scripts/check_sdk.sh](scripts/check_sdk.sh) след `npm ci` в двата пакета.
-- `python3 scripts/check_kit.py` проверява документацията, включително вложените AGENTS.md, двата каталога и съвпадението на [vercel.json](vercel.json) с [примера](infra/vercel.example.json).
+- Follow the [local setup](docs/DEVELOPMENT.md) for Compose, Mailpit, FastAPI on port 8000 and Vite on port 5189. Use the temporary database on tmpfs. Never create a persistent database or use either demo account in tests.
+- From the root, run `scripts/qa.sh -q` for a fresh PostgreSQL database or `scripts/qa.sh -q tests/test_draws.py` for a single file. Use `.test` email addresses. Run load, backup and audio tests locally only. See [testing](docs/TESTING.md) and [CI](.github/workflows/ci.yml).
+- After API or shared limit changes, run [scripts/client.sh](scripts/client.sh) from the root. Review generated files in the [SDK](packages/api-client/) and [React app](apps/web/src/api/generated/). Never edit them by hand. Run [scripts/check_sdk.sh](scripts/check_sdk.sh) after `npm ci` in both packages.
+- Run `python3 scripts/check_kit.py` to check documentation including nested AGENTS.md files, both catalogs and parity between [vercel.json](vercel.json) and its [example](infra/vercel.example.json).
 
-## Критични [продуктови правила](docs/01-PRODUCT.md)
+## Critical [product rules](docs/01-PRODUCT.md)
 
-- [Регистрацията](README.md#вход-и-сесии) изисква три имена, пол, имейл, парола и един от 20 аватара. Профилът и сесията се създават след шестцифрен код по имейл. Входът е с имейл или име (със или без @) и парола от поне 8 знака. След 168 часа без активност сесията изтича. Бащиното име и имейлът са лични.
-- Новата трапеза има един повод и една празна баница със същото име. Използвай върнатия `event_id`. Пази старите `legacy_extra` и брои парчетата отделно за всеки повод.
-- Ролята е за конкретната трапеза. Всеки активен член кани по точно @име или генерира код. Личната покана се приема или отказва. Кодът включва директно и никога не създава профил. Само собственикът променя настройки, премахва гости и неизтеглени късмети, вижда и отменя активни кодове, решава за предложения, приключва баницата или изтрива трапезата.
-- Гостите предлагат за индивидуално одобрение или добавят свободно. Лимитът е 200 приети късмета. Първият отваря баницата автоматично. Парчето е достъпно веднага при „Само текст“ или след готов запис при „С текст и глас“.
-- **Записаната крайна дата не може да се променя или изчиства.** Срокът включва целия избран ден в `Europe/Sofia`. В следващата полунощ или при по-ранно приключване поводът се заключва. Активните членове виждат текстовете от поднесената баница без звук. Подписвай дори готовите късмети с името на добавилия ги. Покажи получателите по ред на теглене едва в полунощ след избрания ден.
-- Сървърът определя участника, автора и парчето. Всеки активен член може да тегли многократно. Всеки текст има един получател в баницата. Използвай нов `request_id` за ново теглене. Повторение за същия участник, повод и `request_id` връща същия текст и автор. Запази личните текстове и авторството при напускане, изтриване или почистване.
+- [Registration](docs/01-PRODUCT.md#accounts) requires first, middle and last names, gender, email, password and one of 20 avatars. Create the profile and session only after verifying a six-digit email code. Sign in with an email or username (with or without @) and a password of at least eight characters. Sessions expire after 168 hours of inactivity. Keep middle names and email addresses private.
+- A new table has one event and one empty banitsa with the same name. Use the returned `event_id`. Preserve existing `legacy_extra` events and count slices per event.
+- Roles are specific to a table. Any active member can invite an exact @username or generate a code. The recipient accepts or declines a direct invitation. A code grants immediate membership and never creates an account. Only the owner can change settings, remove guests or undrawn fortunes, list and revoke active codes, decide on proposals, close the banitsa or delete the table.
+- Guests submit individual proposals for approval or add fortunes directly. Each banitsa holds up to 200 accepted fortunes. The first opens it automatically. A text-only slice is available immediately. A voiced slice requires a ready recording.
+- **Never change or clear a saved end date.** Include the entire selected day in `Europe/Sofia`. Lock the event at the following midnight or on early closure. Active members can then read the served banitsa's fortunes without audio. Credit the contributor even for catalog selections. Reveal recipients in draw order only at midnight after the selected day.
+- The server determines the participant, author and slice. Every active member may draw repeatedly. Each fortune has at most one recipient per banitsa. Use a fresh `request_id` for each new draw. Repeating the same participant, event and `request_id` returns the same text and author. Preserve personal texts and attribution through departure, deletion and cleanup.
 
-## Безопасност и внедряване
+## Safety and deployment
 
-Пази тайните извън Git, клиентския код, отговорите и логовете. Не записвай кодове или лични данни в логове и отчети. Не искай пароли в чата. Без изрично одобрение не публикувай, не купувай ресурси, не изпращай реални писма и не променяй Neon Production.
+Keep secrets out of Git, client code, responses and logs. Exclude codes and personal data from logs and reports. Never ask for passwords in chat. Publishing, purchases, real email and changes to Neon Production require explicit approval.
 
-[Внедряването](docs/DEPLOYMENT.md) е само след одобрение през GitHub от `main` към Vercel Services. Без ръчни внедрявания или автоматични Preview от други клонове. Провери целта и архива преди миграция. Спри стария API и работниците. Не връщай несъвместим код върху по-нова схема.
+[Deploy](docs/DEPLOYMENT.md) only after approval, via GitHub from `main` to Vercel Services. Do not deploy manually or enable automatic previews from other branches. Verify the target and backup before migrating. Stop the old API and workers. Never roll back to incompatible code on a newer schema.

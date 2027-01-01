@@ -1,26 +1,26 @@
-# Настройки на средата
+# Environment variables
 
-Локалният файл се генерира с `python3 scripts/init_env.py` в корена с права 0600. Повторното изпълнение го запазва. Никоя тайна няма префикс VITE_. При работа през Vercel използвай отделни стойности и отделни права за Preview и Production.
+Run `python3 scripts/init_env.py` from the repository root to create a local `.env` with mode `0600`. Running the command again preserves the file. Never prefix a secret with `VITE_`. Use separate values and permissions for Vercel Preview and Production.
 
-| Компонент | Имена | Настройка |
+| Component | Variables | Configuration |
 |---|---|---|
-| API | APP_ENV, APP_ORIGIN | development, preview или production и точен origin без завършваща наклонена черта. В облака само HTTPS. |
-| Локална БД | POSTGRES_HOST, POSTGRES_PORT, POSTGRES_USER, POSTGRES_DB, POSTGRES_PASSWORD | От коренния .env за API и Compose |
-| Neon | DATABASE_URL, DATABASE_URL_UNPOOLED | TLS с sslmode=require или verify-full. Pooled адрес за API, директен за Alembic и LISTEN за поканите. |
-| Защита | OTP_PEPPER, INVITE_PEPPER | Два независими случайни ключа от поне 32 байта за всяка среда |
-| Локална поща | MAIL_BACKEND, SMTP_HOST, SMTP_PORT, SMTP_FROM | mailpit, локален SMTP на 1025 |
-| Resend | MAIL_BACKEND, MAIL_FROM, RESEND_API_KEY, PREVIEW_RECIPIENTS | resend, проверен подател, ограничен ключ за изпращане. За Preview добави само разрешени адреси с малки букви, разделени със запетая без интервали. |
-| Gmail за пилота | MAIL_BACKEND, GMAIL_USER, GMAIL_APP_PASSWORD, PREVIEW_RECIPIENTS | gmail, отделен адрес @gmail.com и защитена парола за приложение. Само за разрешените адреси в Preview. |
-| Аудио | STORAGE_BACKEND, AUDIO_DIR | local и частна директория от apps/api в разработка. В облака s3. |
-| Фонова обработка | AUDIO_TICK_SECRET | Отделен случаен ключ от 32 байта или повече. Същата стойност се задава в Vercel Production и GitHub Actions Secrets. |
-| Поддръжка | CRON_SECRET | Самостоятелна тайна от поне 32 случайни байта за Production. |
-| Частни обекти | AWS_ENDPOINT_URL_S3 или S3_ENDPOINT_URL, AWS_REGION, S3_BUCKET, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY | HTTPS, различни роли за четене и запис. При временни ключове добави AWS_SESSION_TOKEN. |
-| GlasLab | GLASLAB_URL | За worker и Compose. По подразбиране се използва публичният API. Виж [настройките](AUDIO.md). |
+| API | `APP_ENV`, `APP_ORIGIN` | Use `development`, `preview` or `production` and an exact origin without a trailing slash. Cloud environments require HTTPS. |
+| Local database | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD` | The API and Compose read the root `.env`. |
+| Neon | `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | Use TLS with `sslmode=require` or `verify-full`. Use the pooled URL for API requests and the direct URL for Alembic and invitation notifications via `LISTEN`. |
+| Security | `OTP_PEPPER`, `INVITE_PEPPER` | Generate two independent keys of at least 32 random bytes each per environment. |
+| Local mail | `MAIL_BACKEND`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | Use `mailpit` and local SMTP on port 1025. |
+| Resend | `MAIL_BACKEND`, `MAIL_FROM`, `RESEND_API_KEY`, `PREVIEW_RECIPIENTS` | Use `resend`, a verified sender and a send-only key. List approved Preview addresses in lowercase, separated by commas without spaces. |
+| Pilot Gmail | `MAIL_BACKEND`, `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `PREVIEW_RECIPIENTS` | Use `gmail`, a dedicated `@gmail.com` account and a protected app password. Restrict Preview to approved recipients. |
+| Audio | `STORAGE_BACKEND`, `AUDIO_DIR` | Use `local` and a private directory relative to `apps/api` in development. Use `s3` in the cloud. |
+| Background jobs | `AUDIO_TICK_SECRET` | Generate a distinct key of at least 32 random bytes. Set the same value in Vercel Production and GitHub Actions Secrets. |
+| Maintenance | `CRON_SECRET` | Use a separate Production secret of at least 32 random bytes. |
+| Private objects | `AWS_ENDPOINT_URL_S3` or `S3_ENDPOINT_URL`, `AWS_REGION`, `S3_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Use HTTPS and separate read and write roles. Add `AWS_SESSION_TOKEN` for temporary credentials. |
+| GlasLab | `GLASLAB_URL` | The worker and Compose default to the public API. See [audio setup](AUDIO.md). |
 
-Vercel задава VERCEL и VERCEL_ENV. Не ги подменяй при публикуване. Локалните тестове с модел се включват чрез REAL_GLASLAB=1, TEST_S3_DOCKER=1 и E2E_VOICE=1 само по описания в [тестовете](TESTING.md) начин.
+Vercel supplies `VERCEL` and `VERCEL_ENV`. Leave both intact when deploying. Enable `REAL_GLASLAB=1`, `TEST_S3_DOCKER=1` and `E2E_VOICE=1` only as described in the [local test guide](TESTING.md).
 
-В Production е включен Gmail през SMTP с TLS. Защитените стойности са зададени само във Vercel. Виж [проверката на доставката](MANUAL-ACTIONS.md).
+Production uses Gmail over SMTP with TLS. Protected Production values live only in Vercel. See [delivery verification](MANUAL-ACTIONS.md).
 
-## Настройки от схема 0013 насам
+## Requirements since schema 0013
 
-INVITE_PEPPER остава задължителен. OTP_PEPPER и пощенският доставчик са нужни за [регистрацията с код](05-API.md), потвърждаване на адрес и възстановяване на парола по имейл. Входът с парола работи и при недостъпна поща. В интерфейса ключ за възстановяване се предлага само при стар профил без имейл.
+`INVITE_PEPPER` remains mandatory. [Registration by email code](05-API.md), address verification and password resets require `OTP_PEPPER` and a mail provider. Password sign-in still works during mail outages. Only legacy accounts without email see a recovery key.

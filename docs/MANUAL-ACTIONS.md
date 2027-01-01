@@ -1,29 +1,29 @@
-# Действия на собственика
+# Owner actions
 
-Проектът [fortune-bite](https://vercel.com/hristo-hristovs-projects/fortune-bite) и Production базата съществуват. Не изпращай ключове, кодове или адреси за връзка в чат.
+The [fortune-bite project](https://vercel.com/hristo-hristovs-projects/fortune-bite) and Production database already exist. Keep keys, codes and connection strings out of chat.
 
 ## GitHub
 
-[Настройките на проекта](https://vercel.com/hristo-hristovs-projects/fortune-bite/settings/git) сочат към [HHristov22/fortune-bite](https://github.com/HHristov22/fortune-bite) и клон main. Проверено през API. Първото внедряване от Git завърши успешно с [3a37d76](https://github.com/HHristov22/fortune-bite/commit/3a37d760bb02a79753553db4c0888a8029a2ebc1). Собственикът разреши последващи push операции по проекта без force push. Промените в main стартират автоматично внедряване в Production. Преди push прегледай цялата история, включително премахнатите файлове, и провери за нови чужди промени.
+The API confirmed that [project settings](https://vercel.com/hristo-hristovs-projects/fortune-bite/settings/git) point to [HHristov22/fortune-bite](https://github.com/HHristov22/fortune-bite) on `main`. The first Git deployment succeeded at [3a37d76](https://github.com/HHristov22/fortune-bite/commit/3a37d760bb02a79753553db4c0888a8029a2ebc1). The owner previously authorized further project pushes without force. **Changes to `main` trigger automatic Production deployments.** Confirm current approval before publishing. Review the entire outgoing history, including deleted files, and check for changes by others before pushing.
 
-## Кодове по имейл
+## Email codes
 
-В локалната версия избери „Вход“ → „Забравена парола?“. Въведи адреса на профила и натисни „Изпрати код“. Използвай шестцифрения код и нова парола в „Запази и влез“. Кодът се изпраща и до непотвърден адрес. При успешна смяна адресът се потвърждава. Кодът за освобождаване на адрес има отделна цел. Въвеждай кодовете само в приложението.
+In the local app, open **Sign in → Forgot password?**. Enter the account email and select **Send code**. Enter the six-digit code and a new password, then choose **Save and sign in**. Unverified addresses also receive reset codes. A successful reset verifies the address. Releasing an address requires a separate code. Enter codes only in the app.
 
-## Връщане към Resend по избор
+## Optional switch back to Resend
 
-Старият тестов подател е ограничен до адреса на собственика на акаунта в Resend. Виж [ограничението на тестовия домейн](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain).
+The old test sender can reach only the Resend account owner. See the [test domain restriction](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain).
 
-За други получатели отвори [Domains](https://resend.com/domains) и избери Add Domain. Въведи свой домейн или поддомейн за поща. Добави точно показаните SPF и DKIM записи при DNS доставчика и потвърди със съответната проверка в Resend. Изчакай Verified. [Указания за проверка на домейн](https://resend.com/docs/dashboard/domains/introduction).
+For other recipients, open [Domains](https://resend.com/domains) and select **Add Domain**. Enter a domain or mail subdomain you own. Copy the exact SPF and DKIM records to your DNS provider, start verification in Resend and wait for **Verified**. See [domain verification](https://resend.com/docs/dashboard/domains/introduction).
 
-В [Environment Variables](https://vercel.com/hristo-hristovs-projects/fortune-bite/settings/environment-variables) за Production смени MAIL_FROM с адрес от потвърдения домейн. Провери обхвата на съществуващия ключ и избери MAIL_BACKEND=resend. Внедри нова версия с обновените променливи. Провери [статуса](https://fortune-bite.vercel.app/api/v1/status), след това пробна регистрация на втори разрешен адрес. Само доставен и приет код доказва доставката.
+In Production [Environment Variables](https://vercel.com/hristo-hristovs-projects/fortune-bite/settings/environment-variables), set `MAIL_FROM` to an address on the verified domain. Check the existing key's scope and select `MAIL_BACKEND=resend`. Deploy the updated variables through the approved `main` release. Check [status](https://fortune-bite.vercel.app/api/v1/status), then test registration with a second approved address once authorized. Only a delivered and accepted code proves delivery.
 
-## Gmail при липса на собствен домейн
+## Gmail without a custom domain
 
-Публичният поддомейн fortunebite.qzz.io няма потвърдена регистрация. [DigitalPlat](https://domain.digitalplat.org/acceptable-use-policy/) забранява автоматичните регистрации. Дори при регистрация потвърждението в Resend остава отделна проверка.
+Registration of the public subdomain `fortunebite.qzz.io` remains unconfirmed. [DigitalPlat](https://domain.digitalplat.org/acceptable-use-policy/) prohibits automated registrations. Resend verification remains a separate step even after registration.
 
-1. Използвай отделен [Gmail профил](https://accounts.google.com/signup) за FortuneBite. Активирай [потвърждаване в две стъпки](https://myaccount.google.com/signinoptions/two-step-verification). В [App passwords](https://myaccount.google.com/apppasswords) създай парола за FortuneBite. [Google може да ограничи тази възможност](https://support.google.com/mail/answer/185833?hl=en).
-2. Съхрани адреса в GMAIL_USER и 16-знаковата парола за приложение в GMAIL_APP_PASSWORD като Sensitive само в [Production](https://vercel.com/hristo-hristovs-projects/fortune-bite/settings/environment-variables). Не използвай основната парола. Не споделяй стойностите в чат, снимки, логове или Git.
-3. След проверка на входа през TLS избери MAIL_BACKEND=gmail и приложи настройката при следващото публикуване в main. Приложението използва smtp.gmail.com на порт 465, с проверка на сертификата. Старите Resend настройки могат да останат за ръчно връщане. При грешка няма автоматично изпращане през втори доставчик.
-4. Провери /api/v1/ready и /api/v1/status. Статус configured показва налични настройки. Само получен и приет код при потвърждаване на адреса доказва доставка. При отказ провери ограниченията на Google и дали паролата за приложение е валидна. За връщане избери MAIL_BACKEND=resend и приложи настройката при следващото публикуване в main.
-5. При смяна на подателя отмени ненужните пароли за приложение в Google и премахни вече неизползваните стойности във Vercel. Ограничи достъпа до пощенската кутия и следи изпратената поща за копия на кодове и адреси.
+1. Use a dedicated [Gmail account](https://accounts.google.com/signup) for FortuneBite. Enable [two-step verification](https://myaccount.google.com/signinoptions/two-step-verification). Create a FortuneBite password under [App passwords](https://myaccount.google.com/apppasswords). [Google may restrict this feature](https://support.google.com/mail/answer/185833?hl=en).
+2. Store the address in `GMAIL_USER` and the 16-character app password in `GMAIL_APP_PASSWORD` as Sensitive variables scoped to [Production](https://vercel.com/hristo-hristovs-projects/fortune-bite/settings/environment-variables). Never use the main password. Keep these values out of chat, screenshots, logs and Git.
+3. After verifying login over TLS, select `MAIL_BACKEND=gmail` for the next approved `main` release. The app connects to `smtp.gmail.com` on port 465 with certificate verification. Keep old Resend settings for a manual switch if needed. There is no automatic failover.
+4. Check `/api/v1/ready` and `/api/v1/status`. The `configured` state confirms that settings exist. Confirm delivery with a received and accepted address verification code. On failure, check Google restrictions and the app password. To switch back, select `MAIL_BACKEND=resend` for the next approved `main` release.
+5. When changing senders, revoke unused Google app passwords and remove obsolete Vercel values. Restrict mailbox access and monitor sent mail for copies of codes and addresses.

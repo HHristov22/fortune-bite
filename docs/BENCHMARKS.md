@@ -1,65 +1,65 @@
-# Измервания на PostgreSQL
+# PostgreSQL benchmarks
 
-27 декември 2026 г. · PostgreSQL 17.11 в локалния Docker Compose · Alembic 0021
+27 December 2026 · PostgreSQL 17.11 in local Docker Compose · Alembic 0021
 
-[Скриптът](../scripts/benchmark.py) пресъздава заявката за всички поводи и успешния път за нови аудиозадачи от `3df37f4`. Сравнява ги с текущия код в една и съща база. Измерванията обхващат Python и PostgreSQL. Изключени са HTTP, удостоверяването, синтезът от GlasLab и прехвърлянето на файлове.
+The [benchmark](../scripts/benchmark.py) reproduces the all-events query and successful audio job creation path from `3df37f4` and compares them with the updated implementation in the same database. Timings cover Python and PostgreSQL. They exclude HTTP, authentication, GlasLab synthesis and file transfers.
 
-## Архив на една трапеза
+## Archive for one table
 
-На всяка трапеза има само приключили поводи, всеки с 20 нераздадени парчета. Добавяме последователно три трапези, изпълняваме `ANALYZE` след всяка и измерваме новата. След едно загряване използваме медианата на девет изпълнения. Последните две колони идват от отделно изпълнение на `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`, сумирано за двете SQL заявки на съответния маршрут, включително проверката за членство.
+Every table contains only closed events with 20 undrawn pieces each. We added three tables in sequence, running `ANALYZE` after each addition and measuring the latest table. Each median covers nine runs after one warm-up. The last two columns come from a separate `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` run, summed across both SQL statements for each route, including the membership check.
 
-| Поводи | Заявка | Върнати поводи | SQL заявки | Обходи на fortunes | Медиана, ms | PostgreSQL, ms | Попадения в буфера |
+| Events | Query | Events returned | SQL statements | Scans of `fortunes` | Median, ms | PostgreSQL, ms | Buffer hits |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 1 | Преди | 1 | 2 | 1 | 0,99 | 0,08 | 10 |
-| 1 | Текущи | 0 | 2 | 0 | 0,94 | 0,05 | 8 |
-| 1 | Архив, стр. 1 | 1 | 2 | 1 | 0,92 | 0,09 | 10 |
-| 10 | Преди | 10 | 2 | 10 | 1,04 | 0,23 | 69 |
-| 10 | Текущи | 0 | 2 | 0 | 0,86 | 0,02 | 8 |
-| 10 | Архив, стр. 1 | 10 | 2 | 10 | 1,02 | 0,21 | 69 |
-| 100 | Преди | 100 | 2 | 100 | 2,09 | 1,34 | 353 |
-| 100 | Текущи | 0 | 2 | 0 | 0,84 | 0,05 | 10 |
-| 100 | Архив, стр. 1 | 10 | 2 | 10 | 1,05 | 0,25 | 45 |
+| 1 | Original | 1 | 2 | 1 | 0.99 | 0.08 | 10 |
+| 1 | Current events | 0 | 2 | 0 | 0.94 | 0.05 | 8 |
+| 1 | Archive, page 1 | 1 | 2 | 1 | 0.92 | 0.09 | 10 |
+| 10 | Original | 10 | 2 | 10 | 1.04 | 0.23 | 69 |
+| 10 | Current events | 0 | 2 | 0 | 0.86 | 0.02 | 8 |
+| 10 | Archive, page 1 | 10 | 2 | 10 | 1.02 | 0.21 | 69 |
+| 100 | Original | 100 | 2 | 100 | 2.09 | 1.34 | 353 |
+| 100 | Current events | 0 | 2 | 0 | 0.84 | 0.05 | 10 |
+| 100 | Archive, page 1 | 10 | 2 | 10 | 1.05 | 0.25 | 45 |
 
-При 1 и 10 повода планът избира `Seq Scan` върху късметите. При 100 използва `Bitmap Heap Scan`. Ограничението на архива до 10 повода намалява броя обходи на първата страница от 100 на 10. Опресняването само на текущите баници не обхожда парчетата от архива.
+At one and ten events, the planner chose a `Seq Scan` on fortunes. At 100 it used a `Bitmap Heap Scan`. Limiting an archive page to ten events cut scans on the first page from 100 to ten. Refreshing current banitsas skips archived pieces entirely.
 
-Зареждането едновременно на двата списъка изисква четири SQL заявки вместо две. При малки трапези няма доказана полза за времето на първо зареждане. Ползата е при многократно опресняване и големи архиви. Няма основание за допълнителен индекс само по тези измервания.
+Fetching both lists together doubles the SQL statement count from two to four. These results show no clear initial load benefit for small tables. The improvement applies to repeated refreshes and large archives. These measurements alone do not justify another index.
 
-## Подготовка на 200 записа
+## Preparing 200 recordings
 
-Използваме една заключена баница с едни и същи 200 текста и празна опашка. Редуваме реда на двата метода и връщаме всяка промяна до точка на запис след проверка за точно 200 чакащи задачи със съответните записи. Изключваме загряването, проверката на резултата и връщането на промените от времето.
+Both methods used the same locked banitsa, 200 texts and an empty queue. We alternated method order, checked for exactly 200 pending jobs with matching records and rolled changes back to a savepoint after each run. Timings exclude warm-up, validation and rollback.
 
-| Метод | SQL заявки | Медиана от 9 опита, ms |
+| Method | SQL statements | Median of 9 runs, ms |
 |---|---:|---:|
-| Цикъл по парчета | 607 | 175,86 |
-| Пакетна обработка | 7 | 10,75 |
+| Loop over pieces | 607 | 175.86 |
+| Batch | 7 | 10.75 |
 
-При този набор пакетната подготовка спестява 600 заявки и отнема около 16 пъти по-малко време. Това измерва добавянето в опашката. Времето за готов звук зависи и от графика, натоварването и отговора на GlasLab.
+Batching saved 600 statements and made queue insertion about 16 times faster for this dataset. Time to playable audio also depends on the schedule, load and GlasLab response.
 
-## Едновременно теглене, добавяне и приключване
+## Concurrent draws, additions and closure
 
-Изпълнени са 30 серии с нова отворена баница без озвучаване, 20 парчета и един тестов профил. Всяка серия стартира едновременно шест операции с отделни сесии. След всяка SQL заявка добавяме 5 ms изкуствено закъснение като сценарий за отдалечена база. Реалното закъснение до Neon остава неизмерено.
+Each of 30 rounds used a fresh open, text-only banitsa with 20 pieces and one test account. Six operations started concurrently in separate sessions. We added a simulated 5 ms delay after each SQL statement to model a remote database. Actual Neon latency was not measured.
 
-| Операция | Опити | Успехи | Очаквани конфликти 409 | p95, ms |
+| Operation | Attempts | Successes | Expected 409 conflicts | p95, ms |
 |---|---:|---:|---:|---:|
-| Теглене | 120 | 25 | 95 | 310,79 |
-| Добавяне | 30 | 4 | 26 | 279,08 |
-| Приключване | 30 | 26 | 4 | 254,66 |
-| Общо | 180 | 55 | 125 | 306,81 |
+| Draw | 120 | 25 | 95 | 310.79 |
+| Add | 30 | 4 | 26 | 279.08 |
+| Close | 30 | 26 | 4 | 254.66 |
+| Total | 180 | 55 | 125 | 306.81 |
 
-Времето включва и конфликтите. За p95 вземаме стойността на позиция ⌈0,95 × брой опити⌉ при възходящо подреждане. Ако приключването изпревари другите операции, те заварват затворена баница. Ако добавянето спечели, заявката за приключване носи остаряла версия. Броят конфликти зависи от реда на заключване. Скриптът проверява броя успешни тегления, добавени парчета и приключили баници спрямо записаното в PostgreSQL. При остаряла версия интерфейсът трябва да покаже актуалния брой парчета преди ново потвърждение.
+Timings include conflicts. The p95 is the value at position ⌈0.95 × attempts⌉ in ascending order. If closure wins the lock, subsequent operations find a closed banitsa. If addition wins, the close request carries a stale version. Conflict counts depend on lock order. The script compares successful draws, added pieces and closed banitsas with PostgreSQL. On a stale version, the UI should show the updated piece count before requesting confirmation again.
 
-## Повторение
+## Reproducing the benchmark
 
-От корена на проекта изпълни
+Run this from the repository root.
 
 ```sh
 scripts/qa.sh benchmark
 ```
 
-[Тестовият скрипт](../scripts/qa.sh) създава отделна временна база в локалния Compose, прилага миграциите до текущия връх и премахва базата при изход. Преди да добави данни, скриптът за измерване проверява локалната връзка, името на базата и маркер, създаден чрез Compose. Допълнителните поводи на една трапеза са отбелязани с `legacy_extra`. Данните са синтетични и липсват заявки към Neon и GlasLab. Предишната команда `uv run --offline python ../../scripts/benchmark.py` от `apps/api` стартира същата проверка.
+The [test harness](../scripts/qa.sh) creates an isolated temporary database in local Compose, migrates it to the current head and removes it on exit. Before inserting data, the benchmark verifies the local connection, database name and a marker created through Compose. Extra events at a table carry `legacy_extra`. The benchmark uses synthetic data and makes no requests to Neon or GlasLab. The earlier command `uv run --offline python ../../scripts/benchmark.py` from `apps/api` ran the same check.
 
-Числата в таблиците по-горе са от 27 декември на схема 0021. При проверката на 29 декември използвахме схема 0025. Потвърдихме броя на върнатите поводи за архиви с 1, 10 и 100 повода, подготовката на 200 записа и съответствието между успешните действия и промените в базата при 180 конкурентни операции.
+The tables above report the 27 December run on 0021. On 29 December, a run on 0025 confirmed event counts for archives of 1, 10 and 100 events, preparation of 200 recordings and agreement between successful operations and database changes across 180 concurrent operations.
 
-## Начален екран
+## Home screen
 
-Единично сравнение на локалния Vite preview с Chromium, празен кеш, 390 × 844 CSS пиксела, двукратна плътност, намалено движение, закъснение 150 ms и 200 000 байта в секунда за изтегляне. Времето от навигацията до края на заявката за голямото лого спадна от 7395 на 2258 ms. Прехвърлените байтове с HTTP заглавките намаляха от 1 198 542 на 172 299. Първото показване на съдържание остана сходно, 1044 и 1052 ms. Логото в менюто ползва отделен файл от 73 102 байта. Измерването е локално и не прогнозира скоростта на CDN или физически телефон.
+A single local comparison used Vite preview in Chromium with a cold cache, a 390 × 844 CSS pixel viewport, 2× pixel density, reduced motion, 150 ms latency and a download rate of 200,000 bytes per second. Time from navigation to completion of the large logo request fell from 7,395 to 2,258 ms. Transfer size including HTTP headers fell from 1,198,542 to 172,299 bytes. First contentful paint stayed similar at 1,044 and 1,052 ms. The menu logo uses a separate 73,102-byte file. These local measurements cannot predict CDN or physical phone performance.

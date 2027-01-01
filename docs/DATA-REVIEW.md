@@ -1,90 +1,90 @@
-# Критичен преглед на данните във FortuneBite
+# FortuneBite data and retention review
 
-Исторически преглед на 0012–0013. Текущите правила са в [описанието на схема 0019](TABLE-REVIEW.md).
+26 December 2026 · Neon Production · schema 0012
 
-26.12.2026 · Neon Production · схема 0012
+This historical review covers revisions 0012–0013. See the [later table inventory](TABLE-REVIEW.md) and [current data model](04-DATA.md) for subsequent changes.
 
-## Промени в схема 0013
+## Changes in revision 0013
 
-Проверката по-долу е за 0012. След [миграция 0013](../apps/api/migrations/versions/table_access.py) новите акаунти са с email NULL. Еднократният ключ за възстановяване е незадължителен. Пази се само отпечатъкът му до замяна, употреба или заличаване на профила. Имейлите на старите акаунти служат за вход и възстановяване. Виж [актуалния преглед на таблиците](TABLE-REVIEW.md). Ролите са owner (чорбаджия) и member (другар). Всеки може да кани. След приключване на поднесена баница всички активни членове четат текстовете и слушат готовите записи до изтичане на 90-дневния срок. Общият архив няма информация за получатели. Личната история запазва своя срок.
+The assessment below describes 0012. After [migration 0013](../apps/api/migrations/versions/table_access.py), new accounts had a null email and an optional one-time recovery key. Only the key digest persisted until replacement, use or account deletion. Older accounts still used email for sign-in and recovery. The roles were `owner` and `member`. Both could invite others. Once a served banitsa closed, all active members could read the texts and play ready recordings for up to 90 days. The shared archive omitted recipients. Personal history kept its own retention rules.
 
-## Основно решение
+## Membership and draws
 
-**Членството е достатъчно за теглене.** Всеки активен член на неархивирана група участва в отворените ѝ поводи, докато има готови парчета. Няма отделна регистрация за повод или гарантиран дял. Член, влязъл след публикуването, има същия достъп. При две парчета и петима души един човек може да вземе и двете. Това е следствие от многократното теглене. Показваме реалната наличност.
+**Membership alone qualified a person to draw.** Every active member of an unarchived group could draw from any open event with ready pieces, even after joining late. There was no separate enrollment or guaranteed share. With two pieces for five people, one person could draw both. The UI showed actual availability.
 
-Само добавянето се настройва. „Само аз“ означава домакина, избрал режима, докато е домакин. „Всички в групата“ следва членството. „Избрани хора“ включва точно посочените активни членове. Ако последният избран автор напусне или единственият пишещ домакин загуби ролята си, друг домакин трябва да смени избора. Не разширяваме автоматично правата. Връщането в групата възстановява обичайното участие без старата индивидуална покана за писане.
+Only contribution rights were configurable. “Only me” covered the host who chose it while still a host. “Everyone in the group” followed active membership. “Selected people” included only explicitly named active members. If the last selected author left or the sole writing host lost the role, another host had to change the setting. Permissions never expanded automatically. Rejoining restored ordinary access without any earlier individual writing grant.
 
-## Какво се промени
+## Changes in revision 0012
 
-- [Миграция 0012](../apps/api/migrations/versions/membership.sql) премахва event_participants. Прилага се след проверка за стари списъци. В Production списъкът беше празен. При други инсталации първо направи архив, защото списъците не могат да се възстановят от членството. Връщането към клиент или API, изискващ старата таблица, само чрез смяна на deployment е опасно.
-- Една и съща група свързва тегленето, повода и членството чрез два съставни външни ключа. Тригер проверява активността при запис. Профилът идва от сесията. [API](https://github.com/HHristov22/fortune-bite/blob/28c7b7c7d528a8511ee9f50f9aaea0e0d455a1a4/apps/api/draws.py) проверява времето, статуса, наличността и повторните заявки под заключване. Тези правила са задължителни и за бъдещи клиенти.
-- При премахване на член неговото парче остава раздадено. Той запазва личния текст, губи достъп до групата и до записа. При повторно влизане старите тегления от все още достъпните поводи отново участват в брояча. Броят на хората, които са теглили, включва само днешните активни членове. Броят на взетите парчета включва и напусналите. Двата показателя могат да се различават.
-- [Закриването на профил](https://github.com/HHristov22/fortune-bite/blob/28c7b7c7d528a8511ee9f50f9aaea0e0d455a1a4/apps/api/auth.py) изисква прехвърляне и на архивирана група с други активни членове. Изтриват се изричните разрешения за писане. Бъдещите лични копия вече не получават връзка към закрития автор.
-- [Обработката на звук](https://github.com/HHristov22/fortune-bite/blob/28c7b7c7d528a8511ee9f50f9aaea0e0d455a1a4/apps/api/audio_worker.py) проверява групата при поемане и завършване на задача. Архивирането спира новата обработка. Вече изпратен текст не може да бъде отзован. [Настройките](https://github.com/HHristov22/fortune-bite/blob/28c7b7c7d528a8511ee9f50f9aaea0e0d455a1a4/apps/api/events.py) блокират преминаване от „Само текст“ към звук при налични ръчно добавени текстове. За озвучаване избери режим със звук преди събирането или започни нов повод.
+- [Migration 0012](../apps/api/migrations/versions/membership.sql) dropped `event_participants` after checking legacy lists. Production had no entries. Other installations needed a backup because membership could not reconstruct the lists. Rolling back only the deployment to a client or API requiring that table was unsafe.
+- Two composite foreign keys tied each draw, event and membership to the same group. A trigger checked active membership on write. The session identified the user. The [API](https://github.com/HHristov22/fortune-bite/blob/28c7b7c7d528a8511ee9f50f9aaea0e0d455a1a4/apps/api/draws.py) checked time, status, availability and retries under lock. Future clients had to respect the same rules.
+- A removed member kept the personal text but lost group and audio access. Their piece stayed allocated. On rejoining, previous draws on accessible events counted again. The people counter included current active members who had drawn. The piece counter included draws by former members too.
+- [Account closure](https://github.com/HHristov22/fortune-bite/blob/28c7b7c7d528a8511ee9f50f9aaea0e0d455a1a4/apps/api/auth.py) required transferring even archived groups with other active members. It removed explicit writing rights and omitted the link to the closed author in future personal copies.
+- [Audio processing](https://github.com/HHristov22/fortune-bite/blob/28c7b7c7d528a8511ee9f50f9aaea0e0d455a1a4/apps/api/audio_worker.py) checked the group on claim and completion. Archiving stopped new processing. Text already sent could not be recalled. [Settings](https://github.com/HHristov22/fortune-bite/blob/28c7b7c7d528a8511ee9f50f9aaea0e0d455a1a4/apps/api/events.py) blocked enabling audio once a text-only event contained original contributions. Hosts had to choose audio before collecting texts or start a new event.
 
-## Кой какво вижда
+## Visibility at the time of review
 
-| Кой | Вижда | Ограничение |
+| Viewer | Visible data | Limits |
 |---|---|---|
-| Посетител | Начален екран, вход и регистрация | Няма списък на групите или адресна книга |
-| Активен член | Име, фамилия, аватар, @име и общ брой взети парчета на другите членове | Без бащино име, имейл и съпоставяне на чужд резултат с получателя |
-| Автор | Собствените текстове и състоянието на повода | Авторството идва от сесията. Каталогът се подписва от FortuneBite |
-| Домакин | Текстовете и авторите за модериране, брой активни членове и брой теглили | Вижда съдържанието предварително. Няма справка кой какво е получил |
-| Получател | Собствено копие на текста, произход, група, повод и дата | Аудиото изисква запазен достъп до повода |
-| Оператор с пряк достъп до базата | Може да свърже получател и текст чрез SQL | Ограничаване на административния достъп и архивите е необходимо и извън приложението |
+| Visitor | Home, sign-in and registration | No group list or address book |
+| Active member | Other members’ first and last names, avatar, @username and total pieces drawn | No middle name, email or mapping between another result and its recipient |
+| Author | Own texts and event state | The session supplies authorship. FortuneBite signs catalog entries |
+| Host | Texts and authors for moderation, active member and participant counts | Advance access to content without a recipient breakdown |
+| Recipient | Personal text copy, source, group, event and date | Playback requires continued event access |
+| Database operator | Can match recipient and text in SQL | Restrict administrative and backup access outside the app too |
 
-При един късмет, малка група или наблюдение на броячите може косвено да се отгатне резултатът. Не обещаваме анонимност. Потребителите могат сами да напишат имена и други лични данни в свободен текст или заглавие. Закриването на авторски профил не редактира такива текстове в чужди спомени.
+With one fortune, a small group or close observation of counters, someone could infer results. The app made no anonymity guarantee. People could put names and other personal details in titles or free text. Closing the author's account left that content in other people's saved fortunes.
 
-## Инвентар на 21 приложни таблици и версията на схемата
+## Inventory of 21 application tables and the schema version
 
-Срокът за отказ на достъп действа при заявка. Физическото изтриване може да стане при следваща успешна [поддръжка](https://github.com/HHristov22/fortune-bite/blob/28c7b7c7d528a8511ee9f50f9aaea0e0d455a1a4/apps/api/housekeeping.py). Пакетите са ограничени, а при грешка в хранилището изтриването се повтаря. Сроковете не гарантират едновременно изтриване в резервни копия и външни доставчици.
+Access expires at request time. Physical deletion may wait for the next successful [maintenance run](https://github.com/HHristov22/fortune-bite/blob/28c7b7c7d528a8511ee9f50f9aaea0e0d455a1a4/apps/api/housekeeping.py). Batches are bounded and failed storage deletions retry. Backups and external providers can retain copies longer.
 
-| Таблица | Защо я има | Срок и критична оценка |
+| Table | Purpose | Retention and concerns at revision 0012 |
 |---|---|---|
-| users | Три задължителни имена, имейл, уникално @име, номер на аватар, Argon2id хеш и активност | До закриване. След това остава технически UUID със заместени имена и адрес, без парола. Това позволява свързване на стари редове. Не е пълна анонимизация |
-| sessions | Отпечатъци на токен и CSRF, профил и активност за конкретно устройство | 168 часа без активност. Изтеклите и отменените се чистят. Ръчният изход отменя достъпа веднага |
-| otp_challenges | Имейл, цел, HMAC на кода, опити, срок и връзка при възстановяване | Кодът важи 10 минути. Почистване 24 часа след срока. Ранно премахване на имейла след употреба заслужава оценка |
-| rate_limits | Непрозрачен ключ, брояч и край на интервала | Чисти се след края. Не е нужна дългосрочна история на IP адреси |
-| groups | Име, категория, глас и архивиране | Без автоматичен край. Двете настройки за стария брой и режим са излишни за новия интерфейс |
-| memberships | Една двойка група и профил, роля и статус | При напускане се отбелязва премахване. Историческите връзки са нужни, докато има зависими редове. Няма последваща обща политика за изчистване |
-| invites | Отпечатък на груповия код, лимит, употреби и срок | Почистване 7 дни след приключване или изтичане. Не публикувай кодове и QR в логове |
-| personal_invites | Адресат, подател, група и решение | Една чакаща за двойката. Същият срок от 7 дни. При закриване на участващ профил се премахват |
-| events | Група, заглавие, състояние, версия, часове, звук и политика за писане | 90 дни след края за приключилите. Непубликуваните могат да останат безсрочно. target_count и source_mode дублират производни стойности |
-| event_writers | Изрично избрани автори | До смяна на правилото, премахване на член или почистване на повода. Не участва в проверката за теглене |
-| builtin_fortunes | Стабилен каталог, текст, отделен прочит само при разлика | 210 активни. Деактивиране вместо промяна на вече раздадени текстове |
-| fortunes | Копие за повод с автор или каталожен източник, ключ за дубликати и версия | До почистване на повода. До 200. Не дублирай отделния прочит при еднакъв текст |
-| draws | Раздадено парче, получател, повод, група, заявка, час и скриване | До почистване на повода. Уникален късмет в повод и уникална заявка за получател в повод. Скриването запазва разпределението |
-| personal_fortunes | Самостоятелно копие на получения текст, дата, заглавие, име на група и източник | До изтриване от получателя или закриване на профила му. Не зависи от съществуването на повода. Няма копие на имейл, трите имена, MP3 или URL |
-| voices | Идентификатор, име, активност и последно виждане в GlasLab | Последен валиден каталог. Липсващ глас не трябва самоволно да замени стар избор |
-| audio_assets | Състояние, версия, продължителност и частен ключ до MP3 | Остарели версии след 72 часа. Активни записи до почистване на повода. Достъпът до личния запис е през API |
-| jobs | Опити, кратко право за изпълнение, статус и код на грешка | Успех и отмяна се чистят след 24 часа. Неуспешните остават за повторение или до премахване на записа |
-| retired_objects | Ключове на отделени файлове за безопасно повторение на изтриването | До успешно изтриване. Не изчиствай по възраст без проверка на обекта |
-| audit_log | Извършител, група, повод, действие и време | 90 дни. Без съдържание на късмети, пароли и кодове. Идентификаторите остават чувствителни |
-| maintenance_runs | Последен резултат на задача, време и агрегирани броячи | Замяна при следваща проверка. Няма безкраен журнал, но пропуските трябва да се наблюдават отвън |
-| worker_leases | Защита от едновременно изпълнение | Освобождаване при приключване. След 5 минути може да бъде поета отново |
-| alembic_version | Текуща версия на схемата | Служебна, без потребителски данни. Текуща версия 0012 |
+| `users` | Three required names, email, unique @username, avatar number, Argon2id hash and activity | Until closure. Names and email are replaced and the password removed. A technical UUID still links older rows, so anonymity is incomplete |
+| `sessions` | Per-device token and CSRF digests, account and activity | 168 hours idle. Cleanup removes expired and revoked sessions. Signing out revokes access immediately |
+| `otp_challenges` | Email, purpose, code HMAC, attempts, expiry and recovery link | Valid for 10 minutes. Cleanup 24 hours after expiry. Consider removing email immediately after use |
+| `rate_limits` | Opaque key, count and window end | Clean up after the window. No need for long-term IP history |
+| `groups` | Name, category, voice and archive status | No automatic end. The new UI no longer needs legacy count and mode settings |
+| `memberships` | One group and account pair with role and status | Mark removed on departure. Keep historical links while dependent rows exist. No general cleanup policy afterwards |
+| `invites` | Shared code digest, limit, usage and expiry | Clean up seven days after closure or expiry. Keep codes and QR images out of logs |
+| `personal_invites` | Recipient, sender, group and response | One pending per pair. Same seven days. Remove on either account's closure |
+| `events` | Group, title, state, version, timestamps, audio and writing policy | 90 days after closure. Unpublished events can persist indefinitely. `target_count` and `source_mode` duplicate derived values |
+| `event_writers` | Explicitly selected authors | Until policy change, member removal or event cleanup. Irrelevant to draw access |
+| `builtin_fortunes` | Stable catalog, text and optional distinct pronunciation | 210 active entries. Deactivate to preserve previously drawn texts |
+| `fortunes` | Event copy, author or catalog source, duplicate key and version | Until event cleanup. Maximum 200. Avoid storing identical spoken and display text twice |
+| `draws` | Piece, recipient, event, group, request, time and visibility | Until event cleanup. Unique fortune per event and request per recipient per event. Hiding preserves allocation |
+| `personal_fortunes` | Independent copy of text, date, title, group name and source | Until recipient deletion or account closure, independent of event existence. No email, full identity, MP3 or URL copies |
+| `voices` | ID, name, active status and last appearance in GlasLab | Last valid catalog. A missing voice must never silently change a selection |
+| `audio_assets` | State, version, duration and private MP3 key | Superseded versions expire in 72 hours. Active files last until event cleanup. Personal playback goes through the API |
+| `jobs` | Attempts, short lease, status and error code | Clean successful and canceled jobs after 24 hours. Keep failures for retry or until asset removal |
+| `retired_objects` | Detached file keys for safe deletion retries | Until successful deletion. Verify the object before purging an old key |
+| `audit_log` | Actor, group, event, action and time | 90 days. Exclude fortune text, passwords and codes. IDs remain sensitive |
+| `maintenance_runs` | Latest job result, time and aggregate counts | Replace on next run. Monitor gaps externally as history is bounded |
+| `worker_leases` | Prevent concurrent execution | Release on completion. Reclaim after five minutes |
+| `alembic_version` | Schema revision | Technical only. Revision 0012 |
 
-## Какво излиза от приложението
+## Data outside the application
 
-- Neon PostgreSQL пази оперативните записи и личните копия. Частното S3 хранилище пази MP3 и мостри. Достъпът до базата сам по себе си не доказва, че всички файлове съществуват или могат да се възстановят.
-- При избран звук GlasLab получава текста за прочит и настройките за синтез. Доставчикът може да получи лични данни, ако самият автор ги е включил. Режимът „Само текст“ е подходящ за чувствителни пожелания. Сроковете на външните логове не са проверени.
-- При включен Gmail Google обработва адреса и писмото с кода. Провери сроковете в изпратената поща на отделния профил. Изтриването на опитите в Neon не изтрива съобщения при доставчика.
-- При включен Resend доставчикът получава адреса и писмото с еднократен код. В базата се пази отпечатък на кода. Наличието на защитена променлива във Vercel не доказва валиден ключ или доставка. [Тестовият подател](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain) ограничава адресата до собственика на акаунта.
-- Провери отделно Vercel, архивите и журналите на доставчиците за адреси, URL параметри, кодове в покани и срокове. Не включвай тела на заявки, cookies, заглавки за достъп и аудио в диагностика. Старият локален архив отпреди GlasLab е извън Git. Той не е работна база и изисква отделно решение за срок и унищожаване.
+- Neon PostgreSQL stores operational rows and personal copies. Private S3 holds MP3s and samples. Database access alone cannot verify file existence or recoverability.
+- With audio enabled, GlasLab receives the spoken text and synthesis settings. Authors may include personal data. Text-only mode suits sensitive wishes. External log retention was unverified.
+- With Gmail enabled, Google processes the destination and code email. Check retention in the dedicated account's sent folder. Deleting challenges in Neon leaves provider copies intact.
+- Resend likewise receives the address and one-time code message. The database keeps a code digest. A protected Vercel variable alone cannot confirm key validity or delivery. The [test sender](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain) limits recipients to the account owner.
+- Check Vercel, backups and provider logs separately for addresses, URL parameters, invite codes and retention. Exclude request bodies, cookies, authorization headers and audio from diagnostics. The pre-GlasLab local backup is outside Git, separate from the live database, and needs its own retention and disposal decision.
 
-## Приоритети след внедряването
+## Follow-up priorities at the time
 
-1. **Преди външни потребители** потвърди подател и реална доставка, ограничи достъпа на операторите, документирай срока на резервните копия и пробвай възстановяване със S3 в изолирана среда. Провери как след възстановяване ще се приложат повторно междувременно заявените изтривания. Не възстановявай стари сесии и валидни кодове.
-2. **Преди натрупване на съдържание** добави напомняне за изоставено събиране, архив без собственик и неуспешна обработка. Предложение за преглед след 90 дни без работа и 30 дни за реакция. За точност ще е нужен момент на последна промяна. Не е въведено автоматично изтриване. Единствен собственик може да закрие профила си след архивиране на празна откъм други членове група. Архивът тогава остава без активен собственик.
-3. **Проверено локално** при прехода към [схема 0015](TABLE-REVIEW.md). Старите настройки на трапезата, дублираната активност и излишните полета за авторство, произход и предназначение на кодовете отпадат. В Production остава 0013.
-4. **При растеж** следи дължината и възрастта на опашката, грешките при чистене и последното успешно изпълнение. Измери заявките за групи, броячи и история с представителни данни преди нови индекси. Не създавай постоянен брояч за всеки член или копие на всеки MP3 в историята.
+1. **Before opening access**, verify the sender and delivery, restrict operator access, document backup retention and rehearse isolated recovery including S3. Plan how to reapply deletion requests made since the backup. Exclude stale sessions and valid codes from recovery.
+2. **Before content accumulates**, flag abandoned collections, ownerless archives and processing failures. Consider review after 90 idle days with 30 days to respond. This needs a last-modified timestamp. No automatic deletion was introduced. A sole owner could archive a group with no other members and close the account, leaving no active owner.
+3. **Local checks for revision 0015** covered removal of legacy table settings, duplicate activity and redundant author, source and code-purpose fields. Production was still on 0013 at that follow-up. See the [later inventory](TABLE-REVIEW.md).
+4. **As usage grows**, monitor queue size and age, cleanup errors and last success. Measure group, counter and history queries with representative data before adding indexes. Avoid persistent per-member counters and MP3 copies in history.
 
-## Проверка и граници
+## Evidence and limits
 
-[SQL проверката](../scripts/data_review.sql) е една заявка само за четене. Изпълнявай с ограничена роля и кратък timeout. Връща 15 агрегата, включително изтекли чернови и частично неуспешна поддръжка, без имена, ключове, имейли и текстове. Новият общ отчет е проверен локално. За предишното измерване виж [прегледа на 22-те таблици](TABLE-REVIEW.md). Сигнал за старо събиране, неприключила задача или изостанал Cron е повод за проверка, не заповед за изтриване.
+The [read-only SQL review](../scripts/data_review.sql) used one query with a restricted role and short timeout. Its then-current version returned 15 aggregates including expired drafts and partial maintenance failures without names, keys, emails or texts. The consolidated report was verified locally. See the [table review](TABLE-REVIEW.md) for related measurements. Investigate stale collections, unfinished tasks and delayed Cron runs before taking any action.
 
-В Production имаше 210 активни каталожни късмета, 6 активни гласа и един последен отчет за поддръжка. Нямаше профили, групи, поводи, тегления, кодове или лични копия. Затова тези резултати удостоверяват началното състояние. Поведението при реални отношения между записи е проверено с [миграция с данни](../apps/api/tests/test_data.py), [конкурентни заявки](../apps/api/tests/test_draws.py), [браузърни сценарии](../apps/web/tests/writers.spec.ts) и възстановяване на временна база с 15 тегления. Няма тест с потребителски записи в Production.
+Production held 210 active catalog fortunes, six active voices and one latest maintenance report. There were no accounts, groups, events, draws, codes or personal copies. Those counts establish the initial state only. Checks with related records used a [populated migration](../apps/api/tests/test_data.py), [concurrent requests](../apps/api/tests/test_draws.py), [browser scenarios](../apps/web/tests/writers.spec.ts) and a temporary database restore with 15 draws. No test used Production user records.
 
-## Персонализация на писмата
+## Personalized email
 
-Доставчикът на пощата получава адреса, кода, собственото име и избрания аватар като вградено изображение. Не включваме бащино име, фамилия или връзка за проследяване. Не създаваме допълнителен запис в базата за писмото. Доставчикът и получателят могат да пазят свои копия след изтичане на кода.
+The mail provider receives the address, code, first name and selected avatar as an embedded image. The message omits middle and last names and tracking links. No extra database row records the email. Both provider and recipient may keep copies beyond code expiry.
