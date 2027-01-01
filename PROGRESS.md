@@ -663,3 +663,8 @@ The local worker regenerated only those two readings. Verified them with FFmpeg 
 
 - Checked `git status --short --branch` and `git remote -v` on a clean tree at `03f279d`. Edited the English introduction, audience description, four steps and image descriptions. Moved the midnight recap and audio details into the walkthrough so the section on celebrating across distances ends with the family joke.
 - `python3 -B scripts/check_kit.py` and `git diff --check` passed. A Python comparison with `git show HEAD:README.md` confirmed that all link and image targets stayed the same. All four steps have screenshots and all six screenshot files exist. No blockers. Next, commit the README and log locally and check the working tree.
+
+## 2 January 2027 · Documentation pull request
+
+- Checked `git status --short --branch`, `git remote -v` and `git fetch origin main`. The branch was clean at `2859ec6`, six commits ahead of the base. Only Markdown and screenshots changed. `git diff --check origin/main...HEAD`, `python3 -B scripts/check_kit.py` and all ten tests in `python3 -B -m unittest discover -s scripts -p 'test_*.py'` passed.
+- At the owner's request, checked for an existing PR with `gh pr list`, pushed with `git push --set-upstream origin docs/english-docs-bg-readme` and opened [PR #5](https://github.com/HHristov22/fortune-bite/pull/5) against `main` with `gh pr create`. No blockers. Next, push this log entry and verify the PR head against the local commit.
