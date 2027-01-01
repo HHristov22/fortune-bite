@@ -1,6 +1,6 @@
 # FortuneBite · One bite. One fortune.
 
-FortuneBite is a Bulgarian web app for sharing a virtual table and drawing fortunes as text or with audio. **Report your work to the user in Bulgarian.** Write project documentation in English, except for the root [README](README.md).
+FortuneBite is a Bulgarian web app for sharing a virtual table and drawing fortunes as text or with audio. **Report your work to the user in Bulgarian.** Write all project documentation in English, including the root [README](README.md).
 
 ## Start here
 

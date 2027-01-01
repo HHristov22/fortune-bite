@@ -1,30 +1,30 @@
-# FortuneBite · Хапка с късмет
+# FortuneBite · One bite. One fortune.
 
-<img align="right" src="apps/web/public/fortunebite-card.jpg" width="128" alt="Парче баница с късмет">
+<img align="right" src="apps/web/public/fortunebite-card.jpg" width="128" alt="A slice of banitsa with a paper fortune">
 
-**FortuneBite е уеб приложение за теглене на късмети от обща виртуална баница.** Всеки на трапезата може да добави пожелание, да си вземе парче и да прочете или чуе късмета си на български.
+**FortuneBite brings a Bulgarian New Year’s tradition to the web.** Friends and family share a *banitsa*, a flaky pastry with a fortune tucked into each slice. In FortuneBite, everyone at the virtual table can write a wish, take a slice and read or hear their fortune in Bulgarian.
 
-[Отвори „Хапка с късмет“](https://fortune-bite.vercel.app) на телефон или компютър. Приложението работи в браузъра, без инсталация.
+[Open FortuneBite](https://fortune-bite.vercel.app) in your phone or desktop browser. The app is in Bulgarian and requires no installation.
 
-## За кого е
+## Who it’s for
 
-За семейства, приятели и колеги, които искат да споделят празника, дори когато са в различни градове или часови зони. Можете да теглите заедно по време на новогодишната вечеря или всеки да се включи, когато му е удобно.
+FortuneBite is for families, friends and coworkers who want to celebrate together across cities and time zones. Draw fortunes over dinner or let everyone take a slice when they have a moment.
 
-## Как работи
+## How it works
 
-1. **Сложи трапеза.** Влез в профила си и дай име на повода, например „Нова година у дома“. Избери последния ден и дали късметите да се четат на глас. Веднъж запазена, датата не може да се променя.
-2. **Покани гости.** Изпрати покана по потребителско име или сподели код за трапезата. Гостите също могат да канят хора.
-3. **Добави късмети.** Напиши свое пожелание или избери от каталога. Като домакин решаваш дали да одобряваш предложенията на гостите едно по едно, или всеки да добавя свободно.
-4. **Вземи си парче.** Щом има готово парче, избери „Нов късмет“. Ще видиш пожеланието и името на човека, който го е добавил. При включено озвучаване можеш да чуеш късмета с гласа на Лора или Явор.
+1. **Set the table.** Sign in and name the occasion, such as “New Year’s Eve at home.” Choose the last day of the celebration and whether to enable audio. Once you save the date, it’s fixed.
+2. **Invite guests.** Send an invitation by username or share a table code. Guests can invite others too.
+3. **Add fortunes.** Write your own wishes or pick from the catalog. As host, you can review each guest suggestion or let everyone add fortunes directly.
+4. **Take a slice.** Once a slice is ready, draw a fortune to see the message and who added it. With audio enabled, you can listen to Lora or Yavor read it aloud.
 
-Можеш да теглиш отново, докато има парчета. Всеки късмет се пада само на един човек.
+You can draw again while slices remain. Each fortune goes to just one person.
 
-## Защо да споделите една баница
+## Why share a banitsa?
 
-Всяко семейство си има шеги, които трудно ще намериш в готовите късмети. Напиши „Догодина баницата е от теб!“ и остави на късмета да реши кой ще точи корите.
+Every family has inside jokes that won’t turn up in a catalog. Add “Next year, you’re baking the banitsa!” and let the draw decide who gets to roll out the dough.
 
-В полунощ след избрания ден по българско време всички на трапезата виждат кой какво е изтеглил и от кого е пожеланието. След края на празника записите вече не са достъпни, а текстовете остават в „Моите късмети“, дори ако напуснеш трапезата.
+At midnight in Bulgaria after the last day of the celebration, everyone at the table can see who drew each fortune and who contributed it. Audio ends when the celebration closes. The fortunes you drew stay in your personal history, even if you leave the table.
 
-## За разработчици
+## For developers
 
-[Локален старт](docs/DEVELOPMENT.md) · [Правила на приложението](docs/01-PRODUCT.md) · [Архитектура](docs/ARCHITECTURE.md) · [Тестове](docs/TESTING.md) · [Промени](CHANGELOG.md)
+[Local setup](docs/DEVELOPMENT.md) · [Product guide](docs/01-PRODUCT.md) · [Architecture](docs/ARCHITECTURE.md) · [Testing](docs/TESTING.md) · [Changelog](CHANGELOG.md)

@@ -2,9 +2,9 @@
 
 These notes describe each release at the time it was built. See the [product guide](docs/01-PRODUCT.md) for current behavior and the [work log](PROGRESS.md) for detailed checks and deployment history.
 
-## 1 January 2027 · Documentation
+## 1–2 January 2027 · Documentation
 
-The Bulgarian [README](README.md) introduces shared tables and fortune draws. The [local setup](docs/DEVELOPMENT.md), technical guides and historical notes are now in English.
+The [README](README.md) now introduces the Bulgarian tradition of sharing a banitsa and explains how to draw fortunes online. The overview, [local setup](docs/DEVELOPMENT.md), technical guides and historical notes are all in English. The app remains in Bulgarian.
 
 ## 29–31 December 2026 · Revisions 0024–0030
 
