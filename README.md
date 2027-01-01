@@ -12,10 +12,41 @@ FortuneBite is for families, friends and coworkers who want to celebrate togethe
 
 ## How it works
 
-1. **Set the table.** Sign in and name the occasion, such as “New Year’s Eve at home.” Choose the last day of the celebration and whether to enable audio. Once you save the date, it’s fixed.
-2. **Invite guests.** Send an invitation by username or share a table code. Guests can invite others too.
-3. **Add fortunes.** Write your own wishes or pick from the catalog. As host, you can review each guest suggestion or let everyone add fortunes directly.
-4. **Take a slice.** Once a slice is ready, draw a fortune to see the message and who added it. With audio enabled, you can listen to Lora or Yavor read it aloud.
+### 1. Set the table
+
+Sign in and name the occasion, such as “New Year’s Eve at home.” Choose the last day of the celebration and whether to enable audio. Once you save the date, it’s fixed.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 560px)" srcset="docs/screenshots/set-the-table-mobile.png">
+    <img src="docs/screenshots/set-the-table.png" width="760" alt="A family table named New Year’s Eve at home, with host approval and text-only fortunes selected.">
+  </picture>
+</p>
+
+### 2. Invite guests
+
+Send an invitation by username or generate a table code to share. Guests can invite others too.
+
+<p align="center">
+  <img src="docs/screenshots/invite-guests.png" width="448" alt="The invitation dialog confirms that one invitation was sent and offers a button to generate a table code.">
+</p>
+
+### 3. Add fortunes
+
+Write your own wishes or pick from the catalog. As host, you can review each guest’s suggestion or let everyone add fortunes directly.
+
+<p align="center">
+  <img src="docs/screenshots/add-fortunes.png" width="448" alt="The fortune editor with the Bulgarian wish “Next year, you’re baking the banitsa!” and the catalog option below.">
+</p>
+
+### 4. Take a slice
+
+Once a slice is ready, use the button below the banitsa to draw a fortune. A scroll opens with the message and the name of the person who added it. With audio enabled, you can listen to Lora or Yavor read it aloud.
+
+<p align="center">
+  <img src="docs/screenshots/take-a-slice.png" width="268" alt="A whole banitsa with the New fortune button beneath it.">
+  <img src="docs/screenshots/your-fortune.png" width="474" alt="The guest’s scroll reveals the same wish about baking next year’s banitsa, signed by Maria Snezhkova.">
+</p>
 
 You can draw again while slices remain. Each fortune goes to just one person.
 
