@@ -52,7 +52,11 @@ You can draw again while slices remain. Each fortune goes to just one person.
 
 ## Why share a banitsa?
 
-Every family has inside jokes that won’t turn up in a catalog. Add “Next year, you’re baking the banitsa!” and let the draw decide who gets to roll out the dough.
+For families and groups of friends celebrating thousands of kilometres apart, there’s one part of New Year’s Eve that’s hard to share over a video call. **How do you pass the banitsa around?**
+
+With FortuneBite, you can all add wishes to one virtual banitsa and take a slice whenever you’re ready. That’s the magic of *banitsa s kasmeti* — you never know who’ll draw the fortune you wrote.
+
+Imagine writing “Next year, you’re baking the banitsa!” in Sofia and watching your brother in London read it aloud. Now the whole family knows who’s rolling out the dough next year.
 
 At midnight in Bulgaria after the last day of the celebration, everyone at the table can see who drew each fortune and who contributed it. Audio ends when the celebration closes. The fortunes you drew stay in your personal history, even if you leave the table.
 
