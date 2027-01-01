@@ -2,63 +2,67 @@
 
 <img align="right" src="apps/web/public/fortunebite-card.jpg" width="128" alt="A slice of banitsa with a paper fortune">
 
-**FortuneBite brings a Bulgarian New Year’s tradition to the web.** Friends and family share a *banitsa*, a flaky pastry with a fortune tucked into each slice. In FortuneBite, everyone at the virtual table can write a wish, take a slice and read or hear their fortune in Bulgarian.
+In Bulgaria, families often ring in the new year with *banitsa s kasmeti*, a flaky pastry with a paper fortune tucked into each slice.
 
-[Open FortuneBite](https://fortune-bite.vercel.app) in your phone or desktop browser. The app is in Bulgarian and requires no installation.
+**FortuneBite brings that tradition online.** Gather around a virtual table, write fortunes for each other and take a slice to see what the new year has in store.
+
+[Open FortuneBite](https://fortune-bite.vercel.app) on your phone or computer. The app is in Bulgarian and runs in your browser, with nothing to install.
 
 ## Who it’s for
 
-FortuneBite is for families, friends and coworkers who want to celebrate together across cities and time zones. Draw fortunes over dinner or let everyone take a slice when they have a moment.
+Families, friends and colleagues can draw fortunes together over dinner. If you’re celebrating in different time zones, leave the table open so everyone can take a slice when they’re ready.
 
 ## How it works
 
 ### 1. Set the table
 
-Sign in and name the occasion, such as “New Year’s Eve at home.” Choose the last day of the celebration and whether to enable audio. Once you save the date, it’s fixed.
+Sign in and give your table a name, such as “New Year’s Eve at Home.” Choose the last day of the celebration and whether you’d like the fortunes read aloud. Once you save the table, you can’t change the date.
 
 <p align="center">
   <picture>
     <source media="(max-width: 560px)" srcset="docs/screenshots/set-the-table-mobile.png">
-    <img src="docs/screenshots/set-the-table.png" width="760" alt="A family table named New Year’s Eve at home, with host approval and text-only fortunes selected.">
+    <img src="docs/screenshots/set-the-table.png" width="760" alt="The host sets up a family table with text-only fortunes and chooses to review guests’ submissions.">
   </picture>
 </p>
 
 ### 2. Invite guests
 
-Send an invitation by username or generate a table code to share. Guests can invite others too.
+Enter a guest’s `@username` to send a personal invitation, or share a table code with the whole group. Guests can invite others too.
 
 <p align="center">
-  <img src="docs/screenshots/invite-guests.png" width="448" alt="The invitation dialog confirms that one invitation was sent and offers a button to generate a table code.">
+  <img src="docs/screenshots/invite-guests.png" width="448" alt="An invitation confirmation above the option to generate a table code.">
 </p>
 
 ### 3. Add fortunes
 
-Write your own wishes or pick from the catalog. As host, you can review each guest’s suggestion or let everyone add fortunes directly.
+Write a wish, make a playful prediction or pick a ready-made fortune. As the host, you can review each suggestion or let guests add fortunes directly.
 
 <p align="center">
-  <img src="docs/screenshots/add-fortunes.png" width="448" alt="The fortune editor with the Bulgarian wish “Next year, you’re baking the banitsa!” and the catalog option below.">
+  <img src="docs/screenshots/add-fortunes.png" width="448" alt="The host types “Next year, you’re baking the banitsa!” in Bulgarian.">
 </p>
 
 ### 4. Take a slice
 
-Once a slice is ready, use the button below the banitsa to draw a fortune. A scroll opens with the message and the name of the person who added it. With audio enabled, you can listen to Lora or Yavor read it aloud.
+When a slice is ready, tap the button below the banitsa. A scroll unfurls to reveal your fortune and the name of the person who added it. If the host has enabled audio, you can hear Lora or Yavor read it aloud in Bulgarian.
 
 <p align="center">
-  <img src="docs/screenshots/take-a-slice.png" width="268" alt="A whole banitsa with the New fortune button beneath it.">
-  <img src="docs/screenshots/your-fortune.png" width="474" alt="The guest’s scroll reveals the same wish about baking next year’s banitsa, signed by Maria Snezhkova.">
+  <img src="docs/screenshots/take-a-slice.png" width="268" alt="The button to draw a fortune appears below the golden banitsa.">
+  <img src="docs/screenshots/your-fortune.png" width="474" alt="The guest’s scroll reads “Next year, you’re baking the banitsa!” and is signed by Maria Snezhkova.">
 </p>
 
-You can draw again while slices remain. Each fortune goes to just one person.
+Each fortune goes to just one person, and you can keep drawing as long as there are slices left.
+
+When the final day ends at midnight in Bulgaria, everyone at the table can see who drew each fortune and who added it.
+
+Recordings are available only while the table is open. You can still read your fortunes in **My fortunes** even after you leave.
 
 ## Why share a banitsa?
 
-For families and groups of friends celebrating thousands of kilometres apart, there’s one part of New Year’s Eve that’s hard to share over a video call. **How do you pass the banitsa around?**
+Families and friends thousands of kilometres apart can still raise a glass together on a video call. **But how do you pass the banitsa around?**
 
-With FortuneBite, you can all add wishes to one virtual banitsa and take a slice whenever you’re ready. That’s the magic of *banitsa s kasmeti* — you never know who’ll draw the fortune you wrote.
+With FortuneBite, everyone takes a slice from the same virtual banitsa. Part of the magic is finding out who drew the fortune you wrote.
 
-Imagine writing “Next year, you’re baking the banitsa!” in Sofia and watching your brother in London read it aloud. Now the whole family knows who’s rolling out the dough next year.
-
-At midnight in Bulgaria after the last day of the celebration, everyone at the table can see who drew each fortune and who contributed it. Audio ends when the celebration closes. The fortunes you drew stay in your personal history, even if you leave the table.
+Say you’re in Sofia and you write “Next year, you’re baking the banitsa!” Your brother in London draws it. Now he’s got a year to learn how to roll out the dough.
 
 ## For developers
 

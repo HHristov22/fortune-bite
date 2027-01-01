@@ -658,3 +658,8 @@ The local worker regenerated only those two readings. Verified them with FFmpeg 
 
 - Checked `git status --short --branch` and `git remote -v` on a clean tree at `ecd19a3`. Reworked [Why share a banitsa?](README.md#why-share-a-banitsa) to lead with families and friends celebrating far apart. The Sofia and London example connects the shared draw to the wish shown in the screenshots.
 - `python3 -B scripts/check_kit.py` and `git diff --check` passed. The walkthrough, images and application are unchanged. No blockers. Next, save the README and log in a local commit and verify the working tree.
+
+## 2 January 2027 · README copy edit
+
+- Checked `git status --short --branch` and `git remote -v` on a clean tree at `03f279d`. Edited the English introduction, audience description, four steps and image descriptions. Moved the midnight recap and audio details into the walkthrough so the section on celebrating across distances ends with the family joke.
+- `python3 -B scripts/check_kit.py` and `git diff --check` passed. A Python comparison with `git show HEAD:README.md` confirmed that all link and image targets stayed the same. All four steps have screenshots and all six screenshot files exist. No blockers. Next, commit the README and log locally and check the working tree.
